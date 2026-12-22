@@ -1,14 +1,69 @@
 use crate::state::AppState;
 use axum::{
     extract::{Query, State},
-    response::IntoResponse,
+    http::StatusCode,
+    response::{IntoResponse, Response},
     Json,
 };
+use bollard::container::{
+    Config as ContainerConfig, CreateContainerOptions, RemoveContainerOptions,
+};
+use bollard::image::CreateImageOptions;
+use bollard::models::HostConfig;
 use chrono::Utc;
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const CACHE_TTL_SECS: i64 = 6 * 3600; // 6 hours
+const UPDATER_CONTAINER_NAME: &str = "vpsdeck-updater";
+const DEFAULT_IMAGE: &str = "ghcr.io/abobier/vpsdeck:latest";
+const DEFAULT_WORK_DIR: &str = "/opt/vpsdeck";
+const DEFAULT_PROJECT: &str = "vpsdeck";
+const DEFAULT_SERVICE: &str = "vpsdeck";
+
+static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct UpdateGuard {
+    disarm: bool,
+}
+
+impl Drop for UpdateGuard {
+    fn drop(&mut self) {
+        if !self.disarm {
+            UPDATE_IN_PROGRESS.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+fn split_image_ref(image: &str) -> (&str, &str) {
+    let trimmed = image.trim();
+    let after_slash = match trimmed.rfind('/') {
+        Some(idx) => idx + 1,
+        None => 0,
+    };
+    if let Some(colon_rel) = trimmed[after_slash..].rfind(':') {
+        let colon = after_slash + colon_rel;
+        let repo = &trimmed[..colon];
+        let tag = &trimmed[colon + 1..];
+        if !tag.is_empty() {
+            return (repo, tag);
+        }
+    }
+    (trimmed, "latest")
+}
+
+fn is_pullable_registry_image(image: &str) -> bool {
+    let trimmed = image.trim();
+    !trimmed.is_empty()
+        && trimmed.contains('/')
+        && !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn validate_updater_param(val: &str) -> bool {
+    !val.is_empty() && !val.chars().any(|c| c.is_control())
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
@@ -168,6 +223,244 @@ pub async fn check_update(
     Json(info)
 }
 
+pub async fn apply_update(State(state): State<AppState>) -> Response {
+    if UPDATE_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "An update is already in progress." })),
+        )
+            .into_response();
+    }
+    let mut guard = UpdateGuard { disarm: false };
+
+    let Some(docker) = state.docker.as_ref() else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": "Docker daemon unavailable." })),
+        )
+            .into_response();
+    };
+
+    let inspect = match docker.inspect_container("vpsdeck", None).await {
+        Ok(i) => i,
+        Err(first_err) => match std::env::var("HOSTNAME") {
+            Ok(host) if !host.trim().is_empty() => {
+                match docker.inspect_container(host.trim(), None).await {
+                    Ok(i) => i,
+                    Err(e) => {
+                        return (
+                            StatusCode::BAD_GATEWAY,
+                            Json(serde_json::json!({
+                                "error": format!("Failed to inspect VpsDeck container: {e}")
+                            })),
+                        )
+                            .into_response();
+                    }
+                }
+            }
+            _ => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({
+                        "error": format!("Failed to inspect VpsDeck container: {first_err}")
+                    })),
+                )
+                    .into_response();
+            }
+        },
+    };
+
+    let cfg = inspect.config.as_ref();
+    let labels = cfg.and_then(|c| c.labels.as_ref());
+
+    let work_dir = labels
+        .and_then(|l| l.get("com.docker.compose.project.working_dir"))
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_WORK_DIR)
+        .to_string();
+    let project = labels
+        .and_then(|l| l.get("com.docker.compose.project"))
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_PROJECT)
+        .to_string();
+    let service = labels
+        .and_then(|l| l.get("com.docker.compose.service"))
+        .map(String::as_str)
+        .unwrap_or(DEFAULT_SERVICE)
+        .to_string();
+    let image = cfg
+        .and_then(|c| c.image.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(DEFAULT_IMAGE)
+        .trim()
+        .to_string();
+
+    if !validate_updater_param(&work_dir)
+        || !validate_updater_param(&project)
+        || !validate_updater_param(&service)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "Invalid Docker Compose metadata detected on VpsDeck container."
+            })),
+        )
+            .into_response();
+    }
+
+    if !is_pullable_registry_image(&image) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!(
+                    "Cannot auto-update local image '{image}'. Run ./install.sh --update on the VPS instead."
+                )
+            })),
+        )
+            .into_response();
+    }
+
+    let (repo, tag) = split_image_ref(&image);
+    tracing::info!("Self-update: pulling image {repo}:{tag}...");
+    let mut stream = docker.create_image(
+        Some(CreateImageOptions {
+            from_image: repo,
+            tag,
+            ..Default::default()
+        }),
+        None,
+        None,
+    );
+
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(info) => {
+                if let Some(err) = info.error {
+                    tracing::error!("Self-update image pull error: {err}");
+                    return (
+                        StatusCode::BAD_GATEWAY,
+                        Json(serde_json::json!({
+                            "error": format!("Failed to pull {image}: {err}")
+                        })),
+                    )
+                        .into_response();
+                }
+            }
+            Err(e) => {
+                tracing::error!("Self-update image pull failed: {e}");
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({
+                        "error": format!("Failed to pull {image}: {e}")
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    // Clear cached release check so the new container starts fresh
+    {
+        let mut cache = state.update_cache.write().await;
+        *cache = None;
+    }
+
+    // Remove any leftover updater container from a previous run
+    let _ = docker
+        .remove_container(
+            UPDATER_CONTAINER_NAME,
+            Some(RemoveContainerOptions {
+                force: true,
+                ..Default::default()
+            }),
+        )
+        .await;
+
+    let updater_cfg = ContainerConfig {
+        image: Some(image.clone()),
+        cmd: Some(vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "sleep 2 && cd \"$WORK_DIR\" && /usr/local/bin/docker-compose -p \"$COMPOSE_PROJECT\" up -d --no-build --no-deps \"$COMPOSE_SERVICE\"".into(),
+        ]),
+        env: Some(vec![
+            format!("WORK_DIR={work_dir}"),
+            format!("COMPOSE_PROJECT={project}"),
+            format!("COMPOSE_SERVICE={service}"),
+        ]),
+        host_config: Some(HostConfig {
+            binds: Some(vec![
+                "/var/run/docker.sock:/var/run/docker.sock".into(),
+                format!("{work_dir}:{work_dir}"),
+            ]),
+            auto_remove: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    if let Err(e) = docker
+        .create_container(
+            Some(CreateContainerOptions {
+                name: UPDATER_CONTAINER_NAME,
+                platform: None,
+            }),
+            updater_cfg,
+        )
+        .await
+    {
+        tracing::error!("Self-update failed to create updater container: {e}");
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({
+                "error": format!("Failed to create updater container: {e}")
+            })),
+        )
+            .into_response();
+    }
+
+    if let Err(e) = docker
+        .start_container::<String>(UPDATER_CONTAINER_NAME, None)
+        .await
+    {
+        tracing::error!("Self-update failed to start updater container: {e}");
+        let _ = docker
+            .remove_container(
+                UPDATER_CONTAINER_NAME,
+                Some(RemoveContainerOptions {
+                    force: true,
+                    ..Default::default()
+                }),
+            )
+            .await;
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({
+                "error": format!("Failed to start updater container: {e}")
+            })),
+        )
+            .into_response();
+    }
+
+    tracing::info!(
+        "Self-update updater started for project={project} service={service} image={image}"
+    );
+    guard.disarm = true;
+
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({
+            "ok": true,
+            "restarting": true,
+            "image": image,
+        })),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +472,42 @@ mod tests {
         assert!(is_newer_version("0.1.0", "v0.10.0"));
         assert!(!is_newer_version("1.0.0", "v0.9.9"));
         assert!(!is_newer_version("v0.2.0-rc1", "0.2.0"));
+    }
+
+    #[test]
+    fn splits_image_references_safely() {
+        assert_eq!(
+            split_image_ref("ghcr.io/abobier/vpsdeck:latest"),
+            ("ghcr.io/abobier/vpsdeck", "latest")
+        );
+        assert_eq!(
+            split_image_ref("ghcr.io/abobier/vpsdeck:0.2.0"),
+            ("ghcr.io/abobier/vpsdeck", "0.2.0")
+        );
+        assert_eq!(
+            split_image_ref("ghcr.io/abobier/vpsdeck"),
+            ("ghcr.io/abobier/vpsdeck", "latest")
+        );
+        assert_eq!(
+            split_image_ref("localhost:5000/org/vpsdeck:1.2"),
+            ("localhost:5000/org/vpsdeck", "1.2")
+        );
+        assert_eq!(
+            split_image_ref("localhost:5000/org/vpsdeck"),
+            ("localhost:5000/org/vpsdeck", "latest")
+        );
+    }
+
+    #[test]
+    fn validates_registry_images_and_params() {
+        assert!(is_pullable_registry_image("ghcr.io/abobier/vpsdeck:latest"));
+        assert!(!is_pullable_registry_image("vpsdeck:local"));
+        assert!(!is_pullable_registry_image(""));
+        assert!(!is_pullable_registry_image("ghcr.io/abobier/vps deck:latest"));
+
+        assert!(validate_updater_param("/opt/vpsdeck"));
+        assert!(validate_updater_param("vpsdeck"));
+        assert!(!validate_updater_param(""));
+        assert!(!validate_updater_param("/opt/vpsdeck\nrm -rf /"));
     }
 }

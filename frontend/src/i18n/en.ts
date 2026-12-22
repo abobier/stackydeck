@@ -49,6 +49,16 @@ export const en = {
   'shell.update.checking': 'Checking...',
   'shell.update.copied': 'Copied!',
   'shell.update.copyCmd': 'Copy',
+  'shell.update.applyNow': 'Update now',
+  'shell.update.applying': 'Downloading new image and preparing update...',
+  'shell.update.restarting':
+    'VpsDeck is restarting with the new version. This page will reload automatically...',
+  'shell.update.confirmApply':
+    'Update VpsDeck to {version} now? The web interface will restart for a few seconds.',
+  'shell.update.applyFailed': 'Automatic update failed',
+  'shell.update.orManual': 'Or update manually on your VPS:',
+  'shell.update.timeout':
+    'VpsDeck is taking longer than expected to come back. Try refreshing the page.',
 
   // Dashboard
   'dashboard.loading': 'Loading...',

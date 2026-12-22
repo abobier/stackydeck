@@ -138,6 +138,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/password", post(auth::change_password))
         // System updates
         .route("/api/system/update", get(update::check_update))
+        .route("/api/system/update/apply", post(update::apply_update))
         // Metrics
         .route("/api/metrics/current", get(metrics::get_current))
         .route("/api/metrics/history", get(metrics::get_history))

@@ -51,6 +51,17 @@ export const fr: Record<TranslationKey, string> = {
   'shell.update.checking': 'Vérification...',
   'shell.update.copied': 'Copié !',
   'shell.update.copyCmd': 'Copier',
+  'shell.update.applyNow': 'Mettre à jour',
+  'shell.update.applying':
+    'Téléchargement de la nouvelle image et préparation de la mise à jour...',
+  'shell.update.restarting':
+    'VpsDeck redémarre avec la nouvelle version. La page va se recharger automatiquement...',
+  'shell.update.confirmApply':
+    "Mettre à jour VpsDeck vers {version} maintenant ? L'interface web va redémarrer quelques secondes.",
+  'shell.update.applyFailed': 'La mise à jour automatique a échoué',
+  'shell.update.orManual': 'Ou mettre à jour manuellement sur votre VPS :',
+  'shell.update.timeout':
+    "VpsDeck met plus de temps que prévu à redémarrer. Essayez d'actualiser la page.",
 
   // Dashboard
   'dashboard.loading': 'Chargement...',

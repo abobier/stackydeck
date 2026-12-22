@@ -116,8 +116,13 @@ export default function App() {
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [updatePhase, setUpdatePhase] = useState<'idle' | 'applying' | 'restarting' | 'error'>(
+    'idle'
+  );
+  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const UPDATE_CMD = 'cd /opt/vpsdeck && ./install.sh --update';
+  const isUpdating = updatePhase === 'applying' || updatePhase === 'restarting';
 
   const checkUpdate = async (force = false) => {
     setCheckingUpdate(true);
@@ -144,6 +149,55 @@ export default function App() {
     } catch {
       // ignore clipboard errors
     }
+  };
+
+  const handleApplyUpdate = async () => {
+    if (!updateInfo?.latest_version || isUpdating) return;
+    const confirmed = window.confirm(
+      t('shell.update.confirmApply', { version: `v${updateInfo.latest_version}` })
+    );
+    if (!confirmed) return;
+
+    const prevVersion = updateInfo.current_version;
+    setShowUpdateModal(true);
+    setUpdateError(null);
+    setUpdatePhase('applying');
+
+    try {
+      await apiRequest('/api/system/update/apply', { method: 'POST' });
+    } catch (err: any) {
+      setUpdatePhase('error');
+      setUpdateError(err?.message || t('shell.update.applyFailed'));
+      return;
+    }
+
+    setUpdatePhase('restarting');
+    await new Promise((resolve) => setTimeout(resolve, 4000));
+
+    let sawDisconnect = false;
+    for (let attempt = 0; attempt < 35; attempt++) {
+      try {
+        const res = await fetch('/api/system/update?force=true', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (!res.ok) {
+          sawDisconnect = true;
+        } else {
+          const info: UpdateInfo = await res.json();
+          if ((info.current_version && info.current_version !== prevVersion) || sawDisconnect) {
+            window.location.reload();
+            return;
+          }
+        }
+      } catch {
+        sawDisconnect = true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+
+    setUpdatePhase('error');
+    setUpdateError(t('shell.update.timeout'));
   };
 
   const checkAuth = async () => {
@@ -417,6 +471,19 @@ export default function App() {
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isUpdating}
+                  onClick={handleApplyUpdate}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+                >
+                  {isUpdating ? (
+                    <RefreshCw className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <ArrowUpCircle className="h-3 w-3" />
+                  )}
+                  {t('shell.update.applyNow')}
+                </button>
                 {updateInfo.release_url && (
                   <a
                     href={updateInfo.release_url}
@@ -429,12 +496,14 @@ export default function App() {
                   </a>
                 )}
                 <button
+                  type="button"
                   onClick={() => setShowUpdateModal(true)}
-                  className="rounded-lg bg-sky-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                  className="rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
                 >
                   {t('shell.update.modalTitle')}
                 </button>
                 <button
+                  type="button"
                   onClick={() => setUpdateDismissed(true)}
                   className="rounded p-1 text-sky-300/70 hover:bg-sky-500/20 hover:text-white"
                   aria-label={t('common.close')}
@@ -536,8 +605,9 @@ export default function App() {
               </h3>
               <button
                 type="button"
+                disabled={isUpdating}
                 onClick={() => setShowUpdateModal(false)}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -582,31 +652,60 @@ export default function App() {
               )}
 
               {updateInfo.update_available && (
-                <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3">
-                  <div className="font-medium text-sky-200">
-                    {t('shell.update.howToUpdate')}
-                  </div>
-                  <div className="flex items-center gap-2 rounded-md bg-slate-950 px-2.5 py-2">
-                    <code className="flex-1 truncate font-mono text-[11px] text-emerald-300">
-                      {UPDATE_CMD}
-                    </code>
+                <div className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3">
+                  {isUpdating ? (
+                    <div className="flex items-center gap-2.5 rounded-lg bg-emerald-500/15 p-3 text-emerald-200 ring-1 ring-emerald-500/30">
+                      <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-emerald-400" />
+                      <span>
+                        {updatePhase === 'applying'
+                          ? t('shell.update.applying')
+                          : t('shell.update.restarting')}
+                      </span>
+                    </div>
+                  ) : (
                     <button
                       type="button"
-                      onClick={handleCopyUpdateCmd}
-                      className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      onClick={handleApplyUpdate}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
                     >
-                      {copiedCmd ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-400" />
-                          {t('shell.update.copied')}
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          {t('shell.update.copyCmd')}
-                        </>
-                      )}
+                      <ArrowUpCircle className="h-4 w-4" />
+                      {t('shell.update.applyNow')}
+                      {updateInfo.latest_version ? ` (v${updateInfo.latest_version})` : ''}
                     </button>
+                  )}
+
+                  {updatePhase === 'error' && updateError && (
+                    <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-300">
+                      {updateError}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5 border-t border-sky-500/20 pt-2.5">
+                    <div className="font-medium text-sky-200">
+                      {t('shell.update.orManual')}
+                    </div>
+                    <div className="flex items-center gap-2 rounded-md bg-slate-950 px-2.5 py-2">
+                      <code className="flex-1 truncate font-mono text-[11px] text-emerald-300">
+                        {UPDATE_CMD}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyUpdateCmd}
+                        className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                      >
+                        {copiedCmd ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            {t('shell.update.copied')}
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            {t('shell.update.copyCmd')}
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
@@ -615,7 +714,7 @@ export default function App() {
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                disabled={checkingUpdate}
+                disabled={checkingUpdate || isUpdating}
                 onClick={() => checkUpdate(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
               >
@@ -636,8 +735,9 @@ export default function App() {
                 )}
                 <button
                   type="button"
+                  disabled={isUpdating}
                   onClick={() => setShowUpdateModal(false)}
-                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {t('common.close')}
                 </button>
