@@ -1,0 +1,56 @@
+use rusqlite::{Connection, Result};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+pub type DbPool = Arc<Mutex<Connection>>;
+
+pub fn init_db(path: &Path) -> Result<DbPool> {
+    let conn = Connection::open(path)?;
+    conn.execute_batch(
+        "
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA foreign_keys = ON;
+
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS metrics_history (
+            ts INTEGER PRIMARY KEY,
+            cpu_percent REAL NOT NULL,
+            mem_used_bytes INTEGER NOT NULL,
+            mem_total_bytes INTEGER NOT NULL,
+            swap_used_bytes INTEGER NOT NULL,
+            swap_total_bytes INTEGER NOT NULL,
+            disk_used_bytes INTEGER NOT NULL,
+            disk_total_bytes INTEGER NOT NULL,
+            net_rx_bps REAL NOT NULL,
+            net_tx_bps REAL NOT NULL,
+            load_1 REAL NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS proxy_hosts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            domains TEXT NOT NULL,
+            scheme TEXT NOT NULL DEFAULT 'http',
+            forward_host TEXT NOT NULL,
+            forward_port INTEGER NOT NULL,
+            ssl_enabled INTEGER NOT NULL DEFAULT 0,
+            force_ssl INTEGER NOT NULL DEFAULT 0,
+            websockets INTEGER NOT NULL DEFAULT 1,
+            client_max_body_size TEXT NOT NULL DEFAULT '50m',
+            custom_nginx TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            ssl_email TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+        ",
+    )?;
+
+    Ok(Arc::new(Mutex::new(conn)))
+}

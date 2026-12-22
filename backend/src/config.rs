@@ -1,0 +1,101 @@
+use rand::RngCore;
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub listen_addr: String,
+    pub data_dir: PathBuf,
+    pub stacks_dir: PathBuf,
+    pub nginx_conf_dir: PathBuf,
+    pub letsencrypt_dir: PathBuf,
+    pub nginx_container: String,
+    pub certbot_container: String,
+    pub admin_domain: Option<String>,
+    pub admin_email: Option<String>,
+    pub jwt_secret: String,
+    pub cookie_secure: bool,
+    pub metrics_interval_secs: u64,
+    pub metrics_retention_hours: i64,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, Box<dyn std::error::Error>> {
+        let listen_addr = env::var("VPSDECK_LISTEN").unwrap_or_else(|_| "0.0.0.0:3001".to_string());
+        let data_dir = PathBuf::from(env::var("VPSDECK_DATA_DIR").unwrap_or_else(|_| "/data".to_string()));
+        let stacks_dir = PathBuf::from(env::var("VPSDECK_STACKS_DIR").unwrap_or_else(|_| "/opt/stacks".to_string()));
+        let nginx_conf_dir =
+            PathBuf::from(env::var("VPSDECK_NGINX_CONF_DIR").unwrap_or_else(|_| "/etc/nginx/conf.d".to_string()));
+        let letsencrypt_dir =
+            PathBuf::from(env::var("VPSDECK_LETSENCRYPT_DIR").unwrap_or_else(|_| "/etc/letsencrypt".to_string()));
+        let nginx_container =
+            env::var("VPSDECK_NGINX_CONTAINER").unwrap_or_else(|_| "vpsdeck-nginx".to_string());
+        let certbot_container =
+            env::var("VPSDECK_CERTBOT_CONTAINER").unwrap_or_else(|_| "vpsdeck-certbot".to_string());
+        let admin_domain = env::var("VPSDECK_ADMIN_DOMAIN")
+            .ok()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty());
+        let admin_email = env::var("VPSDECK_ADMIN_EMAIL")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let cookie_secure = env::var("VPSDECK_COOKIE_SECURE")
+            .map(|v| v == "true" || v == "1")
+            .unwrap_or(false);
+        let metrics_interval_secs = env::var("VPSDECK_METRICS_INTERVAL")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(5);
+        let metrics_retention_hours = env::var("VPSDECK_METRICS_RETENTION_HOURS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(168); // 7 days
+
+        fs::create_dir_all(&data_dir)?;
+        fs::create_dir_all(&stacks_dir)?;
+        let _ = fs::create_dir_all(&nginx_conf_dir);
+
+        let jwt_secret = match env::var("VPSDECK_JWT_SECRET") {
+            Ok(s) if s.len() >= 32 => s,
+            _ => {
+                let secret_path = data_dir.join("jwt.secret");
+                if secret_path.exists() {
+                    fs::read_to_string(&secret_path)?.trim().to_string()
+                } else {
+                    let mut bytes = [0u8; 32];
+                    rand::thread_rng().fill_bytes(&mut bytes);
+                    let generated = hex::encode(bytes);
+                    fs::write(&secret_path, &generated)?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        let _ = fs::set_permissions(&secret_path, fs::Permissions::from_mode(0o600));
+                    }
+                    generated
+                }
+            }
+        };
+
+        Ok(Self {
+            listen_addr,
+            data_dir,
+            stacks_dir,
+            nginx_conf_dir,
+            letsencrypt_dir,
+            nginx_container,
+            certbot_container,
+            admin_domain,
+            admin_email,
+            jwt_secret,
+            cookie_secure,
+            metrics_interval_secs,
+            metrics_retention_hours,
+        })
+    }
+
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join("vpsdeck.db")
+    }
+}

@@ -1,0 +1,842 @@
+use crate::docker_api::exec_in_container;
+use crate::state::AppState;
+use axum::{
+    extract::{Path, State},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
+use chrono::Utc;
+use regex::Regex;
+use rusqlite::OptionalExtension;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyHost {
+    pub id: i64,
+    pub domains: Vec<String>,
+    pub scheme: String,
+    pub forward_host: String,
+    pub forward_port: u16,
+    pub ssl_enabled: bool,
+    pub force_ssl: bool,
+    pub websockets: bool,
+    pub client_max_body_size: String,
+    pub custom_nginx: String,
+    pub enabled: bool,
+    pub ssl_email: String,
+    pub cert_exists: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ProxyHostPayload {
+    pub domains: Vec<String>,
+    pub scheme: Option<String>,
+    pub forward_host: String,
+    pub forward_port: u16,
+    pub force_ssl: Option<bool>,
+    pub websockets: Option<bool>,
+    pub client_max_body_size: Option<String>,
+    pub custom_nginx: Option<String>,
+    pub enabled: Option<bool>,
+    pub ssl_email: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct IssueSslPayload {
+    pub email: String,
+    pub force_ssl: Option<bool>,
+}
+
+fn domain_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$")
+            .unwrap()
+    })
+}
+
+fn host_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9._-]+$").unwrap())
+}
+
+fn body_size_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[0-9]+[kKmMgG]?$").unwrap())
+}
+
+fn email_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[^\s@;]+@[^\s@;]+\.[^\s@;]+$").unwrap())
+}
+
+fn validate_payload(p: &ProxyHostPayload) -> Result<Vec<String>, String> {
+    let domains: Vec<String> = p
+        .domains
+        .iter()
+        .map(|d| d.trim().to_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
+    if domains.is_empty() {
+        return Err("Au moins un nom de domaine est requis.".to_string());
+    }
+    for d in &domains {
+        if !domain_regex().is_match(d) {
+            return Err(format!("Domaine invalide: {d}"));
+        }
+    }
+    let scheme = p.scheme.as_deref().unwrap_or("http");
+    if scheme != "http" && scheme != "https" {
+        return Err("Le protocole cible doit être http ou https.".to_string());
+    }
+    if !host_regex().is_match(p.forward_host.trim()) {
+        return Err("Hôte cible invalide (nom de conteneur, IP ou hostname).".to_string());
+    }
+    if p.forward_port == 0 {
+        return Err("Port cible invalide (1-65535).".to_string());
+    }
+    let max_body = p.client_max_body_size.as_deref().unwrap_or("50m").trim();
+    if !body_size_regex().is_match(max_body) {
+        return Err("client_max_body_size invalide (ex: 50m, 100M, 1g).".to_string());
+    }
+    Ok(domains)
+}
+
+fn cert_path(letsencrypt_dir: &std::path::Path, primary_domain: &str) -> PathBuf {
+    letsencrypt_dir
+        .join("live")
+        .join(primary_domain)
+        .join("fullchain.pem")
+}
+
+fn conf_path(nginx_conf_dir: &std::path::Path, id: i64) -> PathBuf {
+    nginx_conf_dir.join(format!("vpsdeck-host-{id}.conf"))
+}
+
+pub fn render_nginx_config(host: &ProxyHost) -> String {
+    if !host.enabled {
+        return format!(
+            "# VpsDeck proxy host #{} ({}) désactivé\n",
+            host.id,
+            host.domains.join(", ")
+        );
+    }
+
+    let server_names = host.domains.join(" ");
+    let primary = host.domains.first().cloned().unwrap_or_default();
+    let upstream = format!("{}://{}:{}", host.scheme, host.forward_host, host.forward_port);
+
+    let ws_block = if host.websockets {
+        "        proxy_http_version 1.1;\n        proxy_set_header Upgrade $http_upgrade;\n        proxy_set_header Connection $connection_upgrade;\n"
+    } else {
+        "        proxy_http_version 1.1;\n"
+    };
+
+    let custom = if host.custom_nginx.trim().is_empty() {
+        String::new()
+    } else {
+        let indented: Vec<String> = host
+            .custom_nginx
+            .lines()
+            .map(|l| format!("    {l}"))
+            .collect();
+        format!("\n    # Directives personnalisées\n{}\n", indented.join("\n"))
+    };
+
+    let location_block = format!(
+        "    location / {{\n        set $upstream {upstream};\n        proxy_pass $upstream;\n{ws_block}        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_read_timeout 300s;\n        proxy_send_timeout 300s;\n    }}\n"
+    );
+
+    if host.ssl_enabled && host.cert_exists {
+        let http_body = if host.force_ssl {
+            "    location / {\n        return 301 https://$host$request_uri;\n    }\n".to_string()
+        } else {
+            format!("    resolver 127.0.0.11 valid=30s ipv6=off;\n    client_max_body_size {};\n{location_block}{custom}", host.client_max_body_size)
+        };
+
+        format!(
+            "# Généré automatiquement par VpsDeck (host #{id})\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name {server_names};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n{http_body}}}\n\nserver {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    server_name {server_names};\n\n    ssl_certificate /etc/letsencrypt/live/{primary}/fullchain.pem;\n    ssl_certificate_key /etc/letsencrypt/live/{primary}/privkey.pem;\n    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_prefer_server_ciphers off;\n    ssl_session_cache shared:SSL:10m;\n    ssl_session_timeout 1d;\n\n    resolver 127.0.0.11 valid=30s ipv6=off;\n    client_max_body_size {max_body};\n\n{location_block}{custom}}}\n",
+            id = host.id,
+            max_body = host.client_max_body_size,
+        )
+    } else {
+        format!(
+            "# Généré automatiquement par VpsDeck (host #{id})\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name {server_names};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n    resolver 127.0.0.11 valid=30s ipv6=off;\n    client_max_body_size {max_body};\n\n{location_block}{custom}}}\n",
+            id = host.id,
+            max_body = host.client_max_body_size,
+        )
+    }
+}
+
+fn load_host_by_id(state: &AppState, id: i64) -> Result<Option<ProxyHost>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT id, domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at
+         FROM proxy_hosts WHERE id = ?1",
+        [id],
+        |row| {
+            let domains_str: String = row.get(1)?;
+            let domains: Vec<String> = domains_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let primary = domains.first().cloned().unwrap_or_default();
+            let cert_exists = !primary.is_empty()
+                && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            Ok(ProxyHost {
+                id: row.get(0)?,
+                domains,
+                scheme: row.get(2)?,
+                forward_host: row.get(3)?,
+                forward_port: row.get::<_, i64>(4)? as u16,
+                ssl_enabled: row.get::<_, i64>(5)? != 0,
+                force_ssl: row.get::<_, i64>(6)? != 0,
+                websockets: row.get::<_, i64>(7)? != 0,
+                client_max_body_size: row.get(8)?,
+                custom_nginx: row.get(9)?,
+                enabled: row.get::<_, i64>(10)? != 0,
+                ssl_email: row.get(11)?,
+                cert_exists,
+                created_at: row.get(12)?,
+                updated_at: row.get(13)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at
+             FROM proxy_hosts ORDER BY id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let domains_str: String = row.get(1)?;
+            let domains: Vec<String> = domains_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let primary = domains.first().cloned().unwrap_or_default();
+            let cert_exists = !primary.is_empty()
+                && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            Ok(ProxyHost {
+                id: row.get(0)?,
+                domains,
+                scheme: row.get(2)?,
+                forward_host: row.get(3)?,
+                forward_port: row.get::<_, i64>(4)? as u16,
+                ssl_enabled: row.get::<_, i64>(5)? != 0,
+                force_ssl: row.get::<_, i64>(6)? != 0,
+                websockets: row.get::<_, i64>(7)? != 0,
+                client_max_body_size: row.get(8)?,
+                custom_nginx: row.get(9)?,
+                enabled: row.get::<_, i64>(10)? != 0,
+                ssl_email: row.get(11)?,
+                cert_exists,
+                created_at: row.get(12)?,
+                updated_at: row.get(13)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(rows.filter_map(Result::ok).collect())
+}
+
+async fn test_and_reload_nginx(state: &AppState) -> Result<String, String> {
+    let Some(docker) = state.docker.as_ref() else {
+        return Ok("Docker indisponible (rechargement Nginx ignoré en mode local).".to_string());
+    };
+
+    let (code, test_out) = exec_in_container(
+        docker,
+        &state.config.nginx_container,
+        vec!["nginx".into(), "-t".into()],
+    )
+    .await?;
+
+    if code != 0 {
+        return Err(format!("Validation Nginx (nginx -t) échouée:\n{test_out}"));
+    }
+
+    let (rc, reload_out) = exec_in_container(
+        docker,
+        &state.config.nginx_container,
+        vec!["nginx".into(), "-s".into(), "reload".into()],
+    )
+    .await?;
+
+    if rc != 0 {
+        return Err(format!("Rechargement Nginx échoué:\n{reload_out}"));
+    }
+
+    Ok(format!("{test_out}\n{reload_out}").trim().to_string())
+}
+
+async fn write_and_apply_host(state: &AppState, host: &ProxyHost) -> Result<String, String> {
+    let path = conf_path(&state.config.nginx_conf_dir, host.id);
+    let previous = fs::read_to_string(&path).ok();
+    let rendered = render_nginx_config(host);
+
+    fs::write(&path, &rendered).map_err(|e| format!("Écriture config Nginx échouée: {e}"))?;
+
+    match test_and_reload_nginx(state).await {
+        Ok(out) => Ok(out),
+        Err(err) => {
+            // Rollback immediately so Nginx never stays broken
+            match previous {
+                Some(old) => {
+                    let _ = fs::write(&path, old);
+                }
+                None => {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
+/// Regenerates all proxy host files on startup to guarantee disk matches SQLite.
+pub async fn sync_all_configs(state: &AppState) {
+    if let Ok(hosts) = load_all_hosts(state) {
+        for h in &hosts {
+            let path = conf_path(&state.config.nginx_conf_dir, h.id);
+            let _ = fs::write(&path, render_nginx_config(h));
+        }
+        let _ = test_and_reload_nginx(state).await;
+    }
+}
+
+/// Automatically registers the VpsDeck admin domain (e.g. `deck.example.be`) as a Nginx Proxy Host
+/// and provisions its Let's Encrypt HTTPS certificate if `VPSDECK_ADMIN_EMAIL` is configured.
+pub async fn bootstrap_admin_host(state: AppState) {
+    let Some(domain) = state.config.admin_domain.clone() else {
+        return;
+    };
+    if !domain_regex().is_match(&domain) {
+        tracing::warn!("VPSDECK_ADMIN_DOMAIN invalide ignoré: {domain}");
+        return;
+    }
+
+    let email = state.config.admin_email.clone().unwrap_or_default();
+
+    // Find existing host for this domain or create one
+    let existing_id = load_all_hosts(&state)
+        .ok()
+        .and_then(|hosts| {
+            hosts
+                .into_iter()
+                .find(|h| h.domains.iter().any(|d| d == &domain))
+                .map(|h| h.id)
+        });
+
+    let host_id = match existing_id {
+        Some(id) => id,
+        None => {
+            let now = Utc::now().timestamp();
+            let conn = match state.db.lock() {
+                Ok(c) => c,
+                Err(_) => return,
+            };
+            if let Err(e) = conn.execute(
+                "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at)
+                 VALUES (?1, 'http', 'vpsdeck', 3001, 0, 1, 1, '50m', '', 1, ?2, ?3, ?3)",
+                rusqlite::params![domain, email, now],
+            ) {
+                tracing::warn!("Impossible de créer l'hôte admin {domain}: {e}");
+                return;
+            }
+            conn.last_insert_rowid()
+        }
+    };
+
+    let Ok(Some(mut host)) = load_host_by_id(&state, host_id) else {
+        return;
+    };
+
+    // If certificate already exists on disk, ensure SSL is enabled right away
+    if host.cert_exists && !host.ssl_enabled {
+        host.ssl_enabled = true;
+        host.force_ssl = true;
+        if let Ok(conn) = state.db.lock() {
+            let _ = conn.execute(
+                "UPDATE proxy_hosts SET ssl_enabled = 1, force_ssl = 1 WHERE id = ?1",
+                [host_id],
+            );
+        }
+    }
+
+    if let Err(e) = write_and_apply_host(&state, &host).await {
+        tracing::warn!("Application config Nginx admin ({domain}) échouée: {e}");
+        return;
+    }
+    tracing::info!("Hôte proxy admin configuré pour {domain} -> vpsdeck:3001");
+
+    // Provision Let's Encrypt certificate asynchronously if email is valid and cert not yet issued
+    if !host.cert_exists && email_regex().is_match(&email) {
+        let state_bg = state.clone();
+        let domain_bg = domain.clone();
+        let email_bg = email.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let Some(docker) = state_bg.docker.as_ref() else {
+                return;
+            };
+            tracing::info!("Génération automatique du certificat SSL Let's Encrypt pour {domain_bg}...");
+            let cmd = vec![
+                "certbot".to_string(),
+                "certonly".to_string(),
+                "--webroot".to_string(),
+                "-w".to_string(),
+                "/var/www/certbot".to_string(),
+                "--email".to_string(),
+                email_bg.clone(),
+                "--agree-tos".to_string(),
+                "--non-interactive".to_string(),
+                "--keep-until-expiring".to_string(),
+                "-d".to_string(),
+                domain_bg.clone(),
+            ];
+            match exec_in_container(docker, &state_bg.config.certbot_container, cmd).await {
+                Ok((0, _)) => {
+                    if let Ok(Some(mut h)) = load_host_by_id(&state_bg, host_id) {
+                        if h.cert_exists {
+                            h.ssl_enabled = true;
+                            h.force_ssl = true;
+                            h.ssl_email = email_bg.clone();
+                            h.updated_at = Utc::now().timestamp();
+                            if write_and_apply_host(&state_bg, &h).await.is_ok() {
+                                if let Ok(conn) = state_bg.db.lock() {
+                                    let _ = conn.execute(
+                                        "UPDATE proxy_hosts SET ssl_enabled = 1, force_ssl = 1, ssl_email = ?1, updated_at = ?2 WHERE id = ?3",
+                                        rusqlite::params![h.ssl_email, h.updated_at, host_id],
+                                    );
+                                }
+                                tracing::info!("Certificat SSL activé pour https://{domain_bg}");
+                            }
+                        }
+                    }
+                }
+                Ok((_, out)) => {
+                    tracing::warn!("Certbot automatique échoué pour {domain_bg}: {out}");
+                }
+                Err(e) => {
+                    tracing::warn!("Erreur exec certbot pour {domain_bg}: {e}");
+                }
+            }
+        });
+    }
+}
+
+pub async fn list_hosts(State(state): State<AppState>) -> Response {
+    match load_all_hosts(&state) {
+        Ok(hosts) => Json(hosts).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn create_host(
+    State(state): State<AppState>,
+    Json(payload): Json<ProxyHostPayload>,
+) -> Response {
+    let domains = match validate_payload(&payload) {
+        Ok(d) => d,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    };
+
+    let now = Utc::now().timestamp();
+    let domains_csv = domains.join(",");
+    let scheme = payload.scheme.unwrap_or_else(|| "http".to_string());
+    let forward_host = payload.forward_host.trim().to_string();
+    let force_ssl = payload.force_ssl.unwrap_or(false);
+    let websockets = payload.websockets.unwrap_or(true);
+    let max_body = payload
+        .client_max_body_size
+        .unwrap_or_else(|| "50m".to_string())
+        .trim()
+        .to_string();
+    let custom_nginx = payload.custom_nginx.unwrap_or_default();
+    let enabled = payload.enabled.unwrap_or(true);
+    let ssl_email = payload.ssl_email.unwrap_or_default().trim().to_string();
+
+    let id: i64 = {
+        let conn = state.db.lock().unwrap();
+        if let Err(e) = conn.execute(
+            "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
+            rusqlite::params![
+                domains_csv,
+                scheme,
+                forward_host,
+                payload.forward_port as i64,
+                if force_ssl { 1 } else { 0 },
+                if websockets { 1 } else { 0 },
+                max_body,
+                custom_nginx,
+                if enabled { 1 } else { 0 },
+                ssl_email,
+                now
+            ],
+        ) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+        conn.last_insert_rowid()
+    };
+
+    let Ok(Some(host)) = load_host_by_id(&state, id) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "Impossible de relire l'hôte créé." })),
+        )
+            .into_response();
+    };
+
+    if let Err(err) = write_and_apply_host(&state, &host).await {
+        // Delete DB row if Nginx validation failed on creation
+        let conn = state.db.lock().unwrap();
+        let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [id]);
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    (StatusCode::CREATED, Json(host)).into_response()
+}
+
+pub async fn update_host(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<ProxyHostPayload>,
+) -> Response {
+    let domains = match validate_payload(&payload) {
+        Ok(d) => d,
+        Err(e) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    };
+
+    let Ok(Some(existing)) = load_host_by_id(&state, id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Hôte proxy introuvable." })),
+        )
+            .into_response();
+    };
+
+    let now = Utc::now().timestamp();
+    let updated = ProxyHost {
+        id,
+        domains: domains.clone(),
+        scheme: payload.scheme.unwrap_or(existing.scheme.clone()),
+        forward_host: payload.forward_host.trim().to_string(),
+        forward_port: payload.forward_port,
+        ssl_enabled: existing.ssl_enabled,
+        force_ssl: payload.force_ssl.unwrap_or(existing.force_ssl),
+        websockets: payload.websockets.unwrap_or(existing.websockets),
+        client_max_body_size: payload
+            .client_max_body_size
+            .unwrap_or(existing.client_max_body_size.clone())
+            .trim()
+            .to_string(),
+        custom_nginx: payload
+            .custom_nginx
+            .unwrap_or(existing.custom_nginx.clone()),
+        enabled: payload.enabled.unwrap_or(existing.enabled),
+        ssl_email: payload
+            .ssl_email
+            .unwrap_or(existing.ssl_email.clone())
+            .trim()
+            .to_string(),
+        cert_exists: !domains.is_empty()
+            && cert_path(&state.config.letsencrypt_dir, &domains[0]).exists(),
+        created_at: existing.created_at,
+        updated_at: now,
+    };
+
+    if let Err(err) = write_and_apply_host(&state, &updated).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    {
+        let conn = state.db.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE proxy_hosts
+             SET domains = ?1, scheme = ?2, forward_host = ?3, forward_port = ?4, force_ssl = ?5, websockets = ?6, client_max_body_size = ?7, custom_nginx = ?8, enabled = ?9, ssl_email = ?10, updated_at = ?11
+             WHERE id = ?12",
+            rusqlite::params![
+                updated.domains.join(","),
+                updated.scheme,
+                updated.forward_host,
+                updated.forward_port as i64,
+                if updated.force_ssl { 1 } else { 0 },
+                if updated.websockets { 1 } else { 0 },
+                updated.client_max_body_size,
+                updated.custom_nginx,
+                if updated.enabled { 1 } else { 0 },
+                updated.ssl_email,
+                now,
+                id
+            ],
+        );
+    }
+
+    Json(updated).into_response()
+}
+
+pub async fn delete_host(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    let path = conf_path(&state.config.nginx_conf_dir, id);
+    let _ = fs::remove_file(&path);
+    {
+        let conn = state.db.lock().unwrap();
+        let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [id]);
+    }
+    let _ = test_and_reload_nginx(&state).await;
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+pub async fn issue_ssl(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<IssueSslPayload>,
+) -> Response {
+    let email = payload.email.trim().to_string();
+    if !email_regex().is_match(&email) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Adresse email invalide pour Let's Encrypt." })),
+        )
+            .into_response();
+    }
+
+    let Ok(Some(mut host)) = load_host_by_id(&state, id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Hôte proxy introuvable." })),
+        )
+            .into_response();
+    };
+
+    let Some(docker) = state.docker.as_ref() else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": "Docker indisponible." })),
+        )
+            .into_response();
+    };
+
+    // 1. Ensure HTTP block with ACME challenge location is active in Nginx first
+    host.enabled = true;
+    if !host.cert_exists {
+        host.ssl_enabled = false;
+    }
+    if let Err(err) = write_and_apply_host(&state, &host).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    // 2. Run certbot certonly inside certbot container
+    let mut cmd = vec![
+        "certbot".to_string(),
+        "certonly".to_string(),
+        "--webroot".to_string(),
+        "-w".to_string(),
+        "/var/www/certbot".to_string(),
+        "--email".to_string(),
+        email.clone(),
+        "--agree-tos".to_string(),
+        "--non-interactive".to_string(),
+        "--keep-until-expiring".to_string(),
+        "--expand".to_string(),
+    ];
+    for d in &host.domains {
+        cmd.push("-d".to_string());
+        cmd.push(d.clone());
+    }
+
+    let (exit_code, certbot_out) =
+        match exec_in_container(docker, &state.config.certbot_container, cmd).await {
+            Ok(res) => res,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        };
+
+    if exit_code != 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Certbot a échoué (vérifie que le DNS pointe bien vers ton VPS et que le port 80 est ouvert):\n{certbot_out}")
+            })),
+        )
+            .into_response();
+    }
+
+    // 3. Enable SSL in DB and regenerate Nginx config
+    let primary = host.domains.first().cloned().unwrap_or_default();
+    host.cert_exists = cert_path(&state.config.letsencrypt_dir, &primary).exists();
+    host.ssl_enabled = host.cert_exists;
+    host.force_ssl = payload.force_ssl.unwrap_or(true);
+    host.ssl_email = email.clone();
+    host.updated_at = Utc::now().timestamp();
+
+    if let Err(err) = write_and_apply_host(&state, &host).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    {
+        let conn = state.db.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE proxy_hosts SET ssl_enabled = ?1, force_ssl = ?2, ssl_email = ?3, enabled = 1, updated_at = ?4 WHERE id = ?5",
+            rusqlite::params![
+                if host.ssl_enabled { 1 } else { 0 },
+                if host.force_ssl { 1 } else { 0 },
+                host.ssl_email,
+                host.updated_at,
+                id
+            ],
+        );
+    }
+
+    Json(serde_json::json!({
+        "ok": true,
+        "host": host,
+        "output": certbot_out
+    }))
+    .into_response()
+}
+
+pub async fn reload_nginx(State(state): State<AppState>) -> Response {
+    match test_and_reload_nginx(&state).await {
+        Ok(out) => Json(serde_json::json!({ "ok": true, "output": out })).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn renew_all_ssl(State(state): State<AppState>) -> Response {
+    let Some(docker) = state.docker.as_ref() else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": "Docker indisponible." })),
+        )
+            .into_response();
+    };
+
+    let (code, out) = match exec_in_container(
+        docker,
+        &state.config.certbot_container,
+        vec![
+            "certbot".into(),
+            "renew".into(),
+            "--webroot".into(),
+            "-w".into(),
+            "/var/www/certbot".into(),
+        ],
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    };
+
+    if code != 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": out })),
+        )
+            .into_response();
+    }
+
+    let _ = test_and_reload_nginx(&state).await;
+    Json(serde_json::json!({ "ok": true, "output": out })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_http_and_https_nginx_blocks() {
+        let host = ProxyHost {
+            id: 42,
+            domains: vec!["app.example.be".into()],
+            scheme: "http".into(),
+            forward_host: "my-app".into(),
+            forward_port: 8080,
+            ssl_enabled: true,
+            force_ssl: true,
+            websockets: true,
+            client_max_body_size: "100m".into(),
+            custom_nginx: "".into(),
+            enabled: true,
+            ssl_email: "admin@example.be".into(),
+            cert_exists: true,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let conf = render_nginx_config(&host);
+        assert!(conf.contains("listen 443 ssl;"));
+        assert!(conf.contains("return 301 https://$host$request_uri;"));
+        assert!(conf.contains("set $upstream http://my-app:8080;"));
+        assert!(conf.contains("resolver 127.0.0.11"));
+        assert!(conf.contains("/etc/letsencrypt/live/app.example.be/fullchain.pem"));
+    }
+}

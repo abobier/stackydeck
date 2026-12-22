@@ -1,0 +1,161 @@
+mod auth;
+mod config;
+mod db;
+mod docker_api;
+mod docker_run_parser;
+mod metrics;
+mod proxy;
+mod stacks;
+mod state;
+
+use crate::config::Config;
+use crate::state::AppState;
+use axum::{
+    http::{header, StatusCode, Uri},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post, put},
+    Router,
+};
+use bollard::Docker;
+use rust_embed::RustEmbed;
+use std::sync::Arc;
+use tokio::sync::{broadcast, RwLock};
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+#[derive(RustEmbed)]
+#[folder = "../frontend/dist"]
+struct FrontendAssets;
+
+async fn serve_spa(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let target = if path.is_empty() { "index.html" } else { path };
+
+    if let Some(asset) = FrontendAssets::get(target) {
+        let mime = mime_guess::from_path(target).first_or_octet_stream();
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, mime.as_ref())],
+            asset.data,
+        )
+            .into_response();
+    }
+
+    if let Some(index) = FrontendAssets::get("index.html") {
+        return (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            index.data,
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::NOT_FOUND,
+        "Frontend non compilé (exécutez npm run build dans frontend/).",
+    )
+        .into_response()
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "vpsdeck=info,tower_http=info".into()),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    let cfg = Config::from_env()?;
+    let db_pool = db::init_db(&cfg.db_path())?;
+
+    let docker = match Docker::connect_with_local_defaults() {
+        Ok(d) => match d.ping().await {
+            Ok(_) => {
+                tracing::info!("Connecté au daemon Docker.");
+                Some(d)
+            }
+            Err(e) => {
+                tracing::warn!("Docker ping échoué: {e}");
+                None
+            }
+        },
+        Err(e) => {
+            tracing::warn!("Impossible de se connecter à Docker: {e}");
+            None
+        }
+    };
+
+    let (metrics_tx, _) = broadcast::channel(64);
+    let app_state = AppState {
+        config: cfg.clone(),
+        db: db_pool,
+        docker,
+        latest_metrics: Arc::new(RwLock::new(None)),
+        metrics_tx,
+    };
+
+    metrics::spawn_collector(app_state.clone());
+    proxy::sync_all_configs(&app_state).await;
+    proxy::bootstrap_admin_host(app_state.clone()).await;
+
+    let public_api = Router::new()
+        .route("/api/auth/status", get(auth::status))
+        .route("/api/auth/setup", post(auth::setup))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/logout", post(auth::logout));
+
+    let protected_api = Router::new()
+        .route("/api/auth/password", post(auth::change_password))
+        // Metrics
+        .route("/api/metrics/current", get(metrics::get_current))
+        .route("/api/metrics/history", get(metrics::get_history))
+        .route("/api/ws/metrics", get(metrics::ws_metrics))
+        // Docker containers
+        .route("/api/containers", get(docker_api::list_containers))
+        .route("/api/containers/:id/start", post(docker_api::start_container))
+        .route("/api/containers/:id/stop", post(docker_api::stop_container))
+        .route("/api/containers/:id/restart", post(docker_api::restart_container))
+        .route("/api/containers/:id", delete(docker_api::remove_container))
+        .route("/api/ws/containers/:id/logs", get(docker_api::ws_container_logs))
+        .route("/api/ws/containers/:id/exec", get(docker_api::ws_container_exec))
+        // Compose stacks
+        .route("/api/stacks", get(stacks::list_stacks).post(stacks::create_stack))
+        .route("/api/stacks/convert-run", post(stacks::convert_run_endpoint))
+        .route(
+            "/api/stacks/:name",
+            get(stacks::get_stack)
+                .put(stacks::save_stack)
+                .delete(stacks::delete_stack),
+        )
+        .route("/api/stacks/:name/action", post(stacks::stack_action))
+        .route("/api/ws/stacks/:name/logs", get(stacks::ws_stack_logs))
+        // Nginx Proxy & SSL
+        .route("/api/proxy/hosts", get(proxy::list_hosts).post(proxy::create_host))
+        .route(
+            "/api/proxy/hosts/:id",
+            put(proxy::update_host).delete(proxy::delete_host),
+        )
+        .route("/api/proxy/hosts/:id/ssl", post(proxy::issue_ssl))
+        .route("/api/proxy/reload", post(proxy::reload_nginx))
+        .route("/api/proxy/renew", post(proxy::renew_all_ssl))
+        .layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            auth::require_auth,
+        ));
+
+    let app = Router::new()
+        .merge(public_api)
+        .merge(protected_api)
+        .fallback(serve_spa)
+        .with_state(app_state)
+        .layer(TraceLayer::new_for_http());
+
+    let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
+    tracing::info!("VpsDeck écoute sur http://{}", cfg.listen_addr);
+    axum::serve(listener, app).await?;
+
+    Ok(())
+}
