@@ -33,6 +33,8 @@ export const fr: Record<TranslationKey, string> = {
   'shell.auth.currentPassword': 'Mot de passe actuel',
   'shell.auth.newPassword': 'Nouveau mot de passe (min. 8 car.)',
   'shell.auth.passwordUpdated': 'Mot de passe mis à jour avec succès.',
+  'shell.auth.showPassword': 'Afficher le mot de passe',
+  'shell.auth.hidePassword': 'Masquer le mot de passe',
   'shell.auth.defaultPasswordBanner':
     "Vous utilisez actuellement le mot de passe généré par défaut. Pensez à le modifier pour sécuriser l'accès à VpsDeck.",
   'shell.lang.switchTo': 'Changer de langue',

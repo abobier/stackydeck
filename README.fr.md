@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./docs/icon.jpg" alt="VpsDeck" width="96" />
+</p>
+
 # VpsDeck — Gestionnaire VPS 3-en-1 en Rust
 
 [English](./README.md) | **[Français](./README.fr.md)**
@@ -33,6 +37,7 @@ bash install.sh
   VPSDECK_ADMIN_EMAIL=vous@exemple.be ./install.sh -y
   ```
 - Reconfigurer le domaine / email / SSL : `./install.sh --reconfigure`
+- Réinitialiser le compte admin / générer un nouveau mot de passe : `./install.sh --reset-password`
 - Mettre à jour en une commande : `./install.sh --update`
 - Compiler localement depuis les sources : `./install.sh --build`
 

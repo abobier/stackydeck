@@ -106,6 +106,14 @@ pub fn verify_token(token: &str, secret: &str) -> Option<Claims> {
     .map(|d| d.claims)
 }
 
+fn is_https_request(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim().eq_ignore_ascii_case("https"))
+        .unwrap_or(false)
+}
+
 fn build_auth_cookie(token: &str, secure: bool, clear: bool) -> String {
     let max_age = if clear { 0 } else { TOKEN_TTL_SECS };
     let val = if clear { "" } else { token };
@@ -119,6 +127,34 @@ fn has_any_user(state: &AppState) -> Result<bool, String> {
         .query_row("SELECT COUNT(*) FROM users", [], |row| row.get(0))
         .map_err(|e| e.to_string())?;
     Ok(count > 0)
+}
+
+pub fn reset_admin_user(
+    db: &crate::db::DbPool,
+    email: &str,
+    password: &str,
+) -> Result<String, String> {
+    let username = email.trim().to_lowercase();
+    if username.len() < 3 || username.len() > 128 {
+        return Err("Admin email/username must be between 3 and 128 characters.".to_string());
+    }
+    if password.len() < 8 {
+        return Err("Admin password must be at least 8 characters long.".to_string());
+    }
+
+    let hash = hash_password(password)?;
+    let now = Utc::now().timestamp();
+    let mut conn = db.lock().map_err(|e| e.to_string())?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM users", [])
+        .map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO users (username, password_hash, must_change_password, created_at) VALUES (?1, ?2, 1, ?3)",
+        rusqlite::params![username, hash, now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(username)
 }
 
 pub fn bootstrap_admin_user(state: &AppState) {
@@ -206,6 +242,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
 
 pub async fn setup(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<AuthPayload>,
 ) -> Response {
     let username = payload.username.trim();
@@ -293,7 +330,11 @@ pub async fn setup(
         Json(serde_json::json!({ "ok": true, "username": username })),
     )
         .into_response();
-    let cookie = build_auth_cookie(&token, state.config.cookie_secure, false);
+    let cookie = build_auth_cookie(
+        &token,
+        state.config.cookie_secure || is_https_request(&headers),
+        false,
+    );
     if let Ok(val) = HeaderValue::from_str(&cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, val);
     }
@@ -302,6 +343,7 @@ pub async fn setup(
 
 pub async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<AuthPayload>,
 ) -> Response {
     let username = payload.username.trim();
@@ -354,16 +396,24 @@ pub async fn login(
 
     let mut resp =
         Json(serde_json::json!({ "ok": true, "username": canonical_username })).into_response();
-    let cookie = build_auth_cookie(&token, state.config.cookie_secure, false);
+    let cookie = build_auth_cookie(
+        &token,
+        state.config.cookie_secure || is_https_request(&headers),
+        false,
+    );
     if let Ok(val) = HeaderValue::from_str(&cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, val);
     }
     resp
 }
 
-pub async fn logout(State(state): State<AppState>) -> Response {
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let mut resp = Json(serde_json::json!({ "ok": true })).into_response();
-    let cookie = build_auth_cookie("", state.config.cookie_secure, true);
+    let cookie = build_auth_cookie(
+        "",
+        state.config.cookie_secure || is_https_request(&headers),
+        true,
+    );
     if let Ok(val) = HeaderValue::from_str(&cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, val);
     }
@@ -553,5 +603,36 @@ mod tests {
         assert_eq!(final_flag, 0);
         assert!(verify_password("NewStrongPass999", &final_hash));
         assert!(!verify_password("DifferentBootPass1", &final_hash));
+    }
+
+    #[test]
+    fn reset_admin_user_replaces_existing_account() {
+        let state = test_state(Some("old@example.com"), Some("OldPassword123"));
+        bootstrap_admin_user(&state);
+
+        let updated =
+            reset_admin_user(&state.db, "NewAdmin@Example.com", "FreshPass987654")
+                .expect("reset should succeed");
+        assert_eq!(updated, "newadmin@example.com");
+
+        let (count, username, hash, must_change): (i64, String, String, i64) = {
+            let conn = state.db.lock().unwrap();
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+                .unwrap();
+            let (u, h, f): (String, String, i64) = conn
+                .query_row(
+                    "SELECT username, password_hash, must_change_password FROM users LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            (count, u, h, f)
+        };
+        assert_eq!(count, 1);
+        assert_eq!(username, "newadmin@example.com");
+        assert_eq!(must_change, 1);
+        assert!(verify_password("FreshPass987654", &hash));
+        assert!(!verify_password("OldPassword123", &hash));
     }
 }

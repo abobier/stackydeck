@@ -7,11 +7,12 @@ set -euo pipefail
 # through Nginx on https://deck.<your-domain> with Let's Encrypt SSL.
 #
 # Usage:
-#   ./install.sh                Interactive install (prebuilt GHCR image)
-#   ./install.sh -y             Non-interactive install (requires VPSDECK_ADMIN_EMAIL)
-#   ./install.sh --reconfigure  Reconfigure domain/email/SSL (.env) and restart
-#   ./install.sh --update       Update VpsDeck (git pull + docker compose pull)
-#   ./install.sh --build        Force local build from source
+#   ./install.sh                  Interactive install (prebuilt GHCR image)
+#   ./install.sh -y               Non-interactive install (requires VPSDECK_ADMIN_EMAIL)
+#   ./install.sh --reconfigure    Reconfigure domain/email/SSL (.env) and restart
+#   ./install.sh --reset-password Reset the admin account and generate a new password
+#   ./install.sh --update         Update VpsDeck (git pull + docker compose pull)
+#   ./install.sh --build          Force local build from source
 # ==============================================================================
 
 REPO_URL="${VPSDECK_REPO_URL:-https://github.com/abobier/vpsdeck.git}"
@@ -21,15 +22,17 @@ AUTO_YES=false
 UPDATE_ONLY=false
 RECONFIGURE=false
 LOCAL_BUILD=false
+RESET_PASSWORD=false
 
 for arg in "$@"; do
   case "$arg" in
     -y|--yes) AUTO_YES=true ;;
     --update) UPDATE_ONLY=true ;;
     --reconfigure) RECONFIGURE=true ;;
+    --reset-password) RESET_PASSWORD=true ;;
     --build) LOCAL_BUILD=true ;;
     -h|--help)
-      echo "Usage: $0 [-y|--yes] [--reconfigure] [--update] [--build]"
+      echo "Usage: $0 [-y|--yes] [--reconfigure] [--reset-password] [--update] [--build]"
       exit 0
       ;;
     *)
@@ -194,6 +197,69 @@ if [ "$UPDATE_ONLY" = true ]; then
   exit 0
 fi
 
+# 4b. Reset admin password mode
+verify_local_login() {
+  local email="$1"
+  local password="$2"
+  curl -fsS --max-time 5 \
+    -X POST \
+    -H 'Content-Type: application/json' \
+    -d "{\"username\":\"${email}\",\"password\":\"${password}\"}" \
+    http://127.0.0.1:3001/api/auth/login >/dev/null 2>&1
+}
+
+if [ "$RESET_PASSWORD" = true ]; then
+  [ ! -f ".env" ] && cp .env.example .env
+  ADMIN_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_EMAIL="$(echo "${VPSDECK_ADMIN_EMAIL:-$ADMIN_EMAIL}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+
+  if ! is_valid_email "$ADMIN_EMAIL"; then
+    if [ "$AUTO_YES" = true ]; then
+      err "Please provide a valid email via VPSDECK_ADMIN_EMAIL=you@example.com ./install.sh --reset-password -y"
+      exit 1
+    fi
+    while true; do
+      read -r -p "Admin email address : " CANDIDATE_EMAIL
+      CANDIDATE_EMAIL="$(echo "$CANDIDATE_EMAIL" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+      if is_valid_email "$CANDIDATE_EMAIL"; then
+        ADMIN_EMAIL="$CANDIDATE_EMAIL"
+        break
+      fi
+      warn "Invalid email address (e.g. you@example.com)."
+    done
+  fi
+
+  NEW_PASSWORD="$(generate_password)"
+  set_env_var "VPSDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"
+  set_env_var "VPSDECK_ADMIN_PASSWORD" "$NEW_PASSWORD"
+  set_env_var "VPSDECK_COOKIE_SECURE" "false"
+  chmod 600 .env
+
+  info "Ensuring vpsdeck container is running..."
+  $DOCKER_CMD compose up -d vpsdeck >/dev/null
+  info "Resetting admin account inside SQLite database..."
+  $DOCKER_CMD compose exec -T vpsdeck /usr/local/bin/vpsdeck reset-admin "$ADMIN_EMAIL" "$NEW_PASSWORD"
+
+  if verify_local_login "$ADMIN_EMAIL" "$NEW_PASSWORD"; then
+    ok "Admin credentials reset and verified!"
+  else
+    warn "Admin account reset, waiting for API check failed (verify container logs: $DOCKER_CMD compose logs vpsdeck)."
+  fi
+
+  echo -e "${BOLD}"
+  echo "------------------------------------------"
+  echo "  New VpsDeck Credentials"
+  echo "------------------------------------------"
+  echo -e "${NC}"
+  [ -n "${ADMIN_DOMAIN:-}" ] && echo -e "Admin UI         : ${GREEN}https://${ADMIN_DOMAIN}${NC}"
+  echo -e "Username (email) : ${GREEN}${ADMIN_EMAIL}${NC}"
+  echo -e "New password     : ${GREEN}${NEW_PASSWORD}${NC}"
+  echo "  (Please change it after signing in to VpsDeck!)"
+  echo ""
+  exit 0
+fi
+
 # 5. Check whether ports 80/443 are already occupied (excluding vpsdeck-nginx)
 if command -v ss >/dev/null 2>&1; then
   for port in 80 443; do
@@ -308,6 +374,29 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 
+# 8b. Verify configured admin credentials against the live API
+CREDS_VERIFIED=false
+if [ "$READY" = true ] && [ -n "${ADMIN_EMAIL:-}" ] && [ -n "${ADMIN_PASSWORD:-}" ]; then
+  if verify_local_login "$ADMIN_EMAIL" "$ADMIN_PASSWORD"; then
+    CREDS_VERIFIED=true
+    ok "Admin credentials verified for ${ADMIN_EMAIL}."
+  else
+    warn "The configured password in .env does not match the existing admin account in the SQLite database."
+    if [ "$RECONFIGURE" = true ] && [ "$AUTO_YES" = false ]; then
+      read -r -p "Reset existing admin account to ${ADMIN_EMAIL} with the password in .env? [y/N] " RESET_REPLY
+      if [[ "${RESET_REPLY:-n}" =~ ^[yYoO]$ ]]; then
+        $DOCKER_CMD compose exec -T vpsdeck /usr/local/bin/vpsdeck reset-admin "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
+        if verify_local_login "$ADMIN_EMAIL" "$ADMIN_PASSWORD"; then
+          CREDS_VERIFIED=true
+          ok "Existing admin account reset and verified!"
+        fi
+      fi
+    else
+      warn "To reset the admin account and generate a fresh working password, run: ./install.sh --reset-password"
+    fi
+  fi
+fi
+
 # 9. Wait for automatic Let's Encrypt HTTPS certificate
 HTTPS_OK=false
 if [ -n "${ADMIN_DOMAIN:-}" ] && [ -n "${ADMIN_EMAIL:-}" ]; then
@@ -321,9 +410,8 @@ if [ -n "${ADMIN_DOMAIN:-}" ] && [ -n "${ADMIN_EMAIL:-}" ]; then
   done
 
   if [ "$HTTPS_OK" = true ]; then
-    set_env_var "VPSDECK_COOKIE_SECURE" "true"
-    $DOCKER_CMD compose up -d vpsdeck >/dev/null 2>&1 || true
-    ok "HTTPS enabled and secure cookies configured for https://${ADMIN_DOMAIN}!"
+    # VpsDeck automatically sets Secure cookies when X-Forwarded-Proto: https is present
+    ok "HTTPS enabled for https://${ADMIN_DOMAIN}!"
   else
     warn "The SSL certificate could not be validated automatically yet."
     warn "Verify that the DNS A record for '${ADMIN_DOMAIN}' points to ${SERVER_IP}, then click the lock icon in 'Nginx Proxy & SSL' (or inspect: $DOCKER_CMD compose logs vpsdeck)."
@@ -354,9 +442,12 @@ if [ -n "${ADMIN_EMAIL:-}" ]; then
   echo -e "Username (email)      : ${GREEN}${ADMIN_EMAIL}${NC}"
 fi
 if [ -n "${ADMIN_PASSWORD:-}" ]; then
-  if [ "$GENERATED_PASSWORD" = true ]; then
-    echo -e "Initial password      : ${GREEN}${ADMIN_PASSWORD}${NC}"
+  if [ "$CREDS_VERIFIED" = true ]; then
+    echo -e "Initial password      : ${GREEN}${ADMIN_PASSWORD}${NC} (verified)"
     echo "  (Auto-generated — please change it after signing in to VpsDeck!)"
+  elif [ "$GENERATED_PASSWORD" = true ]; then
+    echo -e "Initial password      : ${GREEN}${ADMIN_PASSWORD}${NC}"
+    echo "  (If an older account already exists in DB, run: ./install.sh --reset-password)"
   else
     echo -e "Initial password      : ${YELLOW}${ADMIN_PASSWORD}${NC} (stored in .env; ignored if already changed in VpsDeck)"
   fi
@@ -366,7 +457,8 @@ echo "Fallback SSH tunnel (if needed):"
 echo -e "   ${BLUE}ssh -L 3001:127.0.0.1:3001 ${CURRENT_USER}@${SERVER_IP}${NC}  -> http://localhost:3001"
 echo ""
 echo "Useful commands:"
-echo "  - Live logs    : cd $PROJECT_DIR && docker compose logs -f"
-echo "  - Reconfigure  : cd $PROJECT_DIR && ./install.sh --reconfigure"
-echo "  - Update       : cd $PROJECT_DIR && ./install.sh --update"
+echo "  - Live logs      : cd $PROJECT_DIR && docker compose logs -f"
+echo "  - Reset password : cd $PROJECT_DIR && ./install.sh --reset-password"
+echo "  - Reconfigure    : cd $PROJECT_DIR && ./install.sh --reconfigure"
+echo "  - Update         : cd $PROJECT_DIR && ./install.sh --update"
 echo ""

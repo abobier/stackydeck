@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#020617" />
+    </linearGradient>
+    <linearGradient id="topDeck" x1="14" y1="12" x2="50" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#34d399" />
+    </linearGradient>
+    <linearGradient id="midDeck" x1="14" y1="26" x2="50" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0.85" />
+    </linearGradient>
+    <linearGradient id="botDeck" x1="14" y1="36" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#059669" stop-opacity="0.65" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="2" />
+  <path d="M32 49L14 40L32 31L50 40L32 49Z" fill="url(#botDeck)" />
+  <path d="M32 40L14 31L32 22L50 31L32 40Z" fill="url(#midDeck)" />
+  <path d="M32 31L14 22L32 13L50 22L32 31Z" fill="url(#topDeck)" />
+  <circle cx="32" cy="22" r="2.6" fill="#0f172a" />
+  <circle cx="32" cy="22" r="1.4" fill="#ecfeff" />
+</svg>

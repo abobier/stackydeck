@@ -31,6 +31,8 @@ export const en = {
   'shell.auth.currentPassword': 'Current password',
   'shell.auth.newPassword': 'New password (min. 8 chars)',
   'shell.auth.passwordUpdated': 'Password updated successfully.',
+  'shell.auth.showPassword': 'Show password',
+  'shell.auth.hidePassword': 'Hide password',
   'shell.auth.defaultPasswordBanner':
     'You are currently using the auto-generated default password. Please change it to secure access to VpsDeck.',
   'shell.lang.switchTo': 'Switch language',

@@ -71,6 +71,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cfg = Config::from_env()?;
     let db_pool = db::init_db(&cfg.db_path())?;
 
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("reset-admin") {
+        let email = args
+            .get(2)
+            .map(String::as_str)
+            .or(cfg.admin_email.as_deref())
+            .unwrap_or("");
+        let password = args
+            .get(3)
+            .map(String::as_str)
+            .or(cfg.admin_password.as_deref())
+            .unwrap_or("");
+        match auth::reset_admin_user(&db_pool, email, password) {
+            Ok(username) => {
+                println!("Admin account reset for {username}.");
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let docker = match Docker::connect_with_local_defaults() {
         Ok(d) => match d.ping().await {
             Ok(_) => {

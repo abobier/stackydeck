@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  Eye,
+  EyeOff,
   LayoutDashboard,
   Layers,
   Box,
   Globe,
   LogOut,
-  Shield,
   KeyRound,
   X,
 } from 'lucide-react';
@@ -19,6 +20,48 @@ import Containers from './pages/Containers';
 import Proxy from './pages/Proxy';
 
 type Page = 'dashboard' | 'stacks' | 'containers' | 'proxy';
+
+function PasswordInput({
+  value,
+  onChange,
+  placeholder,
+  required = true,
+  autoComplete,
+  className = 'w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 pr-10 text-sm text-white focus:border-sky-500 focus:outline-none',
+}: {
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  placeholder?: string;
+  required?: boolean;
+  autoComplete?: string;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const [visible, setVisible] = useState(false);
+  const label = visible ? t('shell.auth.hidePassword') : t('shell.auth.showPassword');
+  return (
+    <div className="relative">
+      <input
+        required={required}
+        type={visible ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        placeholder={placeholder}
+        value={value}
+        onChange={onChange}
+        className={className}
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={label}
+        title={label}
+        className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-200"
+      >
+        {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
 
 function LangToggle() {
   const { locale, setLocale, t } = useI18n();
@@ -138,9 +181,7 @@ export default function App() {
         >
           <div className="mb-6 flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/20 text-sky-400">
-                <Shield className="h-5 w-5" />
-              </div>
+              <img src="/favicon.svg" alt="VpsDeck" className="h-10 w-10 rounded-xl shadow-lg" />
               <div>
                 <h1 className="text-lg font-bold text-white">VpsDeck</h1>
                 <p className="text-xs text-slate-400">
@@ -177,12 +218,10 @@ export default function App() {
               <label className="mb-1 block text-xs text-slate-400">
                 {auth.initialized ? t('shell.auth.password') : t('shell.auth.passwordMin')}
               </label>
-              <input
-                required
-                type="password"
+              <PasswordInput
+                autoComplete={auth.initialized ? 'current-password' : 'new-password'}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
               />
             </div>
           </div>
@@ -212,9 +251,7 @@ export default function App() {
       <aside className="flex w-full flex-col border-b border-slate-800 bg-slate-900/60 md:w-60 md:border-b-0 md:border-r">
         <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
-              <Shield className="h-4 w-4" />
-            </div>
+            <img src="/favicon.svg" alt="VpsDeck" className="h-8 w-8 rounded-lg" />
             <div>
               <div className="text-sm font-bold text-white">VpsDeck</div>
               <div className="text-[11px] text-slate-400">{t('shell.subtitle')}</div>
@@ -340,21 +377,17 @@ export default function App() {
               </div>
             )}
             <div className="space-y-3">
-              <input
-                required
-                type="password"
+              <PasswordInput
+                autoComplete="current-password"
                 placeholder={t('shell.auth.currentPassword')}
                 value={curPwd}
                 onChange={(e) => setCurPwd(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
-              <input
-                required
-                type="password"
+              <PasswordInput
+                autoComplete="new-password"
                 placeholder={t('shell.auth.newPassword')}
                 value={newPwd}
                 onChange={(e) => setNewPwd(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
               />
             </div>
             <div className="mt-4 flex justify-end gap-2">
