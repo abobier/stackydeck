@@ -74,10 +74,10 @@ pub fn convert_docker_run(raw: &str) -> Result<ConvertedCompose, String> {
     // Join bash line continuations (`\` + newline)
     let normalized = raw.replace("\\\r\n", " ").replace("\\\n", " ");
     let tokens = shell_words::split(&normalized)
-        .map_err(|e| format!("Syntaxe de commande invalide: {e}"))?;
+        .map_err(|e| format!("Invalid command syntax: {e}"))?;
 
     if tokens.is_empty() {
-        return Err("La commande est vide.".to_string());
+        return Err("Command is empty.".to_string());
     }
 
     let mut idx = 0;
@@ -138,7 +138,7 @@ pub fn convert_docker_run(raw: &str) -> Result<ConvertedCompose, String> {
             tokens
                 .get(*idx)
                 .cloned()
-                .ok_or_else(|| format!("Valeur manquante pour l'option {flag}"))
+                .ok_or_else(|| format!("Missing value for option {flag}"))
         };
 
         match flag {
@@ -175,7 +175,7 @@ pub fn convert_docker_run(raw: &str) -> Result<ConvertedCompose, String> {
                 if let Ok(parsed) = v.parse::<f64>() {
                     svc.cpus = Some(parsed);
                 } else {
-                    warnings.push(format!("Valeur --cpus ignorée: {v}"));
+                    warnings.push(format!("Ignored --cpus value: {v}"));
                 }
             }
             "--network" | "--net" => {
@@ -208,7 +208,7 @@ pub fn convert_docker_run(raw: &str) -> Result<ConvertedCompose, String> {
                     let suffix = if ro { ":ro" } else { "" };
                     svc.volumes.push(format!("{s}:{d}{suffix}"));
                 } else {
-                    warnings.push(format!("Option --mount complexe ignorée: {spec}"));
+                    warnings.push(format!("Ignored complex --mount option: {spec}"));
                 }
             }
             other => {
@@ -220,16 +220,16 @@ pub fn convert_docker_run(raw: &str) -> Result<ConvertedCompose, String> {
                         .unwrap_or(false)
                     && tokens.len() > idx + 2
                 {
-                    warnings.push(format!("Option non supportée ignorée: {other}"));
+                    warnings.push(format!("Ignored unsupported option: {other}"));
                 } else {
-                    warnings.push(format!("Option non supportée ignorée: {other}"));
+                    warnings.push(format!("Ignored unsupported option: {other}"));
                 }
             }
         }
         idx += 1;
     }
 
-    let img = image.ok_or_else(|| "Aucune image Docker trouvée dans la commande.".to_string())?;
+    let img = image.ok_or_else(|| "No Docker image found in command.".to_string())?;
     svc.image = img.clone();
     if svc.restart.is_none() {
         svc.restart = Some("unless-stopped".to_string());
@@ -255,7 +255,7 @@ pub fn convert_docker_run(raw: &str) -> Result<ConvertedCompose, String> {
         },
     };
 
-    let yaml = serde_yaml::to_string(&compose).map_err(|e| format!("Erreur sérialisation YAML: {e}"))?;
+    let yaml = serde_yaml::to_string(&compose).map_err(|e| format!("YAML serialization error: {e}"))?;
 
     Ok(ConvertedCompose {
         suggested_name,

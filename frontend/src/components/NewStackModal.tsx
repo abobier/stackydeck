@@ -11,6 +11,8 @@ import {
   Network,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import { useI18n } from '../i18n';
+import type { TranslationKey } from '../i18n/en';
 
 export type NewStackMode = 'yaml' | 'wizard' | 'docker-run';
 
@@ -43,7 +45,7 @@ interface WizardService {
 }
 
 interface Preset {
-  label: string;
+  labelKey: TranslationKey;
   stackName: string;
   services: WizardService[];
   envContent?: string;
@@ -63,8 +65,8 @@ networks:
 
 const PRESETS: Preset[] = [
   {
-    label: 'App Web simple',
-    stackName: 'mon-app',
+    labelKey: 'newStack.preset.simpleWeb',
+    stackName: 'my-app',
     services: [
       {
         name: 'app',
@@ -73,14 +75,14 @@ const PRESETS: Preset[] = [
         attachProxyNet: true,
         ports: [],
         volumes: [{ source: './html', target: '/usr/share/nginx/html', readonly: true }],
-        env: [{ key: 'TZ', value: 'Europe/Brussels' }],
+        env: [{ key: 'TZ', value: 'UTC' }],
         command: '',
         dependsOn: [],
       },
     ],
   },
   {
-    label: 'Uptime Kuma',
+    labelKey: 'newStack.preset.uptimeKuma',
     stackName: 'uptime-kuma',
     services: [
       {
@@ -90,14 +92,14 @@ const PRESETS: Preset[] = [
         attachProxyNet: true,
         ports: [],
         volumes: [{ source: './data', target: '/app/data', readonly: false }],
-        env: [{ key: 'TZ', value: 'Europe/Brussels' }],
+        env: [{ key: 'TZ', value: 'UTC' }],
         command: '',
         dependsOn: [],
       },
     ],
   },
   {
-    label: 'n8n',
+    labelKey: 'newStack.preset.n8n',
     stackName: 'n8n',
     services: [
       {
@@ -108,11 +110,11 @@ const PRESETS: Preset[] = [
         ports: [],
         volumes: [{ source: './n8n_data', target: '/home/node/.n8n', readonly: false }],
         env: [
-          { key: 'TZ', value: 'Europe/Brussels' },
-          { key: 'GENERIC_TIMEZONE', value: 'Europe/Brussels' },
-          { key: 'N8N_HOST', value: 'n8n.mondomaine.be' },
+          { key: 'TZ', value: 'UTC' },
+          { key: 'GENERIC_TIMEZONE', value: 'UTC' },
+          { key: 'N8N_HOST', value: 'n8n.yourdomain.com' },
           { key: 'N8N_PROTOCOL', value: 'https' },
-          { key: 'WEBHOOK_URL', value: 'https://n8n.mondomaine.be/' },
+          { key: 'WEBHOOK_URL', value: 'https://n8n.yourdomain.com/' },
         ],
         command: '',
         dependsOn: [],
@@ -120,7 +122,7 @@ const PRESETS: Preset[] = [
     ],
   },
   {
-    label: 'PostgreSQL 16',
+    labelKey: 'newStack.preset.postgres',
     stackName: 'postgres',
     services: [
       {
@@ -142,7 +144,7 @@ const PRESETS: Preset[] = [
     envContent: 'POSTGRES_USER=app\nPOSTGRES_PASSWORD=changeme_secret\nPOSTGRES_DB=appdb\n',
   },
   {
-    label: 'WordPress + MariaDB',
+    labelKey: 'newStack.preset.wordpress',
     stackName: 'wordpress',
     services: [
       {
@@ -191,7 +193,7 @@ function createEmptyService(index: number): WizardService {
     attachProxyNet: index === 0,
     ports: [],
     volumes: [],
-    env: [{ key: 'TZ', value: 'Europe/Brussels' }],
+    env: [{ key: 'TZ', value: 'UTC' }],
     command: '',
     dependsOn: [],
   };
@@ -285,6 +287,7 @@ export default function NewStackModal({
   onClose,
   onCreated,
 }: NewStackModalProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<NewStackMode>(initialMode);
   const [stackName, setStackName] = useState('');
   const [composeYaml, setComposeYaml] = useState(DEFAULT_YAML);
@@ -337,7 +340,7 @@ export default function NewStackModal({
       const text = await navigator.clipboard.readText();
       if (text) setComposeYaml(text);
     } catch {
-      setError('Impossible de lire le presse-papiers (utilisez Ctrl+V dans la zone YAML).');
+      setError(t('newStack.clipboardError'));
     }
   };
 
@@ -369,11 +372,11 @@ export default function NewStackModal({
     const finalYaml = mode === 'wizard' ? generatedYaml : composeYaml;
     const finalName = stackName.trim();
     if (!finalName) {
-      setError('Veuillez renseigner un nom de stack.');
+      setError(t('newStack.errNameRequired'));
       return;
     }
     if (mode === 'wizard' && wizardServices.some((s) => !s.image.trim())) {
-      setError('Chaque service doit indiquer une image Docker.');
+      setError(t('newStack.errImageRequired'));
       return;
     }
 
@@ -403,13 +406,8 @@ export default function NewStackModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
-            <h3 className="text-base font-semibold text-white">
-              Nouvelle stack Docker Compose
-            </h3>
-            <p className="text-xs text-slate-400">
-              Choisissez votre méthode de création : YAML direct, assistant guidé ou conversion{' '}
-              <code>docker run</code>.
-            </p>
+            <h3 className="text-base font-semibold text-white">{t('newStack.title')}</h3>
+            <p className="text-xs text-slate-400">{t('newStack.subtitle')}</p>
           </div>
           <button
             onClick={onClose}
@@ -428,9 +426,9 @@ export default function NewStackModal({
               setError(null);
             }}
             icon={<FileCode2 className="h-4 w-4 text-sky-400" />}
-            title="Config YAML"
-            subtitle="Coller / écrire directement"
-            badge="Défaut"
+            title={t('newStack.mode.yaml.title')}
+            subtitle={t('newStack.mode.yaml.subtitle')}
+            badge={t('newStack.mode.yaml.badge')}
           />
           <ModeCard
             active={mode === 'wizard'}
@@ -439,8 +437,8 @@ export default function NewStackModal({
               setError(null);
             }}
             icon={<Sparkles className="h-4 w-4 text-emerald-400" />}
-            title="Assistant guidé"
-            subtitle="Création visuelle sans YAML"
+            title={t('newStack.mode.wizard.title')}
+            subtitle={t('newStack.mode.wizard.subtitle')}
           />
           <ModeCard
             active={mode === 'docker-run'}
@@ -449,8 +447,8 @@ export default function NewStackModal({
               setError(null);
             }}
             icon={<Wand2 className="h-4 w-4 text-amber-400" />}
-            title="Depuis docker run"
-            subtitle="Convertir une commande"
+            title={t('newStack.mode.dockerRun.title')}
+            subtitle={t('newStack.mode.dockerRun.subtitle')}
           />
         </div>
 
@@ -464,7 +462,7 @@ export default function NewStackModal({
 
           {convertWarnings.length > 0 && mode === 'yaml' && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
-              Avertissements de conversion : {convertWarnings.join(' • ')}
+              {t('newStack.convertWarnings', { warnings: convertWarnings.join(' • ') })}
             </div>
           )}
 
@@ -473,12 +471,12 @@ export default function NewStackModal({
             <div className="space-y-3">
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-300">
-                  Nom de la stack
+                  {t('newStack.stackName')}
                 </label>
                 <input
                   value={stackName}
                   onChange={(e) => setStackName(e.target.value)}
-                  placeholder="ex: mon-app"
+                  placeholder={t('newStack.stackNamePlaceholder')}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
                 />
               </div>
@@ -492,7 +490,7 @@ export default function NewStackModal({
                     className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
                   >
                     <ClipboardPaste className="h-3 w-3" />
-                    Coller
+                    {t('newStack.paste')}
                   </button>
                 </div>
                 <textarea
@@ -506,14 +504,14 @@ export default function NewStackModal({
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-300">
-                  .env (optionnel)
+                  {t('newStack.envOptional')}
                 </label>
                 <textarea
                   value={envContent}
                   onChange={(e) => setEnvContent(e.target.value)}
                   spellCheck={false}
                   rows={3}
-                  placeholder="TZ=Europe/Brussels"
+                  placeholder="TZ=UTC"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                 />
               </div>
@@ -526,17 +524,17 @@ export default function NewStackModal({
               {/* Quick Presets */}
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-slate-400">
-                  Modèles rapides (optionnel)
+                  {t('newStack.presets')}
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {PRESETS.map((p) => (
                     <button
-                      key={p.label}
+                      key={p.labelKey}
                       type="button"
                       onClick={() => applyPreset(p)}
                       className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200 transition hover:border-emerald-500/50 hover:bg-slate-800"
                     >
-                      {p.label}
+                      {t(p.labelKey)}
                     </button>
                   ))}
                 </div>
@@ -545,12 +543,12 @@ export default function NewStackModal({
               {/* Stack name */}
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-300">
-                  Nom de la stack
+                  {t('newStack.stackName')}
                 </label>
                 <input
                   value={stackName}
                   onChange={(e) => setStackName(e.target.value)}
-                  placeholder="ex: uptime-kuma"
+                  placeholder="uptime-kuma"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
                 />
               </div>
@@ -593,7 +591,7 @@ export default function NewStackModal({
                   className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-xs text-slate-400 hover:border-slate-500 hover:text-slate-200"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Ajouter un service
+                  {t('newStack.addService')}
                 </button>
               </div>
 
@@ -604,7 +602,7 @@ export default function NewStackModal({
                     <div className="grid grid-cols-2 gap-2">
                       <div>
                         <label className="mb-1 block text-xs text-slate-400">
-                          Nom du service
+                          {t('newStack.serviceName')}
                         </label>
                         <input
                           value={activeService.name}
@@ -617,7 +615,7 @@ export default function NewStackModal({
                       </div>
                       <div>
                         <label className="mb-1 block text-xs text-slate-400">
-                          Redémarrage
+                          {t('newStack.restartPolicy')}
                         </label>
                         <select
                           value={activeService.restart}
@@ -638,14 +636,14 @@ export default function NewStackModal({
 
                     <div>
                       <label className="mb-1 block text-xs text-slate-400">
-                        Image Docker
+                        {t('newStack.image')}
                       </label>
                       <input
                         value={activeService.image}
                         onChange={(e) =>
                           updateService(activeServiceIdx, { image: e.target.value })
                         }
-                        placeholder="ex: louislam/uptime-kuma:1"
+                        placeholder={t('newStack.imagePlaceholder')}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                       />
                     </div>
@@ -661,14 +659,14 @@ export default function NewStackModal({
                         }
                       />
                       <Network className="h-3.5 w-3.5 text-sky-400" />
-                      Connecter au réseau <code className="text-sky-300">vpsdeck-net</code> (pour Nginx Proxy & SSL)
+                      <span>{t('newStack.attachProxyNet')}</span>
                     </label>
 
                     {/* Ports */}
                     <div>
                       <div className="mb-1 flex items-center justify-between">
                         <label className="text-xs text-slate-400">
-                          Ports (optionnel si derrière Nginx Proxy)
+                          {t('newStack.portsLabel')}
                         </label>
                         <button
                           type="button"
@@ -682,7 +680,7 @@ export default function NewStackModal({
                           }
                           className="text-[11px] text-sky-400 hover:underline"
                         >
-                          + Port
+                          {t('newStack.addPort')}
                         </button>
                       </div>
                       <div className="space-y-1.5">
@@ -728,7 +726,9 @@ export default function NewStackModal({
                     {/* Volumes */}
                     <div>
                       <div className="mb-1 flex items-center justify-between">
-                        <label className="text-xs text-slate-400">Volumes</label>
+                        <label className="text-xs text-slate-400">
+                          {t('newStack.volumesLabel')}
+                        </label>
                         <button
                           type="button"
                           onClick={() =>
@@ -741,7 +741,7 @@ export default function NewStackModal({
                           }
                           className="text-[11px] text-sky-400 hover:underline"
                         >
-                          + Volume
+                          {t('newStack.addVolume')}
                         </button>
                       </div>
                       <div className="space-y-1.5">
@@ -800,7 +800,7 @@ export default function NewStackModal({
                     <div>
                       <div className="mb-1 flex items-center justify-between">
                         <label className="text-xs text-slate-400">
-                          Variables d'environnement
+                          {t('newStack.envLabel')}
                         </label>
                         <button
                           type="button"
@@ -811,7 +811,7 @@ export default function NewStackModal({
                           }
                           className="text-[11px] text-sky-400 hover:underline"
                         >
-                          + Variable
+                          {t('newStack.addEnv')}
                         </button>
                       </div>
                       <div className="space-y-1.5">
@@ -824,7 +824,7 @@ export default function NewStackModal({
                                 next[ei] = { ...ev, key: e.target.value };
                                 updateService(activeServiceIdx, { env: next });
                               }}
-                              placeholder="CLE"
+                              placeholder={t('newStack.envKeyPlaceholder')}
                               className="w-36 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
                             />
                             <span className="text-slate-500">=</span>
@@ -835,7 +835,7 @@ export default function NewStackModal({
                                 next[ei] = { ...ev, value: e.target.value };
                                 updateService(activeServiceIdx, { env: next });
                               }}
-                              placeholder="valeur"
+                              placeholder={t('newStack.envValuePlaceholder')}
                               className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
                             />
                             <button
@@ -858,21 +858,21 @@ export default function NewStackModal({
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 block text-xs text-slate-400">
-                          Commande personnalisée (optionnel)
+                          {t('newStack.commandLabel')}
                         </label>
                         <input
                           value={activeService.command}
                           onChange={(e) =>
                             updateService(activeServiceIdx, { command: e.target.value })
                           }
-                          placeholder="ex: npm start"
+                          placeholder={t('newStack.commandPlaceholder')}
                           className="w-full rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                         />
                       </div>
                       {wizardServices.length > 1 && (
                         <div>
                           <label className="mb-1 block text-xs text-slate-400">
-                            Dépend de (depends_on)
+                            {t('newStack.dependsOn')}
                           </label>
                           <div className="flex flex-wrap gap-2 pt-1">
                             {wizardServices
@@ -910,7 +910,7 @@ export default function NewStackModal({
                   <div className="flex flex-col lg:col-span-5">
                     <div className="mb-1 flex items-center justify-between">
                       <span className="text-xs font-medium text-slate-400">
-                        Aperçu compose.yaml en direct
+                        {t('newStack.yamlPreview')}
                       </span>
                       <button
                         type="button"
@@ -920,7 +920,7 @@ export default function NewStackModal({
                         }}
                         className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline"
                       >
-                        Modifier en YAML
+                        {t('newStack.editAsYaml')}
                         <ArrowRight className="h-3 w-3" />
                       </button>
                     </div>
@@ -930,7 +930,7 @@ export default function NewStackModal({
                     {envContent && (
                       <div className="mt-2">
                         <label className="mb-1 block text-[11px] text-slate-400">
-                          Fichier .env associé
+                          {t('newStack.associatedEnv')}
                         </label>
                         <textarea
                           value={envContent}
@@ -950,17 +950,13 @@ export default function NewStackModal({
           {/* MODE 2: Convert from docker run */}
           {mode === 'docker-run' && (
             <div className="space-y-3">
-              <p className="text-xs text-slate-300">
-                Collez une commande <code className="text-sky-400">docker run ...</code> (même
-                sur plusieurs lignes avec <code>\</code>). Elle sera convertie en{' '}
-                <code>compose.yaml</code> prêt à être vérifié et déployé.
-              </p>
+              <p className="text-xs text-slate-300">{t('newStack.dockerRunDesc')}</p>
               <textarea
                 value={dockerRunInput}
                 onChange={(e) => setDockerRunInput(e.target.value)}
                 spellCheck={false}
                 rows={9}
-                placeholder={`docker run -d \\\n  --name uptime-kuma \\\n  --restart unless-stopped \\\n  -v ./data:/app/data \\\n  -e TZ=Europe/Brussels \\\n  --network vpsdeck-net \\\n  louislam/uptime-kuma:1`}
+                placeholder={`docker run -d \\\n  --name uptime-kuma \\\n  --restart unless-stopped \\\n  -v ./data:/app/data \\\n  -e TZ=UTC \\\n  --network vpsdeck-net \\\n  louislam/uptime-kuma:1`}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-amber-500 focus:outline-none"
               />
               <div className="flex justify-end">
@@ -971,7 +967,7 @@ export default function NewStackModal({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
                 >
                   <Wand2 className="h-3.5 w-3.5" />
-                  Convertir vers Config YAML
+                  {t('newStack.convertBtn')}
                 </button>
               </div>
             </div>
@@ -985,7 +981,7 @@ export default function NewStackModal({
             onClick={onClose}
             className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800"
           >
-            Annuler
+            {t('common.cancel')}
           </button>
 
           {mode !== 'docker-run' && (
@@ -996,7 +992,7 @@ export default function NewStackModal({
                 onClick={() => handleSubmit(false)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
               >
-                Enregistrer seulement
+                {t('newStack.saveOnly')}
               </button>
               <button
                 type="button"
@@ -1004,7 +1000,7 @@ export default function NewStackModal({
                 onClick={() => handleSubmit(true)}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
               >
-                {busy ? 'Déploiement...' : 'Créer & Déployer'}
+                {busy ? t('newStack.deploying') : t('newStack.createAndDeploy')}
               </button>
             </div>
           )}

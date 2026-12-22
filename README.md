@@ -1,63 +1,61 @@
-# VpsDeck — 3-en-1 en Rust (Docker Compose + Nginx Proxy/SSL + Dashboard Serveur)
+# VpsDeck — All-in-one Rust VPS Manager
 
-Application tout-en-un légère (~30 Mo de RAM) écrite en **Rust (`axum` + `bollard` + `sysinfo` + SQLite)** avec interface **React/Vite** embarquée dans le binaire.
+**[English](./README.md)** | [Français](./README.fr.md)
 
-## Fonctionnalités
-- **Dashboard serveur & historique** : CPU, RAM, Swap, Disque NVMe, Réseau RX/TX en temps réel (WebSocket) + graphiques historiques (15 min → 7 jours) + consommation CPU/RAM par conteneur.
-- **Stacks Docker Compose** (`/opt/stacks`) : éditeur `compose.yaml` + `.env`, déploiement (`Up / Update / Restart / Down`), logs en direct (WebSocket) et **convertisseur `docker run` → `compose.yaml`**.
-- **Conteneurs & Terminal interactif** : gestion complète des conteneurs, logs en direct et **terminal PTY `xterm.js`** directement dans le navigateur.
-- **Nginx Reverse Proxy & SSL Let's Encrypt** : création d'hôtes proxy avec validation `nginx -t` + rollback automatique en cas d'erreur, support WebSockets, certificats Let's Encrypt en 1 clic et renouvellement automatique.
+Lightweight (~30 MB RAM) self-hosted VPS management platform built with **Rust (`axum` + `bollard` + `sysinfo` + SQLite)** and an embedded **React + Vite + Tailwind** interface, deployed cleanly with Docker Compose, Nginx, and Certbot.
+
+## Features
+- **Multilingual UI (EN / FR)** — Defaults to English (auto-detects French browser locale) with an instant **EN / FR** toggle in the login screen and sidebar.
+- **Server Dashboard & History** — Real-time CPU, RAM, Swap, NVMe disk, and Network RX/TX via WebSocket, historical charts (15m → 7d) stored in SQLite, and per-container CPU/RAM usage.
+- **Docker Compose Stacks** (`/opt/stacks`) — 3 creation modes:
+  1. **YAML Config (default)** — direct `compose.yaml` + `.env` editor with clipboard paste.
+  2. **Guided Wizard** — visual multi-service builder with quick presets (*Simple Web App*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), `vpsdeck-net` attachment, ports, volumes, env vars, `depends_on`, and live YAML preview.
+  3. **From `docker run`** — converts single or multi-line `docker run` commands into valid `compose.yaml`.
+  - Full lifecycle actions (`Up / Update / Restart / Down`) and live stack logs over WebSocket.
+- **Containers & Interactive Terminal** — Start/stop/restart/delete containers, live CPU/RAM stats, streaming logs, and an in-browser **PTY terminal (`xterm.js`)**.
+- **Nginx Reverse Proxy & Let's Encrypt SSL** — Automatic `nginx -t` validation with rollback on error, dynamic Docker DNS resolution, WebSocket support, one-click SSL issuance, and automatic renewal.
+- **Secure by Default** — Only ports **22, 80, and 443** are exposed (port `3001` stays bound to `127.0.0.1`). The installer sets up HTTPS on `https://deck.<your-domain>` (or `https://deck.<IP>.sslip.io` if you don't have a domain yet), asks for your email (used for both Let's Encrypt and the default admin username), and auto-generates a 20-character initial password that can be changed after signing in.
 
 ---
 
-## Installation rapide sur un VPS Debian 12 / Ubuntu
+## Quick Install (Debian 12 / Ubuntu)
 
-### Méthode 1 — Script automatique (recommandée, sans compilation sur le VPS)
+### Method 1 — Automatic installer (recommended, prebuilt GHCR image)
 ```bash
 curl -fsSL https://raw.githubusercontent.com/abobier/vpsdeck/main/install.sh -o install.sh
 bash install.sh
 ```
-- Utilise directement l'image Docker pré-compilée **`ghcr.io/abobier/vpsdeck:latest`** (générée automatiquement via GitHub Actions).
-- **Seuls les ports `22`, `80` et `443` restent exposés** (le port `3001` reste sur `127.0.0.1`).
-- Le script demande votre **adresse email** (requise par défaut) : elle sert à la fois pour le certificat **SSL Let's Encrypt** sur **`https://deck.<votre-domaine>`** *(ou `https://deck.<IP>.sslip.io`)* **et** comme **identifiant administrateur par défaut**.
-- Un **mot de passe initial aléatoire** est généré automatiquement et affiché en fin d'installation (modifiable ensuite depuis l'interface VpsDeck après connexion).
-- Mode non-interactif : `VPSDECK_ADMIN_EMAIL=vous@exemple.be ./install.sh -y`
-- Reconfigurer le domaine/SSL plus tard : `./install.sh --reconfigure`
-- Mettre à jour VpsDeck en une commande : `./install.sh --update`
-- Compiler localement depuis les sources : `./install.sh --build`
+- Pulls **`ghcr.io/abobier/vpsdeck:latest`** (built automatically via GitHub Actions — no Rust compilation needed on your VPS).
+- Asks for your **timezone**, **domain** (`example.com` → `deck.example.com`, or leave empty for `deck.<IP>.sslip.io`), and **email address** (required for default SSL + initial admin login).
+- Generates a random 20-character initial password saved to `.env` (`chmod 600`) and displayed at the end of setup. You'll see a reminder banner to change it after signing in.
+- Non-interactive mode:
+  ```bash
+  VPSDECK_ADMIN_EMAIL=you@example.com ./install.sh -y
+  ```
+- Reconfigure domain / email / SSL later: `./install.sh --reconfigure`
+- Update VpsDeck in one command: `./install.sh --update`
+- Force local build from source: `./install.sh --build`
 
-### Méthode 2 — Manuelle (image pré-compilée GHCR)
+### Method 2 — Manual setup (prebuilt GHCR image)
 ```bash
 sudo mkdir -p /opt/stacks /opt/vpsdeck
 sudo chown -R "$USER:$USER" /opt/stacks /opt/vpsdeck
 git clone https://github.com/abobier/vpsdeck.git /opt/vpsdeck
 cd /opt/vpsdeck
 cp -n .env.example .env
+# Edit .env to set VPSDECK_ADMIN_DOMAIN, VPSDECK_ADMIN_EMAIL, and VPSDECK_ADMIN_PASSWORD
 docker compose pull && docker compose up -d
 ```
 
-### Accéder à VpsDeck en toute sécurité
-Par défaut, VpsDeck n'est **pas** exposé sur Internet (`127.0.0.1:3001`).
+---
 
-- **Accès immédiat par tunnel SSH** (depuis ton PC local) :
-  ```bash
-  ssh -L 3001:127.0.0.1:3001 <USER>@<IP_DU_VPS>
-  ```
-  Puis ouvre **http://localhost:3001** dans ton navigateur et crée ton compte administrateur.
+## Exposing an App behind Nginx Proxy & SSL
 
-- **Option HTTPS avec ton domaine** (ex. `panel.mondomaine.be`) :
-  1. Crée un enregistrement DNS `A` pointant vers `<IP_DU_VPS>`.
-  2. Dans l'onglet **Nginx Proxy & SSL** de VpsDeck, ajoute un hôte :
-     - Domaine : `panel.mondomaine.be`
-     - Destination : `http` → `vpsdeck` : `3001` (avec WebSockets activé)
-  3. Clique sur l'icône **Cadenas (SSL)** pour générer le certificat Let's Encrypt.
-  4. Passe `VPSDECK_COOKIE_SECURE=true` dans `/opt/vpsdeck/.env` puis `docker compose up -d`.
+In your stack's `compose.yaml`, attach your service to the external `vpsdeck-net` network (no public host ports needed):
 
-### 5. Exposer une application déployée via Stacks Compose
-Dans le `compose.yaml` de ta stack, attache ton service au réseau externe `vpsdeck-net` (sans publier de port public) :
 ```yaml
 services:
-  mon-app:
+  my-app:
     image: louislam/uptime-kuma:1
     restart: unless-stopped
     networks:
@@ -67,4 +65,17 @@ networks:
   vpsdeck-net:
     external: true
 ```
-Puis crée simplement un hôte dans **Nginx Proxy & SSL** pointant vers `mon-app` et son port interne !
+
+Then go to **Nginx Proxy & SSL** → **New proxy host**, point your domain to `my-app` and its internal port, and click the **lock icon** to issue a Let's Encrypt certificate.
+
+---
+
+## Fallback SSH Tunnel Access
+
+Port `3001` is bound to `127.0.0.1` only. If you ever need direct access without Nginx:
+
+```bash
+ssh -L 3001:127.0.0.1:3001 <USER>@<VPS_IP>
+```
+
+Then open **http://localhost:3001**.

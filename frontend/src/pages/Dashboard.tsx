@@ -19,21 +19,23 @@ import {
   YAxis,
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
+import { useI18n } from '../i18n';
 import type { ContainerInfo, MetricsPoint, MetricsSnapshot } from '../types';
 
-const RANGES = [
-  { label: '15 min', minutes: 15 },
-  { label: '1 h', minutes: 60 },
-  { label: '6 h', minutes: 360 },
-  { label: '24 h', minutes: 1440 },
-  { label: '7 j', minutes: 10080 },
-];
-
 export default function Dashboard() {
+  const { locale, t } = useI18n();
   const [live, setLive] = useState<MetricsSnapshot | null>(null);
   const [history, setHistory] = useState<MetricsPoint[]>([]);
   const [minutes, setMinutes] = useState(60);
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
+
+  const ranges = [
+    { label: t('dashboard.range.15m'), minutes: 15 },
+    { label: t('dashboard.range.1h'), minutes: 60 },
+    { label: t('dashboard.range.6h'), minutes: 360 },
+    { label: t('dashboard.range.24h'), minutes: 1440 },
+    { label: t('dashboard.range.7d'), minutes: 10080 },
+  ];
 
   useEffect(() => {
     apiRequest<MetricsSnapshot | null>('/api/metrics/current')
@@ -94,12 +96,22 @@ export default function Dashboard() {
       ? Math.round((live.disk_used_bytes / live.disk_total_bytes) * 1000) / 10
       : 0;
 
+  const dateLocale = locale === 'fr' ? 'fr-BE' : 'en-GB';
   const chartData = history.map((p) => {
     const d = new Date(p.ts * 1000);
     const label =
       minutes >= 1440
-        ? d.toLocaleString('fr-BE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-        : d.toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        ? d.toLocaleString(dateLocale, {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+          })
+        : d.toLocaleTimeString(dateLocale, {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          });
     const memPercent =
       p.mem_total_bytes > 0
         ? Math.round((p.mem_used_bytes / p.mem_total_bytes) * 1000) / 10
@@ -126,35 +138,48 @@ export default function Dashboard() {
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-semibold text-white">
-                {live?.host.hostname ?? 'Chargement...'}
+                {live?.host.hostname ?? t('dashboard.loading')}
               </h2>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                En ligne
+                {t('dashboard.online')}
               </span>
             </div>
             <p className="text-xs text-slate-400">
               {live
-                ? `${live.host.os} • Kernel ${live.host.kernel} • ${live.host.cpu_cores} vCores`
-                : 'Connexion aux métriques...'}
+                ? t('dashboard.hostMeta', {
+                    os: live.host.os,
+                    kernel: live.host.kernel,
+                    cores: live.host.cpu_cores,
+                  })
+                : t('dashboard.connecting')}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
           <div className="flex items-center gap-1.5 rounded-lg bg-slate-800/80 px-3 py-1.5">
             <Clock className="h-3.5 w-3.5 text-sky-400" />
-            <span>Uptime : {live ? formatUptime(live.host.uptime_secs) : '-'}</span>
+            <span>
+              {t('dashboard.uptime', {
+                value: live ? formatUptime(live.host.uptime_secs, locale) : '-',
+              })}
+            </span>
           </div>
           <div className="flex items-center gap-1.5 rounded-lg bg-slate-800/80 px-3 py-1.5">
             <Activity className="h-3.5 w-3.5 text-amber-400" />
             <span>
-              Load : {live ? `${live.load_1} / ${live.load_5} / ${live.load_15}` : '-'}
+              {t('dashboard.load', {
+                value: live ? `${live.load_1} / ${live.load_5} / ${live.load_15}` : '-',
+              })}
             </span>
           </div>
           <div className="flex items-center gap-1.5 rounded-lg bg-slate-800/80 px-3 py-1.5">
             <Box className="h-3.5 w-3.5 text-violet-400" />
             <span>
-              Conteneurs : {runningCount} / {containers.length} actifs
+              {t('dashboard.containersCount', {
+                running: runningCount,
+                total: containers.length,
+              })}
             </span>
           </div>
         </div>
@@ -163,32 +188,42 @@ export default function Dashboard() {
       {/* KPI Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <MetricCard
-          title="CPU"
+          title={t('dashboard.kpi.cpu')}
           icon={<Cpu className="h-4 w-4 text-sky-400" />}
           value={`${live?.cpu_percent ?? 0} %`}
-          sub={`${live?.host.cpu_cores ?? '-'} vCores • Load ${live?.load_1 ?? 0}`}
+          sub={t('dashboard.kpi.cpuSub', {
+            cores: live?.host.cpu_cores ?? '-',
+            load: live?.load_1 ?? 0,
+          })}
           percent={live?.cpu_percent ?? 0}
           barColor="bg-sky-500"
         />
         <MetricCard
-          title="Mémoire RAM"
+          title={t('dashboard.kpi.ram')}
           icon={<MemoryStick className="h-4 w-4 text-violet-400" />}
           value={`${memPct} %`}
           sub={
             live
-              ? `${formatBytes(live.mem_used_bytes)} / ${formatBytes(live.mem_total_bytes)} • Swap ${swapPct}%`
+              ? t('dashboard.kpi.ramSub', {
+                  used: formatBytes(live.mem_used_bytes, locale),
+                  total: formatBytes(live.mem_total_bytes, locale),
+                  swap: swapPct,
+                })
               : '-'
           }
           percent={memPct}
           barColor="bg-violet-500"
         />
         <MetricCard
-          title="Disque NVMe"
+          title={t('dashboard.kpi.disk')}
           icon={<HardDrive className="h-4 w-4 text-amber-400" />}
           value={`${diskPct} %`}
           sub={
             live
-              ? `${formatBytes(live.disk_used_bytes)} / ${formatBytes(live.disk_total_bytes)}`
+              ? t('dashboard.kpi.diskSub', {
+                  used: formatBytes(live.disk_used_bytes, locale),
+                  total: formatBytes(live.disk_total_bytes, locale),
+                })
               : '-'
           }
           percent={diskPct}
@@ -196,20 +231,20 @@ export default function Dashboard() {
         />
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div className="flex items-center justify-between text-sm text-slate-400">
-            <span>Réseau temps réel</span>
+            <span>{t('dashboard.kpi.network')}</span>
             <Network className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="mt-3 space-y-1.5">
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-400">Entrant (RX)</span>
+              <span className="text-xs text-slate-400">{t('dashboard.kpi.rx')}</span>
               <span className="font-mono text-base font-semibold text-emerald-400">
-                {live ? formatBps(live.net_rx_bps) : '-'}
+                {live ? formatBps(live.net_rx_bps, locale) : '-'}
               </span>
             </div>
             <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-400">Sortant (TX)</span>
+              <span className="text-xs text-slate-400">{t('dashboard.kpi.tx')}</span>
               <span className="font-mono text-base font-semibold text-cyan-400">
-                {live ? formatBps(live.net_tx_bps) : '-'}
+                {live ? formatBps(live.net_tx_bps, locale) : '-'}
               </span>
             </div>
           </div>
@@ -219,10 +254,10 @@ export default function Dashboard() {
       {/* Range selector */}
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
-          Historique des ressources
+          {t('dashboard.history.title')}
         </h3>
         <div className="flex gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1">
-          {RANGES.map((r) => (
+          {ranges.map((r) => (
             <button
               key={r.minutes}
               onClick={() => setMinutes(r.minutes)}
@@ -241,7 +276,9 @@ export default function Dashboard() {
       {/* Charts */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <h4 className="mb-3 text-sm font-medium text-slate-300">CPU & RAM (%)</h4>
+          <h4 className="mb-3 text-sm font-medium text-slate-300">
+            {t('dashboard.chart.cpuRam')}
+          </h4>
           <div className="h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData}>
@@ -269,7 +306,7 @@ export default function Dashboard() {
                 <Area
                   type="monotone"
                   dataKey="cpu"
-                  name="CPU %"
+                  name={t('dashboard.chart.cpuName')}
                   stroke="#38bdf8"
                   fill="url(#cpuGrad)"
                   strokeWidth={2}
@@ -278,7 +315,7 @@ export default function Dashboard() {
                 <Area
                   type="monotone"
                   dataKey="ram"
-                  name="RAM %"
+                  name={t('dashboard.chart.ramName')}
                   stroke="#a78bfa"
                   fill="url(#ramGrad)"
                   strokeWidth={2}
@@ -290,7 +327,9 @@ export default function Dashboard() {
         </div>
 
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <h4 className="mb-3 text-sm font-medium text-slate-300">Trafic Réseau (Ko/s)</h4>
+          <h4 className="mb-3 text-sm font-medium text-slate-300">
+            {t('dashboard.chart.network')}
+          </h4>
           <div className="h-60 w-full">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData}>
@@ -306,7 +345,7 @@ export default function Dashboard() {
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="time" stroke="#64748b" fontSize={11} minTickGap={30} />
-                <YAxis stroke="#64748b" fontSize={11} unit=" Ko/s" />
+                <YAxis stroke="#64748b" fontSize={11} unit={t('dashboard.chart.rxUnit')} />
                 <Tooltip
                   contentStyle={{
                     backgroundColor: '#0f172a',
@@ -318,7 +357,7 @@ export default function Dashboard() {
                 <Area
                   type="monotone"
                   dataKey="rxKb"
-                  name="Entrant (Ko/s)"
+                  name={t('dashboard.chart.rxName')}
                   stroke="#34d399"
                   fill="url(#rxGrad)"
                   strokeWidth={2}
@@ -327,7 +366,7 @@ export default function Dashboard() {
                 <Area
                   type="monotone"
                   dataKey="txKb"
-                  name="Sortant (Ko/s)"
+                  name={t('dashboard.chart.txName')}
                   stroke="#22d3ee"
                   fill="url(#txGrad)"
                   strokeWidth={2}
@@ -342,20 +381,20 @@ export default function Dashboard() {
       {/* Active containers snapshot */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
         <h4 className="mb-3 text-sm font-medium text-slate-300">
-          Consommation des conteneurs actifs
+          {t('dashboard.activeContainers.title')}
         </h4>
         {containers.filter((c) => c.state === 'running').length === 0 ? (
-          <p className="text-sm text-slate-500">Aucun conteneur actif détecté.</p>
+          <p className="text-sm text-slate-500">{t('dashboard.activeContainers.empty')}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <tr>
-                  <th className="py-2 pr-4">Conteneur</th>
-                  <th className="py-2 pr-4">Stack</th>
-                  <th className="py-2 pr-4">CPU</th>
-                  <th className="py-2 pr-4">RAM</th>
-                  <th className="py-2">Statut</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colContainer')}</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colStack')}</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colCpu')}</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colRam')}</th>
+                  <th className="py-2">{t('dashboard.activeContainers.colStatus')}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
@@ -372,7 +411,7 @@ export default function Dashboard() {
                       </td>
                       <td className="py-2.5 pr-4 font-mono text-xs text-violet-300">
                         {c.stats
-                          ? `${formatBytes(c.stats.mem_used_bytes)} (${c.stats.mem_percent}%)`
+                          ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
                           : '—'}
                       </td>
                       <td className="py-2.5 text-xs text-emerald-400">{c.status}</td>

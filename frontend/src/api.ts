@@ -1,3 +1,5 @@
+import type { Locale } from './i18n';
+
 export async function apiRequest<T>(
   path: string,
   options?: RequestInit
@@ -13,7 +15,7 @@ export async function apiRequest<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Erreur HTTP ${res.status}`);
+    throw new Error(data.error || `HTTP error ${res.status}`);
   }
   return data as T;
 }
@@ -23,23 +25,29 @@ export function wsUrl(path: string): string {
   return `${proto}//${window.location.host}${path}`;
 }
 
-export function formatBytes(bytes: number, decimals = 1): string {
+export function formatBytes(
+  bytes: number,
+  locale: Locale = 'en',
+  decimals = 1
+): string {
   if (!bytes || bytes <= 0) return '0 B';
   const k = 1024;
-  const units = ['B', 'Ko', 'Mo', 'Go', 'To'];
+  const units =
+    locale === 'fr' ? ['o', 'Ko', 'Mo', 'Go', 'To'] : ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), units.length - 1);
   return `${(bytes / Math.pow(k, i)).toFixed(decimals)} ${units[i]}`;
 }
 
-export function formatBps(bps: number): string {
-  return `${formatBytes(bps)}/s`;
+export function formatBps(bps: number, locale: Locale = 'en'): string {
+  return `${formatBytes(bps, locale)}/s`;
 }
 
-export function formatUptime(secs: number): string {
+export function formatUptime(secs: number, locale: Locale = 'en'): string {
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);
-  if (d > 0) return `${d}j ${h}h ${m}m`;
+  const dayUnit = locale === 'fr' ? 'j' : 'd';
+  if (d > 0) return `${d}${dayUnit} ${h}h ${m}m`;
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
 }

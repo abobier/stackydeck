@@ -53,7 +53,7 @@ async fn serve_spa(uri: Uri) -> Response {
 
     (
         StatusCode::NOT_FOUND,
-        "Frontend non compilé (exécutez npm run build dans frontend/).",
+        "Frontend not built (run `npm run build` in frontend/).",
     )
         .into_response()
 }
@@ -74,16 +74,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let docker = match Docker::connect_with_local_defaults() {
         Ok(d) => match d.ping().await {
             Ok(_) => {
-                tracing::info!("Connecté au daemon Docker.");
+                tracing::info!("Connected to Docker daemon.");
                 Some(d)
             }
             Err(e) => {
-                tracing::warn!("Docker ping échoué: {e}");
+                tracing::warn!("Docker ping failed: {e}");
                 None
             }
         },
         Err(e) => {
-            tracing::warn!("Impossible de se connecter à Docker: {e}");
+            tracing::warn!("Failed to connect to Docker: {e}");
             None
         }
     };
@@ -155,7 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(TraceLayer::new_for_http());
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
-    tracing::info!("VpsDeck écoute sur http://{}", cfg.listen_addr);
+    tracing::info!("VpsDeck listening on http://{}", cfg.listen_addr);
     axum::serve(listener, app).await?;
 
     Ok(())

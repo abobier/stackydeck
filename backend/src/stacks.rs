@@ -75,7 +75,7 @@ fn validate_stack_name(name: &str) -> Result<(), Response> {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
-                "error": "Nom de stack invalide (lettres, chiffres, '-' et '_', 1 à 64 caractères)."
+                "error": "Invalid stack name (letters, digits, '-' and '_', 1 to 64 characters)."
             })),
         )
             .into_response());
@@ -186,7 +186,7 @@ pub async fn get_stack(State(state): State<AppState>, Path(name): Path<String>) 
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "Stack introuvable." })),
+            Json(serde_json::json!({ "error": "Stack not found." })),
         )
             .into_response();
     }
@@ -226,7 +226,7 @@ pub async fn create_stack(
     if let Err(e) = serde_yaml::from_str::<serde_yaml::Value>(&payload.compose_yaml) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("YAML invalide: {e}") })),
+            Json(serde_json::json!({ "error": format!("Invalid YAML: {e}") })),
         )
             .into_response();
     }
@@ -235,7 +235,7 @@ pub async fn create_stack(
     if dir.exists() {
         return (
             StatusCode::CONFLICT,
-            Json(serde_json::json!({ "error": "Une stack avec ce nom existe déjà." })),
+            Json(serde_json::json!({ "error": "A stack with this name already exists." })),
         )
             .into_response();
     }
@@ -294,7 +294,7 @@ pub async fn save_stack(
     if let Err(e) = serde_yaml::from_str::<serde_yaml::Value>(&payload.compose_yaml) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": format!("YAML invalide: {e}") })),
+            Json(serde_json::json!({ "error": format!("Invalid YAML: {e}") })),
         )
             .into_response();
     }
@@ -303,7 +303,7 @@ pub async fn save_stack(
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "Stack introuvable." })),
+            Json(serde_json::json!({ "error": "Stack not found." })),
         )
             .into_response();
     }
@@ -341,7 +341,7 @@ pub async fn delete_stack(State(state): State<AppState>, Path(name): Path<String
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "Stack introuvable." })),
+            Json(serde_json::json!({ "error": "Stack not found." })),
         )
             .into_response();
     }
@@ -350,7 +350,7 @@ pub async fn delete_stack(State(state): State<AppState>, Path(name): Path<String
     if let Err(e) = fs::remove_dir_all(&dir) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": format!("Impossible de supprimer le dossier: {e}") })),
+            Json(serde_json::json!({ "error": format!("Failed to remove directory: {e}") })),
         )
             .into_response();
     }
@@ -370,7 +370,7 @@ pub async fn stack_action(
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "Stack introuvable." })),
+            Json(serde_json::json!({ "error": "Stack not found." })),
         )
             .into_response();
     }
@@ -390,7 +390,7 @@ pub async fn stack_action(
         other => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Action inconnue: {other}") })),
+                Json(serde_json::json!({ "error": format!("Unknown action: {other}") })),
             )
                 .into_response();
         }
@@ -433,7 +433,7 @@ async fn run_compose_cmd(dir: &PathBuf, project: &str, args: &[&str]) -> Result<
     let out = cmd
         .output()
         .await
-        .map_err(|e| format!("Impossible d'exécuter docker compose: {e}"))?;
+        .map_err(|e| format!("Failed to execute docker compose: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -443,7 +443,7 @@ async fn run_compose_cmd(dir: &PathBuf, project: &str, args: &[&str]) -> Result<
         Ok(combined)
     } else {
         Err(if combined.is_empty() {
-            format!("docker compose a échoué (code {:?})", out.status.code())
+            format!("docker compose failed (exit code {:?})", out.status.code())
         } else {
             combined
         })
@@ -462,7 +462,7 @@ pub async fn ws_stack_logs(
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": "Stack introuvable." })),
+            Json(serde_json::json!({ "error": "Stack not found." })),
         )
             .into_response();
     }
@@ -481,7 +481,7 @@ async fn handle_stack_logs_ws(mut socket: WebSocket, dir: PathBuf, name: String)
         Ok(c) => c,
         Err(e) => {
             let _ = socket
-                .send(Message::Text(format!("Erreur logs compose: {e}\n")))
+                .send(Message::Text(format!("Compose logs error: {e}\n")))
                 .await;
             return;
         }

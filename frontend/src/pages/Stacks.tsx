@@ -15,10 +15,12 @@ import {
   KeyRound,
 } from 'lucide-react';
 import { apiRequest, wsUrl } from '../api';
+import { useI18n } from '../i18n';
 import type { StackDetail, StackSummary } from '../types';
 import NewStackModal, { type NewStackMode } from '../components/NewStackModal';
 
 export default function Stacks() {
+  const { t } = useI18n();
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [detail, setDetail] = useState<StackDetail | null>(null);
@@ -92,7 +94,7 @@ export default function Stacks() {
         method: 'PUT',
         body: JSON.stringify({ compose_yaml: composeYaml, env_content: envContent }),
       });
-      setFeedback({ type: 'ok', text: 'Fichiers enregistrés.' });
+      setFeedback({ type: 'ok', text: t('stacks.saved') });
       await loadDetail(selectedName);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
@@ -121,7 +123,7 @@ export default function Stacks() {
       );
       setFeedback({
         type: 'ok',
-        text: res.output || `Action "${action}" effectuée avec succès.`,
+        text: res.output || t('stacks.actionDone', { action }),
       });
       await loadStacks();
       await loadDetail(selectedName);
@@ -134,13 +136,14 @@ export default function Stacks() {
 
   const handleDelete = async () => {
     if (!selectedName) return;
-    if (!window.confirm(`Arrêter et supprimer définitivement la stack "${selectedName}" ?`)) return;
+    if (!window.confirm(t('stacks.confirmDelete', { name: selectedName }))) return;
     setBusy(true);
     try {
       await apiRequest(`/api/stacks/${encodeURIComponent(selectedName)}`, { method: 'DELETE' });
+      const removedName = selectedName;
       setSelectedName(null);
       setDetail(null);
-      setFeedback({ type: 'ok', text: `Stack "${selectedName}" supprimée.` });
+      setFeedback({ type: 'ok', text: t('stacks.deleted', { name: removedName }) });
       await loadStacks();
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
@@ -159,18 +162,18 @@ export default function Stacks() {
             className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500"
           >
             <Plus className="h-4 w-4" />
-            Nouvelle stack
+            {t('stacks.newStack')}
           </button>
           <button
             onClick={() => setNewModalMode('wizard')}
-            title="Assistant de création guidé"
+            title={t('stacks.wizardTooltip')}
             className="flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-emerald-400 hover:bg-slate-700"
           >
             <Sparkles className="h-4 w-4" />
           </button>
           <button
             onClick={() => setNewModalMode('docker-run')}
-            title="Convertir une commande docker run"
+            title={t('stacks.convertTooltip')}
             className="flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-amber-400 hover:bg-slate-700"
           >
             <Wand2 className="h-4 w-4" />
@@ -180,9 +183,10 @@ export default function Stacks() {
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2">
           {stacks.length === 0 ? (
             <p className="p-4 text-center text-xs text-slate-500">
-              Aucune stack dans <code className="text-slate-400">/opt/stacks</code>.
+              {t('stacks.emptyListPrefix')}{' '}
+              <code className="text-slate-400">/opt/stacks</code>.
               <br />
-              Créez votre première stack !
+              {t('stacks.emptyListSuffix')}
             </p>
           ) : (
             <div className="space-y-1">
@@ -200,7 +204,11 @@ export default function Stacks() {
                     <Layers className="h-4 w-4 shrink-0 text-slate-400" />
                     <span className="truncate font-medium">{s.name}</span>
                   </div>
-                  <StatusPill status={s.status} running={s.running_containers} total={s.total_containers} />
+                  <StatusPill
+                    status={s.status}
+                    running={s.running_containers}
+                    total={s.total_containers}
+                  />
                 </button>
               ))}
             </div>
@@ -238,7 +246,7 @@ export default function Stacks() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" />
-                  Déployer (Up)
+                  {t('stacks.action.up')}
                 </button>
                 <button
                   disabled={busy}
@@ -246,7 +254,7 @@ export default function Stacks() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  Mettre à jour
+                  {t('stacks.action.update')}
                 </button>
                 <button
                   disabled={busy}
@@ -254,7 +262,7 @@ export default function Stacks() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
                   <RotateCw className="h-3.5 w-3.5" />
-                  Redémarrer
+                  {t('stacks.action.restart')}
                 </button>
                 <button
                   disabled={busy}
@@ -262,7 +270,7 @@ export default function Stacks() {
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600/20 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-600/30 disabled:opacity-50"
                 >
                   <Square className="h-3.5 w-3.5" />
-                  Arrêter
+                  {t('stacks.action.down')}
                 </button>
                 <button
                   disabled={busy}
@@ -270,7 +278,7 @@ export default function Stacks() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  Enregistrer
+                  {t('stacks.action.save')}
                 </button>
                 <button
                   disabled={busy}
@@ -299,7 +307,7 @@ export default function Stacks() {
                 active={activeTab === 'logs'}
                 onClick={() => setActiveTab('logs')}
                 icon={<Terminal className="h-3.5 w-3.5" />}
-                label="Logs en direct"
+                label={t('stacks.tab.logs')}
               />
             </div>
 
@@ -325,7 +333,7 @@ export default function Stacks() {
               )}
               {activeTab === 'logs' && (
                 <div className="h-[460px] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap">
-                  {logs || 'En attente des logs de la stack...'}
+                  {logs || t('stacks.waitingLogs')}
                   <div ref={logsEndRef} />
                 </div>
               )}
@@ -333,30 +341,28 @@ export default function Stacks() {
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-800 p-10 text-center">
-            <p className="text-sm text-slate-400">
-              Sélectionnez une stack à gauche ou créez-en une nouvelle :
-            </p>
+            <p className="text-sm text-slate-400">{t('stacks.emptyStateTitle')}</p>
             <div className="flex flex-wrap justify-center gap-2">
               <button
                 onClick={() => setNewModalMode('yaml')}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
-                Coller un YAML
+                {t('stacks.emptyAction.yaml')}
               </button>
               <button
                 onClick={() => setNewModalMode('wizard')}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                Assistant guidé
+                {t('stacks.emptyAction.wizard')}
               </button>
               <button
                 onClick={() => setNewModalMode('docker-run')}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20"
               >
                 <Wand2 className="h-3.5 w-3.5" />
-                Depuis docker run
+                {t('stacks.emptyAction.dockerRun')}
               </button>
             </div>
           </div>
@@ -374,8 +380,8 @@ export default function Stacks() {
             setFeedback({
               type: 'ok',
               text: deployed
-                ? `Stack "${createdName}" créée et déployée !`
-                : `Stack "${createdName}" créée.`,
+                ? t('stacks.createdAndDeployed', { name: createdName })
+                : t('stacks.created', { name: createdName }),
             });
           }}
         />

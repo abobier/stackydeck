@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from './api';
+import { useI18n } from './i18n';
 import type { AuthStatus } from './types';
 import Dashboard from './pages/Dashboard';
 import Stacks from './pages/Stacks';
@@ -19,7 +20,37 @@ import Proxy from './pages/Proxy';
 
 type Page = 'dashboard' | 'stacks' | 'containers' | 'proxy';
 
+function LangToggle() {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <div
+      className="inline-flex rounded-md border border-slate-700/80 bg-slate-950/70 p-0.5 text-[11px] font-semibold"
+      title={t('shell.lang.switchTo')}
+    >
+      <button
+        type="button"
+        onClick={() => setLocale('en')}
+        className={`rounded px-1.5 py-0.5 transition ${
+          locale === 'en' ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        EN
+      </button>
+      <button
+        type="button"
+        onClick={() => setLocale('fr')}
+        className={`rounded px-1.5 py-0.5 transition ${
+          locale === 'fr' ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
+        }`}
+      >
+        FR
+      </button>
+    </div>
+  );
+}
+
 export default function App() {
+  const { t } = useI18n();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
   const [username, setUsername] = useState('');
@@ -83,7 +114,7 @@ export default function App() {
       });
       setCurPwd('');
       setNewPwd('');
-      setPwdMsg('Mot de passe mis à jour avec succès.');
+      setPwdMsg(t('shell.auth.passwordUpdated'));
       await checkAuth();
     } catch (err: any) {
       setPwdMsg(err.message);
@@ -93,7 +124,7 @@ export default function App() {
   if (!auth) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">
-        Chargement de VpsDeck...
+        {t('shell.loading')}
       </div>
     );
   }
@@ -105,18 +136,21 @@ export default function App() {
           onSubmit={handleAuthSubmit}
           className="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900/90 p-6 shadow-2xl"
         >
-          <div className="mb-6 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/20 text-sky-400">
-              <Shield className="h-5 w-5" />
+          <div className="mb-6 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/20 text-sky-400">
+                <Shield className="h-5 w-5" />
+              </div>
+              <div>
+                <h1 className="text-lg font-bold text-white">VpsDeck</h1>
+                <p className="text-xs text-slate-400">
+                  {auth.initialized
+                    ? t('shell.auth.loginSubtitle')
+                    : t('shell.auth.setupSubtitle')}
+                </p>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-bold text-white">VpsDeck</h1>
-              <p className="text-xs text-slate-400">
-                {auth.initialized
-                  ? 'Connexion à votre VPS'
-                  : 'Création du compte administrateur'}
-              </p>
-            </div>
+            <LangToggle />
           </div>
 
           {authErr && (
@@ -127,11 +161,13 @@ export default function App() {
 
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Email / Utilisateur</label>
+              <label className="mb-1 block text-xs text-slate-400">
+                {t('shell.auth.username')}
+              </label>
               <input
                 required
                 autoComplete="username"
-                placeholder="vous@mondomaine.be"
+                placeholder={t('shell.auth.usernamePlaceholder')}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
@@ -139,7 +175,7 @@ export default function App() {
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-400">
-                Mot de passe {!auth.initialized && '(min. 8 caractères)'}
+                {auth.initialized ? t('shell.auth.password') : t('shell.auth.passwordMin')}
               </label>
               <input
                 required
@@ -156,7 +192,7 @@ export default function App() {
             disabled={submitting}
             className="mt-5 w-full rounded-lg bg-sky-600 py-2.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
           >
-            {auth.initialized ? 'Se connecter' : 'Initialiser VpsDeck'}
+            {auth.initialized ? t('shell.auth.signIn') : t('shell.auth.initialize')}
           </button>
         </form>
       </div>
@@ -164,10 +200,10 @@ export default function App() {
   }
 
   const navItems: { id: Page; label: string; icon: React.ReactNode }[] = [
-    { id: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
-    { id: 'stacks', label: 'Stacks Compose', icon: <Layers className="h-4 w-4" /> },
-    { id: 'containers', label: 'Conteneurs', icon: <Box className="h-4 w-4" /> },
-    { id: 'proxy', label: 'Nginx Proxy & SSL', icon: <Globe className="h-4 w-4" /> },
+    { id: 'dashboard', label: t('shell.nav.dashboard'), icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'stacks', label: t('shell.nav.stacks'), icon: <Layers className="h-4 w-4" /> },
+    { id: 'containers', label: t('shell.nav.containers'), icon: <Box className="h-4 w-4" /> },
+    { id: 'proxy', label: t('shell.nav.proxy'), icon: <Globe className="h-4 w-4" /> },
   ];
 
   return (
@@ -181,23 +217,24 @@ export default function App() {
             </div>
             <div>
               <div className="text-sm font-bold text-white">VpsDeck</div>
-              <div className="text-[11px] text-slate-400">Rust • Docker • Nginx</div>
+              <div className="text-[11px] text-slate-400">{t('shell.subtitle')}</div>
             </div>
           </div>
-          <div className="flex items-center gap-1 md:hidden">
+          <div className="flex items-center gap-1.5 md:hidden">
+            <LangToggle />
             <button
               onClick={() => {
                 setPwdMsg(null);
                 setShowPwdModal(true);
               }}
-              title="Changer de mot de passe"
+              title={t('shell.auth.changePassword')}
               className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <KeyRound className="h-4 w-4" />
             </button>
             <button
               onClick={handleLogout}
-              title="Déconnexion"
+              title={t('shell.auth.logout')}
               className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
             >
               <LogOut className="h-4 w-4" />
@@ -222,26 +259,31 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="hidden items-center justify-between border-t border-slate-800 px-4 py-3 text-xs text-slate-400 md:flex">
-          <span className="truncate font-medium text-slate-300">{auth.username}</span>
-          <div className="flex gap-1.5">
-            <button
-              onClick={() => {
-                setPwdMsg(null);
-                setShowPwdModal(true);
-              }}
-              title="Changer de mot de passe"
-              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <KeyRound className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={handleLogout}
-              title="Déconnexion"
-              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
+        <div className="hidden flex-col gap-2.5 border-t border-slate-800 px-4 py-3 text-xs text-slate-400 md:flex">
+          <div className="flex items-center justify-between">
+            <span className="truncate font-medium text-slate-300">{auth.username}</span>
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => {
+                  setPwdMsg(null);
+                  setShowPwdModal(true);
+                }}
+                title={t('shell.auth.changePassword')}
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={handleLogout}
+                title={t('shell.auth.logout')}
+                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="flex items-center justify-end">
+            <LangToggle />
           </div>
         </div>
       </aside>
@@ -253,10 +295,7 @@ export default function App() {
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
-                <span>
-                  Vous utilisez actuellement le <strong>mot de passe généré par défaut</strong>.
-                  Pensez à le modifier pour sécuriser l'accès à VpsDeck.
-                </span>
+                <span>{t('shell.auth.defaultPasswordBanner')}</span>
               </div>
               <button
                 onClick={() => {
@@ -265,7 +304,7 @@ export default function App() {
                 }}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
               >
-                Modifier le mot de passe
+                {t('shell.auth.changePassword')}
               </button>
             </div>
           )}
@@ -284,19 +323,27 @@ export default function App() {
             className="w-full max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-white">Changer de mot de passe</h3>
-              <button type="button" onClick={() => setShowPwdModal(false)} className="text-slate-400 hover:text-white">
+              <h3 className="text-sm font-semibold text-white">
+                {t('shell.auth.changePassword')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowPwdModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
             {pwdMsg && (
-              <div className="mb-3 rounded-lg bg-slate-800 p-2 text-xs text-sky-300">{pwdMsg}</div>
+              <div className="mb-3 rounded-lg bg-slate-800 p-2 text-xs text-sky-300">
+                {pwdMsg}
+              </div>
             )}
             <div className="space-y-3">
               <input
                 required
                 type="password"
-                placeholder="Mot de passe actuel"
+                placeholder={t('shell.auth.currentPassword')}
                 value={curPwd}
                 onChange={(e) => setCurPwd(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
@@ -304,7 +351,7 @@ export default function App() {
               <input
                 required
                 type="password"
-                placeholder="Nouveau mot de passe (min. 8 car.)"
+                placeholder={t('shell.auth.newPassword')}
                 value={newPwd}
                 onChange={(e) => setNewPwd(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
@@ -316,13 +363,13 @@ export default function App() {
                 onClick={() => setShowPwdModal(false)}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
               >
-                Fermer
+                {t('common.close')}
               </button>
               <button
                 type="submit"
                 className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
               >
-                Mettre à jour
+                {t('common.update')}
               </button>
             </div>
           </form>

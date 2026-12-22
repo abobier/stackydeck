@@ -135,12 +135,12 @@ pub fn bootstrap_admin_user(state: &AppState) {
 
     let username = email.trim().to_lowercase();
     if username.len() < 3 || username.len() > 128 {
-        tracing::warn!("VPSDECK_ADMIN_EMAIL invalide ignoré pour la création du compte admin.");
+        tracing::warn!("Invalid VPSDECK_ADMIN_EMAIL ignored for default admin account creation.");
         return;
     }
     if password.len() < 8 {
         tracing::warn!(
-            "VPSDECK_ADMIN_PASSWORD trop court (< 8 caractères) ignoré pour la création du compte admin."
+            "VPSDECK_ADMIN_PASSWORD too short (< 8 characters) ignored for default admin account creation."
         );
         return;
     }
@@ -148,7 +148,7 @@ pub fn bootstrap_admin_user(state: &AppState) {
     let hash = match hash_password(password) {
         Ok(h) => h,
         Err(e) => {
-            tracing::warn!("Impossible de hasher VPSDECK_ADMIN_PASSWORD: {e}");
+            tracing::warn!("Failed to hash VPSDECK_ADMIN_PASSWORD: {e}");
             return;
         }
     };
@@ -162,10 +162,10 @@ pub fn bootstrap_admin_user(state: &AppState) {
         rusqlite::params![username, hash, now],
     ) {
         Ok(_) => {
-            tracing::info!("Compte administrateur par défaut créé pour {username} (mot de passe à modifier après connexion).");
+            tracing::info!("Default administrator account created for {username} (change password after signing in).");
         }
         Err(e) => {
-            tracing::warn!("Impossible de créer le compte administrateur par défaut: {e}");
+            tracing::warn!("Failed to create default administrator account: {e}");
         }
     }
 }
@@ -212,14 +212,14 @@ pub async fn setup(
     if username.len() < 3 || username.len() > 128 {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Le nom d'utilisateur doit contenir entre 3 et 128 caractères." })),
+            Json(serde_json::json!({ "error": "Username must be between 3 and 128 characters." })),
         )
             .into_response();
     }
     if payload.password.len() < 8 {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Le mot de passe doit contenir au moins 8 caractères." })),
+            Json(serde_json::json!({ "error": "Password must be at least 8 characters long." })),
         )
             .into_response();
     }
@@ -228,7 +228,7 @@ pub async fn setup(
         Ok(true) => {
             return (
                 StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": "VpsDeck est déjà initialisé." })),
+                Json(serde_json::json!({ "error": "VpsDeck is already initialized." })),
             )
                 .into_response();
         }
@@ -328,7 +328,7 @@ pub async fn login(
     let Some((canonical_username, hash)) = stored else {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Identifiants invalides." })),
+            Json(serde_json::json!({ "error": "Invalid credentials." })),
         )
             .into_response();
     };
@@ -336,7 +336,7 @@ pub async fn login(
     if !verify_password(&payload.password, &hash) {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Identifiants invalides." })),
+            Json(serde_json::json!({ "error": "Invalid credentials." })),
         )
             .into_response();
     }
@@ -380,7 +380,7 @@ pub async fn change_password(
     else {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Non authentifié." })),
+            Json(serde_json::json!({ "error": "Not authenticated." })),
         )
             .into_response();
     };
@@ -388,7 +388,7 @@ pub async fn change_password(
     if payload.new_password.len() < 8 {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Le nouveau mot de passe doit contenir au moins 8 caractères." })),
+            Json(serde_json::json!({ "error": "New password must be at least 8 characters long." })),
         )
             .into_response();
     }
@@ -407,7 +407,7 @@ pub async fn change_password(
     let Some(hash) = stored_hash else {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Utilisateur introuvable." })),
+            Json(serde_json::json!({ "error": "User not found." })),
         )
             .into_response();
     };
@@ -415,7 +415,7 @@ pub async fn change_password(
     if !verify_password(&payload.current_password, &hash) {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Mot de passe actuel incorrect." })),
+            Json(serde_json::json!({ "error": "Current password is incorrect." })),
         )
             .into_response();
     }
@@ -458,7 +458,7 @@ pub async fn require_auth(
     if !authorized {
         return (
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Authentification requise." })),
+            Json(serde_json::json!({ "error": "Authentication required." })),
         )
             .into_response();
     }

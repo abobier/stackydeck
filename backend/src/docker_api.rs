@@ -93,7 +93,7 @@ pub async fn list_containers(
     Query(query): Query<ListQuery>,
 ) -> Response {
     let Some(docker) = state.docker.as_ref() else {
-        return docker_error("Daemon Docker indisponible.");
+        return docker_error("Docker daemon unavailable.");
     };
 
     let containers = match docker
@@ -104,7 +104,7 @@ pub async fn list_containers(
         .await
     {
         Ok(c) => c,
-        Err(e) => return docker_error(format!("Erreur Docker: {e}")),
+        Err(e) => return docker_error(format!("Docker error: {e}")),
     };
 
     let include_stats = query.stats.unwrap_or(false);
@@ -265,11 +265,11 @@ pub async fn start_container(
     Path(id): Path<String>,
 ) -> Response {
     let Some(docker) = state.docker.as_ref() else {
-        return docker_error("Daemon Docker indisponible.");
+        return docker_error("Docker daemon unavailable.");
     };
     match docker.start_container::<String>(&id, None).await {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => docker_error(format!("Impossible de démarrer le conteneur: {e}")),
+        Err(e) => docker_error(format!("Failed to start container: {e}")),
     }
 }
 
@@ -278,14 +278,14 @@ pub async fn stop_container(
     Path(id): Path<String>,
 ) -> Response {
     let Some(docker) = state.docker.as_ref() else {
-        return docker_error("Daemon Docker indisponible.");
+        return docker_error("Docker daemon unavailable.");
     };
     match docker
         .stop_container(&id, Some(StopContainerOptions { t: 10 }))
         .await
     {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => docker_error(format!("Impossible d'arrêter le conteneur: {e}")),
+        Err(e) => docker_error(format!("Failed to stop container: {e}")),
     }
 }
 
@@ -294,14 +294,14 @@ pub async fn restart_container(
     Path(id): Path<String>,
 ) -> Response {
     let Some(docker) = state.docker.as_ref() else {
-        return docker_error("Daemon Docker indisponible.");
+        return docker_error("Docker daemon unavailable.");
     };
     match docker
         .restart_container(&id, Some(RestartContainerOptions { t: 10 }))
         .await
     {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => docker_error(format!("Impossible de redémarrer le conteneur: {e}")),
+        Err(e) => docker_error(format!("Failed to restart container: {e}")),
     }
 }
 
@@ -311,7 +311,7 @@ pub async fn remove_container(
     Query(query): Query<RemoveQuery>,
 ) -> Response {
     let Some(docker) = state.docker.as_ref() else {
-        return docker_error("Daemon Docker indisponible.");
+        return docker_error("Docker daemon unavailable.");
     };
     match docker
         .remove_container(
@@ -324,7 +324,7 @@ pub async fn remove_container(
         .await
     {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
-        Err(e) => docker_error(format!("Impossible de supprimer le conteneur: {e}")),
+        Err(e) => docker_error(format!("Failed to remove container: {e}")),
     }
 }
 
@@ -341,7 +341,7 @@ pub async fn ws_container_logs(
 async fn handle_logs_ws(mut socket: WebSocket, state: AppState, id: String, tail: String) {
     let Some(docker) = state.docker.as_ref() else {
         let _ = socket
-            .send(Message::Text("Erreur: Daemon Docker indisponible.\n".into()))
+            .send(Message::Text("Error: Docker daemon unavailable.\n".into()))
             .await;
         return;
     };
@@ -369,7 +369,7 @@ async fn handle_logs_ws(mut socket: WebSocket, state: AppState, id: String, tail
                         }
                     }
                     Some(Err(e)) => {
-                        let _ = socket.send(Message::Text(format!("\n[Erreur logs: {e}]\n"))).await;
+                        let _ = socket.send(Message::Text(format!("\n[Logs error: {e}]\n"))).await;
                         break;
                     }
                     None => break,
@@ -398,7 +398,7 @@ pub async fn ws_container_exec(
 async fn handle_exec_ws(mut socket: WebSocket, state: AppState, id: String, shell: String) {
     let Some(docker) = state.docker.clone() else {
         let _ = socket
-            .send(Message::Text("Erreur: Daemon Docker indisponible.\r\n".into()))
+            .send(Message::Text("Error: Docker daemon unavailable.\r\n".into()))
             .await;
         return;
     };
@@ -433,7 +433,7 @@ async fn handle_exec_ws(mut socket: WebSocket, state: AppState, id: String, shel
         Err(e) => {
             let _ = socket
                 .send(Message::Text(format!(
-                    "\r\n[Impossible d'ouvrir le terminal: {e}]\r\n"
+                    "\r\n[Failed to open terminal: {e}]\r\n"
                 )))
                 .await;
             return;
@@ -455,7 +455,7 @@ async fn handle_exec_ws(mut socket: WebSocket, state: AppState, id: String, shel
         Err(e) => {
             let _ = socket
                 .send(Message::Text(format!(
-                    "\r\n[Erreur démarrage terminal: {e}]\r\n"
+                    "\r\n[Failed to start terminal: {e}]\r\n"
                 )))
                 .await;
             return;

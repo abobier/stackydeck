@@ -12,9 +12,11 @@ import {
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { apiRequest, formatBytes, wsUrl } from '../api';
+import { useI18n } from '../i18n';
 import type { ContainerInfo } from '../types';
 
 export default function Containers() {
+  const { locale, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState('');
@@ -45,7 +47,7 @@ export default function Containers() {
   const act = async (id: string, action: 'start' | 'stop' | 'restart' | 'delete') => {
     try {
       if (action === 'delete') {
-        if (!window.confirm('Supprimer définitivement ce conteneur ?')) return;
+        if (!window.confirm(t('containers.confirmDelete'))) return;
         await apiRequest(`/api/containers/${id}?force=true`, { method: 'DELETE' });
       } else {
         await apiRequest(`/api/containers/${id}/${action}`, { method: 'POST' });
@@ -69,7 +71,7 @@ export default function Containers() {
         <input
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filtrer par nom, image ou stack..."
+          placeholder={t('containers.filterPlaceholder')}
           className="w-full max-w-sm rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
         />
         <button
@@ -78,7 +80,7 @@ export default function Containers() {
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Actualiser + Stats
+          {t('containers.refreshWithStats')}
         </button>
       </div>
 
@@ -92,12 +94,12 @@ export default function Containers() {
         <table className="w-full text-left text-sm">
           <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
             <tr>
-              <th className="px-4 py-3">Conteneur</th>
-              <th className="px-4 py-3">Image</th>
-              <th className="px-4 py-3">État</th>
-              <th className="px-4 py-3">CPU / RAM</th>
-              <th className="px-4 py-3">Ports</th>
-              <th className="px-4 py-3 text-right">Actions</th>
+              <th className="px-4 py-3">{t('containers.colContainer')}</th>
+              <th className="px-4 py-3">{t('containers.colImage')}</th>
+              <th className="px-4 py-3">{t('containers.colState')}</th>
+              <th className="px-4 py-3">{t('containers.colCpuRam')}</th>
+              <th className="px-4 py-3">{t('containers.colPorts')}</th>
+              <th className="px-4 py-3 text-right">{t('containers.colActions')}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70">
@@ -136,7 +138,7 @@ export default function Containers() {
                       <div>
                         <div className="text-sky-300">{c.stats.cpu_percent} % CPU</div>
                         <div className="text-violet-300">
-                          {formatBytes(c.stats.mem_used_bytes)} ({c.stats.mem_percent}%)
+                          {formatBytes(c.stats.mem_used_bytes, locale)} ({c.stats.mem_percent}%)
                         </div>
                       </div>
                     ) : (
@@ -153,32 +155,56 @@ export default function Containers() {
                         </div>
                       ))}
                     {c.ports.filter((p) => p.public_port).length === 0 && (
-                      <span className="text-slate-500">interne</span>
+                      <span className="text-slate-500">{t('containers.internalPort')}</span>
                     )}
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex justify-end gap-1.5">
                       {!running ? (
-                        <IconBtn title="Démarrer" onClick={() => act(c.id, 'start')} color="text-emerald-400">
+                        <IconBtn
+                          title={t('containers.action.start')}
+                          onClick={() => act(c.id, 'start')}
+                          color="text-emerald-400"
+                        >
                           <Play className="h-3.5 w-3.5" />
                         </IconBtn>
                       ) : (
                         <>
-                          <IconBtn title="Terminal interactif" onClick={() => setExecTarget(c)} color="text-sky-400">
+                          <IconBtn
+                            title={t('containers.action.terminal')}
+                            onClick={() => setExecTarget(c)}
+                            color="text-sky-400"
+                          >
                             <TerminalIcon className="h-3.5 w-3.5" />
                           </IconBtn>
-                          <IconBtn title="Arrêter" onClick={() => act(c.id, 'stop')} color="text-amber-400">
+                          <IconBtn
+                            title={t('containers.action.stop')}
+                            onClick={() => act(c.id, 'stop')}
+                            color="text-amber-400"
+                          >
                             <Square className="h-3.5 w-3.5" />
                           </IconBtn>
                         </>
                       )}
-                      <IconBtn title="Redémarrer" onClick={() => act(c.id, 'restart')} color="text-slate-200">
+                      <IconBtn
+                        title={t('containers.action.restart')}
+                        onClick={() => act(c.id, 'restart')}
+                        color="text-slate-200"
+                      >
                         <RotateCw className="h-3.5 w-3.5" />
                       </IconBtn>
-                      <IconBtn title="Logs" onClick={() => setLogsTarget(c)} color="text-violet-300">
+                      <IconBtn
+                        title={t('containers.action.logs')}
+                        onClick={() => setLogsTarget(c)}
+                        color="text-violet-300"
+                      >
                         <FileText className="h-3.5 w-3.5" />
                       </IconBtn>
-                      <IconBtn title="Supprimer" onClick={() => act(c.id, 'delete')} color="text-rose-400">
+                      <IconBtn
+                        title={t('containers.action.delete')}
+                        onClick={() => act(c.id, 'delete')}
+                        color="text-rose-400"
+                      >
                         <Trash2 className="h-3.5 w-3.5" />
                       </IconBtn>
                     </div>
@@ -219,6 +245,7 @@ function IconBtn({
 }
 
 function LogsModal({ container, onClose }: { container: ContainerInfo; onClose: () => void }) {
+  const { t } = useI18n();
   const [logs, setLogs] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -239,14 +266,14 @@ function LogsModal({ container, onClose }: { container: ContainerInfo; onClose: 
       <div className="flex h-[80vh] w-full max-w-5xl flex-col rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
           <span className="font-mono text-sm font-semibold text-white">
-            Logs — {container.name}
+            {t('containers.logsTitle', { name: container.name })}
           </span>
           <button onClick={onClose} className="text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
           </button>
         </div>
         <div className="flex-1 overflow-auto bg-black p-4 font-mono text-xs text-slate-200 whitespace-pre-wrap">
-          {logs || 'Connexion au flux de logs...'}
+          {logs || t('containers.logsConnecting')}
           <div ref={endRef} />
         </div>
       </div>
@@ -255,7 +282,10 @@ function LogsModal({ container, onClose }: { container: ContainerInfo; onClose: 
 }
 
 function TerminalModal({ container, onClose }: { container: ContainerInfo; onClose: () => void }) {
+  const { t } = useI18n();
   const termContainerRef = useRef<HTMLDivElement>(null);
+  const closedMsgRef = useRef(t('containers.terminalClosed'));
+  closedMsgRef.current = t('containers.terminalClosed');
 
   useEffect(() => {
     if (!termContainerRef.current) return;
@@ -290,7 +320,7 @@ function TerminalModal({ container, onClose }: { container: ContainerInfo; onClo
       term.write(ev.data);
     };
     ws.onclose = () => {
-      term.write('\r\n\x1b[33m[Session terminée]\x1b[0m\r\n');
+      term.write(`\r\n\x1b[33m${closedMsgRef.current}\x1b[0m\r\n`);
     };
 
     const dataDisposable = term.onData((data) => {
@@ -315,7 +345,7 @@ function TerminalModal({ container, onClose }: { container: ContainerInfo; onClo
           <div className="flex items-center gap-2">
             <TerminalIcon className="h-4 w-4 text-sky-400" />
             <span className="font-mono text-sm font-semibold text-white">
-              Terminal — {container.name}
+              {t('containers.terminalTitle', { name: container.name })}
             </span>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white">
