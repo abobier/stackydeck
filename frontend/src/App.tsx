@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpCircle,
+  Check,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
   LayoutDashboard,
@@ -9,11 +13,12 @@ import {
   Globe,
   LogOut,
   KeyRound,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { apiRequest } from './api';
 import { useI18n } from './i18n';
-import type { AuthStatus } from './types';
+import type { AuthStatus, UpdateInfo } from './types';
 import Dashboard from './pages/Dashboard';
 import Stacks from './pages/Stacks';
 import Containers from './pages/Containers';
@@ -106,6 +111,41 @@ export default function App() {
   const [newPwd, setNewPwd] = useState('');
   const [pwdMsg, setPwdMsg] = useState<string | null>(null);
 
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState(false);
+
+  const UPDATE_CMD = 'cd /opt/vpsdeck && ./install.sh --update';
+
+  const checkUpdate = async (force = false) => {
+    setCheckingUpdate(true);
+    try {
+      const info = await apiRequest<UpdateInfo>(
+        `/api/system/update${force ? '?force=true' : ''}`
+      );
+      setUpdateInfo(info);
+      if (force && info.update_available) {
+        setUpdateDismissed(false);
+      }
+    } catch {
+      // keep silent in background
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleCopyUpdateCmd = async () => {
+    try {
+      await navigator.clipboard.writeText(UPDATE_CMD);
+      setCopiedCmd(true);
+      setTimeout(() => setCopiedCmd(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const checkAuth = async () => {
     try {
       const s = await apiRequest<AuthStatus>('/api/auth/status');
@@ -121,6 +161,12 @@ export default function App() {
   useEffect(() => {
     checkAuth();
   }, []);
+
+  useEffect(() => {
+    if (auth?.authenticated) {
+      checkUpdate(false);
+    }
+  }, [auth?.authenticated]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -258,6 +304,21 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 md:hidden">
+            {updateInfo && (
+              <button
+                onClick={() => setShowUpdateModal(true)}
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                  updateInfo.update_available
+                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {updateInfo.update_available && <ArrowUpCircle className="h-3 w-3" />}
+                {updateInfo.update_available && updateInfo.latest_version
+                  ? `v${updateInfo.latest_version}`
+                  : `v${updateInfo.current_version}`}
+              </button>
+            )}
             <LangToggle />
             <button
               onClick={() => {
@@ -319,7 +380,26 @@ export default function App() {
               </button>
             </div>
           </div>
-          <div className="flex items-center justify-end">
+          <div className="flex items-center justify-between gap-2">
+            {updateInfo ? (
+              <button
+                onClick={() => setShowUpdateModal(true)}
+                className={`inline-flex items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                  updateInfo.update_available
+                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
+                    : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                }`}
+              >
+                {updateInfo.update_available && <ArrowUpCircle className="h-3 w-3 shrink-0" />}
+                <span className="truncate">
+                  {updateInfo.update_available && updateInfo.latest_version
+                    ? t('shell.update.available', { version: `v${updateInfo.latest_version}` })
+                    : `v${updateInfo.current_version}`}
+                </span>
+              </button>
+            ) : (
+              <span />
+            )}
             <LangToggle />
           </div>
         </div>
@@ -328,6 +408,42 @@ export default function App() {
       {/* Main Content */}
       <main className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto max-w-7xl space-y-4">
+          {updateInfo?.update_available && updateInfo.latest_version && !updateDismissed && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-200">
+              <div className="flex items-center gap-2.5">
+                <ArrowUpCircle className="h-4 w-4 shrink-0 text-sky-400" />
+                <span>
+                  {t('shell.update.banner', { version: `v${updateInfo.latest_version}` })}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {updateInfo.release_url && (
+                  <a
+                    href={updateInfo.release_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
+                  >
+                    {t('shell.update.viewRelease')}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                <button
+                  onClick={() => setShowUpdateModal(true)}
+                  className="rounded-lg bg-sky-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                >
+                  {t('shell.update.modalTitle')}
+                </button>
+                <button
+                  onClick={() => setUpdateDismissed(true)}
+                  className="rounded p-1 text-sky-300/70 hover:bg-sky-500/20 hover:text-white"
+                  aria-label={t('common.close')}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {auth.must_change_password && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
               <div className="flex items-center gap-2.5">
@@ -406,6 +522,128 @@ export default function App() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Update Info Modal */}
+      {showUpdateModal && updateInfo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <ArrowUpCircle className="h-4 w-4 text-sky-400" />
+                {t('shell.update.modalTitle')}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  <div className="text-slate-400">{t('shell.update.currentVersion')}</div>
+                  <div className="mt-1 font-mono text-sm font-semibold text-white">
+                    v{updateInfo.current_version}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  <div className="text-slate-400">{t('shell.update.latestVersion')}</div>
+                  <div
+                    className={`mt-1 font-mono text-sm font-semibold ${
+                      updateInfo.update_available ? 'text-emerald-400' : 'text-slate-200'
+                    }`}
+                  >
+                    {updateInfo.latest_version ? `v${updateInfo.latest_version}` : '—'}
+                  </div>
+                </div>
+              </div>
+
+              {updateInfo.error && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-300">
+                  {updateInfo.error}
+                </div>
+              )}
+
+              {!updateInfo.error && !updateInfo.latest_version && (
+                <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-slate-400">
+                  {t('shell.update.noRelease')}
+                </div>
+              )}
+
+              {!updateInfo.error && updateInfo.latest_version && !updateInfo.update_available && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-emerald-300">
+                  {t('shell.update.upToDate')}
+                </div>
+              )}
+
+              {updateInfo.update_available && (
+                <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3">
+                  <div className="font-medium text-sky-200">
+                    {t('shell.update.howToUpdate')}
+                  </div>
+                  <div className="flex items-center gap-2 rounded-md bg-slate-950 px-2.5 py-2">
+                    <code className="flex-1 truncate font-mono text-[11px] text-emerald-300">
+                      {UPDATE_CMD}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={handleCopyUpdateCmd}
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                    >
+                      {copiedCmd ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" />
+                          {t('shell.update.copied')}
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          {t('shell.update.copyCmd')}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={checkingUpdate}
+                onClick={() => checkUpdate(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                {checkingUpdate ? t('shell.update.checking') : t('shell.update.checkNow')}
+              </button>
+              <div className="flex gap-2">
+                {updateInfo.release_url && (
+                  <a
+                    href={updateInfo.release_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+                  >
+                    {t('shell.update.viewRelease')}
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowUpdateModal(false)}
+                  className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300"
+                >
+                  {t('common.close')}
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

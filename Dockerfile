@@ -26,6 +26,8 @@ RUN /usr/local/bin/docker-compose version
 
 COPY --from=backend-builder /app/backend/target/release/vpsdeck /usr/local/bin/vpsdeck
 
+ARG VPSDECK_VERSION=""
+ENV VPSDECK_VERSION=${VPSDECK_VERSION}
 ENV VPSDECK_LISTEN=0.0.0.0:3001
 ENV VPSDECK_DATA_DIR=/data
 ENV VPSDECK_STACKS_DIR=/opt/stacks

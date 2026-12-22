@@ -19,6 +19,7 @@ Lightweight (~30 MB RAM) self-hosted VPS management platform built with **Rust (
 - **Containers & Interactive Terminal** — Start/stop/restart/delete containers, live CPU/RAM stats, streaming logs, and an in-browser **PTY terminal (`xterm.js`)**.
 - **Nginx Reverse Proxy & Let's Encrypt SSL** — Automatic `nginx -t` validation with rollback on error, dynamic Docker DNS resolution, WebSocket support, one-click SSL issuance, and automatic renewal.
 - **Secure by Default** — Only ports **22, 80, and 443** are exposed (port `3001` stays bound to `127.0.0.1`). The installer sets up HTTPS on `https://deck.<your-domain>` (or `https://deck.<IP>.sslip.io` if you don't have a domain yet), asks for your email (used for both Let's Encrypt and the default admin username), and auto-generates a 20-character initial password that can be changed after signing in.
+- **Update Notifications (GitHub Releases)** — Cached check (every 6h) against GitHub Releases displays a version badge, top banner, and one-click copyable update command whenever a newer `v*` release is published (`git tag vX.Y.Z && git push origin vX.Y.Z`).
 
 ---
 

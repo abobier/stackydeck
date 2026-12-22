@@ -38,6 +38,19 @@ export const fr: Record<TranslationKey, string> = {
   'shell.auth.defaultPasswordBanner':
     "Vous utilisez actuellement le mot de passe généré par défaut. Pensez à le modifier pour sécuriser l'accès à VpsDeck.",
   'shell.lang.switchTo': 'Changer de langue',
+  'shell.update.available': 'MàJ {version}',
+  'shell.update.banner': 'Une nouvelle version de VpsDeck ({version}) est disponible.',
+  'shell.update.viewRelease': 'Voir la release',
+  'shell.update.modalTitle': 'Version & Mises à jour VpsDeck',
+  'shell.update.currentVersion': 'Version actuelle',
+  'shell.update.latestVersion': 'Dernière release',
+  'shell.update.upToDate': 'Vous utilisez déjà la dernière version.',
+  'shell.update.noRelease': 'Aucune release GitHub publiée pour le moment.',
+  'shell.update.howToUpdate': 'Commande pour mettre à jour sur votre VPS :',
+  'shell.update.checkNow': 'Vérifier',
+  'shell.update.checking': 'Vérification...',
+  'shell.update.copied': 'Copié !',
+  'shell.update.copyCmd': 'Copier',
 
   // Dashboard
   'dashboard.loading': 'Chargement...',

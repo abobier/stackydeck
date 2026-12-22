@@ -111,3 +111,14 @@ export interface ProxyHost {
   created_at: number;
   updated_at: number;
 }
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string | null;
+  update_available: boolean;
+  release_url: string | null;
+  release_name: string | null;
+  published_at: string | null;
+  checked_at: number;
+  error: string | null;
+}

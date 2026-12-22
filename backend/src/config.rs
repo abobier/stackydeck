@@ -12,6 +12,8 @@ pub struct Config {
     pub letsencrypt_dir: PathBuf,
     pub nginx_container: String,
     pub certbot_container: String,
+    pub app_version: String,
+    pub github_repo: String,
     pub admin_domain: Option<String>,
     pub admin_email: Option<String>,
     pub admin_password: Option<String>,
@@ -34,6 +36,16 @@ impl Config {
             env::var("VPSDECK_NGINX_CONTAINER").unwrap_or_else(|_| "vpsdeck-nginx".to_string());
         let certbot_container =
             env::var("VPSDECK_CERTBOT_CONTAINER").unwrap_or_else(|_| "vpsdeck-certbot".to_string());
+        let app_version = env::var("VPSDECK_VERSION")
+            .ok()
+            .map(|s| s.trim().trim_start_matches(|c| c == 'v' || c == 'V').to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+        let github_repo = env::var("VPSDECK_GITHUB_REPO")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "abobier/vpsdeck".to_string());
         let admin_domain = env::var("VPSDECK_ADMIN_DOMAIN")
             .ok()
             .map(|s| s.trim().to_lowercase())
@@ -91,6 +103,8 @@ impl Config {
             letsencrypt_dir,
             nginx_container,
             certbot_container,
+            app_version,
+            github_repo,
             admin_domain,
             admin_email,
             admin_password,

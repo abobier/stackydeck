@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::db::DbPool;
 use crate::metrics::MetricsSnapshot;
+use crate::update::UpdateInfo;
 use bollard::Docker;
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
@@ -12,4 +13,5 @@ pub struct AppState {
     pub docker: Option<Docker>,
     pub latest_metrics: Arc<RwLock<Option<MetricsSnapshot>>>,
     pub metrics_tx: broadcast::Sender<MetricsSnapshot>,
+    pub update_cache: Arc<RwLock<Option<UpdateInfo>>>,
 }

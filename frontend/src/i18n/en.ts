@@ -36,6 +36,19 @@ export const en = {
   'shell.auth.defaultPasswordBanner':
     'You are currently using the auto-generated default password. Please change it to secure access to VpsDeck.',
   'shell.lang.switchTo': 'Switch language',
+  'shell.update.available': 'Update {version}',
+  'shell.update.banner': 'A new version of VpsDeck ({version}) is available.',
+  'shell.update.viewRelease': 'View release',
+  'shell.update.modalTitle': 'VpsDeck Version & Updates',
+  'shell.update.currentVersion': 'Current version',
+  'shell.update.latestVersion': 'Latest release',
+  'shell.update.upToDate': 'You are running the latest version.',
+  'shell.update.noRelease': 'No GitHub release published yet.',
+  'shell.update.howToUpdate': 'Run on your VPS to update:',
+  'shell.update.checkNow': 'Check now',
+  'shell.update.checking': 'Checking...',
+  'shell.update.copied': 'Copied!',
+  'shell.update.copyCmd': 'Copy',
 
   // Dashboard
   'dashboard.loading': 'Loading...',

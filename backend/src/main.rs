@@ -7,6 +7,7 @@ mod metrics;
 mod proxy;
 mod stacks;
 mod state;
+mod update;
 
 use crate::config::Config;
 use crate::state::AppState;
@@ -119,6 +120,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         docker,
         latest_metrics: Arc::new(RwLock::new(None)),
         metrics_tx,
+        update_cache: Arc::new(RwLock::new(None)),
     };
 
     auth::bootstrap_admin_user(&app_state);
@@ -134,6 +136,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let protected_api = Router::new()
         .route("/api/auth/password", post(auth::change_password))
+        // System updates
+        .route("/api/system/update", get(update::check_update))
         // Metrics
         .route("/api/metrics/current", get(metrics::get_current))
         .route("/api/metrics/history", get(metrics::get_history))

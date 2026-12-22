@@ -533,6 +533,8 @@ mod tests {
             letsencrypt_dir: PathBuf::from("/tmp"),
             nginx_container: "nginx".to_string(),
             certbot_container: "certbot".to_string(),
+            app_version: "0.1.0".to_string(),
+            github_repo: "abobier/vpsdeck".to_string(),
             admin_domain: None,
             admin_email: email.map(|s| s.to_string()),
             admin_password: password.map(|s| s.to_string()),
@@ -549,6 +551,7 @@ mod tests {
             docker: None,
             latest_metrics: Arc::new(RwLock::new(None)),
             metrics_tx,
+            update_cache: Arc::new(RwLock::new(None)),
         }
     }
 
