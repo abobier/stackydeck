@@ -8,8 +8,12 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
     let conn = Connection::open(path)?;
     conn.execute_batch(
         "
+        PRAGMA auto_vacuum = INCREMENTAL;
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
+        PRAGMA cache_size = -2000;
+        PRAGMA mmap_size = 0;
+        PRAGMA temp_store = FILE;
         PRAGMA foreign_keys = ON;
 
         CREATE TABLE IF NOT EXISTS users (

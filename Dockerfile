@@ -6,25 +6,24 @@ RUN npm install
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: Build Rust backend (embeds frontend/dist via rust-embed)
-FROM rust:1-bookworm AS backend-builder
+# Stage 2: Build static Rust backend against musl (embeds frontend/dist via rust-embed)
+FROM rust:1-alpine AS backend-builder
+RUN apk add --no-cache musl-dev gcc
 WORKDIR /app/backend
 COPY backend/Cargo.toml ./
 COPY backend/src ./src
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 RUN cargo test --release && cargo build --release
 
-# Stage 3: Minimal runtime image with Docker CLI + Compose plugin
+# Stage 3: Minimal Alpine runtime with standalone docker-compose only (no ~45MB docker CLI)
 FROM docker:27-cli AS docker-cli
 
-FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    tzdata \
-    && rm -rf /var/lib/apt/lists/*
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata
 
-COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
+COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
+RUN /usr/local/bin/docker-compose version
+
 COPY --from=backend-builder /app/backend/target/release/vpsdeck /usr/local/bin/vpsdeck
 
 ENV VPSDECK_LISTEN=0.0.0.0:3001

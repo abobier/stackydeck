@@ -423,9 +423,8 @@ pub async fn convert_run_endpoint(Json(payload): Json<ConvertRunPayload>) -> Res
 }
 
 async fn run_compose_cmd(dir: &PathBuf, project: &str, args: &[&str]) -> Result<String, String> {
-    let mut cmd = Command::new("docker");
-    cmd.arg("compose")
-        .arg("-p")
+    let mut cmd = Command::new("docker-compose");
+    cmd.arg("-p")
         .arg(project)
         .args(args)
         .current_dir(dir);
@@ -470,8 +469,8 @@ pub async fn ws_stack_logs(
 }
 
 async fn handle_stack_logs_ws(mut socket: WebSocket, dir: PathBuf, name: String) {
-    let mut child = match Command::new("docker")
-        .args(["compose", "-p", &name, "logs", "-f", "--tail", "200", "--no-color"])
+    let mut child = match Command::new("docker-compose")
+        .args(["-p", &name, "logs", "-f", "--tail", "200", "--no-color"])
         .current_dir(&dir)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

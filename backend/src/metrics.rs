@@ -137,7 +137,9 @@ fn read_root_disk(disks: &mut Disks, stacks_dir: &std::path::Path) -> (u64, u64)
 
 pub fn spawn_collector(state: AppState) {
     tokio::spawn(async move {
-        let mut sys = System::new_all();
+        let mut sys = System::new();
+        sys.refresh_cpu_all();
+        sys.refresh_memory();
         let mut disks = Disks::new_with_refreshed_list();
         let mut networks = Networks::new_with_refreshed_list();
 
@@ -198,8 +200,8 @@ pub fn spawn_collector(state: AppState) {
             }
             let _ = state.metrics_tx.send(snapshot.clone());
 
-            // Persist every ~15s to keep SQLite compact
-            let save_every = (15 / interval_secs).max(1);
+            // Persist every ~30s to keep SQLite compact and minimize NVMe writes
+            let save_every = (30 / interval_secs).max(1);
             if tick_count % save_every == 0 {
                 let db = state.db.clone();
                 let retention_secs = state.config.metrics_retention_hours * 3600;
@@ -228,6 +230,9 @@ pub fn spawn_collector(state: AppState) {
                         if cleanup {
                             let cutoff = snap.ts - retention_secs;
                             let _ = conn.execute("DELETE FROM metrics_history WHERE ts < ?1", [cutoff]);
+                            let _ = conn.execute_batch(
+                                "PRAGMA incremental_vacuum(100); PRAGMA wal_checkpoint(TRUNCATE);",
+                            );
                         }
                     }
                 })
