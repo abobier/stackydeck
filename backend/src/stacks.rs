@@ -48,11 +48,21 @@ pub struct SaveStackPayload {
 }
 
 #[derive(Deserialize)]
+pub struct StackProxyConfig {
+    pub enabled: bool,
+    pub domain: Option<String>,
+    pub forward_host: Option<String>,
+    pub forward_port: Option<u16>,
+    pub websockets: Option<bool>,
+}
+
+#[derive(Deserialize)]
 pub struct CreateStackPayload {
     pub name: String,
     pub compose_yaml: String,
     pub env_content: Option<String>,
     pub deploy: Option<bool>,
+    pub proxy: Option<StackProxyConfig>,
 }
 
 #[derive(Deserialize)]
@@ -81,6 +91,110 @@ fn validate_stack_name(name: &str) -> Result<(), Response> {
             .into_response());
     }
     Ok(())
+}
+
+fn is_system_stack(name: &str) -> bool {
+    name.eq_ignore_ascii_case("vpsdeck")
+}
+
+fn check_not_system_stack(name: &str) -> Result<(), Response> {
+    if is_system_stack(name) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "Stack 'vpsdeck' is a protected system stack and cannot be modified, stopped, or deleted."
+            })),
+        )
+            .into_response());
+    }
+    Ok(())
+}
+
+fn parse_container_port(spec: &str) -> Option<u16> {
+    let without_proto = spec.trim().split('/').next()?;
+    let port_part = without_proto.rsplit(':').next()?;
+    let first = port_part.split('-').next()?;
+    first.parse::<u16>().ok().filter(|p| *p > 0)
+}
+
+fn extract_default_proxy_target(compose_yaml: &str, stack_name: &str) -> (String, u16) {
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(compose_yaml) else {
+        return (stack_name.to_string(), 80);
+    };
+    let Some(services) = doc.get("services").and_then(|s| s.as_mapping()) else {
+        return (stack_name.to_string(), 80);
+    };
+
+    let service_uses_proxy_net = |svc: &serde_yaml::Value| -> bool {
+        match svc.get("networks") {
+            Some(serde_yaml::Value::Sequence(seq)) => seq
+                .iter()
+                .any(|v| v.as_str() == Some("vpsdeck-net")),
+            Some(serde_yaml::Value::Mapping(map)) => map
+                .keys()
+                .any(|k| k.as_str() == Some("vpsdeck-net")),
+            _ => false,
+        }
+    };
+
+    let chosen = services
+        .iter()
+        .find(|(_, svc)| service_uses_proxy_net(svc))
+        .or_else(|| services.iter().next());
+
+    let Some((svc_key, svc_val)) = chosen else {
+        return (stack_name.to_string(), 80);
+    };
+
+    let host = svc_val
+        .get("container_name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| svc_key.as_str().map(str::trim).filter(|s| !s.is_empty()))
+        .unwrap_or(stack_name)
+        .to_string();
+
+    let mut port: Option<u16> = None;
+    if let Some(ports) = svc_val.get("ports").and_then(|p| p.as_sequence()) {
+        for p in ports {
+            if let Some(s) = p.as_str() {
+                if let Some(parsed) = parse_container_port(s) {
+                    port = Some(parsed);
+                    break;
+                }
+            } else if let Some(n) = p.as_u64() {
+                if n > 0 && n <= u16::MAX as u64 {
+                    port = Some(n as u16);
+                    break;
+                }
+            } else if let Some(target) = p.get("target").and_then(|t| t.as_u64()) {
+                if target > 0 && target <= u16::MAX as u64 {
+                    port = Some(target as u16);
+                    break;
+                }
+            }
+        }
+    }
+    if port.is_none() {
+        if let Some(expose) = svc_val.get("expose").and_then(|e| e.as_sequence()) {
+            for e in expose {
+                if let Some(s) = e.as_str() {
+                    if let Some(parsed) = parse_container_port(s) {
+                        port = Some(parsed);
+                        break;
+                    }
+                } else if let Some(n) = e.as_u64() {
+                    if n > 0 && n <= u16::MAX as u64 {
+                        port = Some(n as u16);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    (host, port.unwrap_or(80))
 }
 
 fn find_compose_file(dir: &PathBuf) -> Option<PathBuf> {
@@ -155,7 +269,7 @@ pub async fn list_stacks(State(state): State<AppState>) -> Response {
         let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
             continue;
         };
-        if !stack_name_regex().is_match(&name) {
+        if !stack_name_regex().is_match(&name) || is_system_stack(&name) {
             continue;
         }
         let compose_file = find_compose_file(&path)
@@ -223,6 +337,9 @@ pub async fn create_stack(
     if let Err(resp) = validate_stack_name(&name) {
         return resp;
     }
+    if let Err(resp) = check_not_system_stack(&name) {
+        return resp;
+    }
     if let Err(e) = serde_yaml::from_str::<serde_yaml::Value>(&payload.compose_yaml) {
         return (
             StatusCode::BAD_REQUEST,
@@ -276,9 +393,81 @@ pub async fn create_stack(
         }
     }
 
+    // Automatically create an Nginx reverse proxy host when enabled (or by default when base domain is known)
+    let base_domain = crate::proxy::derive_base_domain(state.config.admin_domain.as_deref());
+    let should_create_proxy = match &payload.proxy {
+        Some(cfg) => cfg.enabled,
+        None => base_domain.is_some(),
+    };
+
+    let mut proxy_host_created = None;
+    let mut proxy_warning: Option<String> = None;
+
+    if should_create_proxy {
+        let (default_target, default_port) =
+            extract_default_proxy_target(&payload.compose_yaml, &name);
+        let cfg = payload.proxy.as_ref();
+        let resolved_domain = cfg
+            .and_then(|c| c.domain.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_lowercase())
+            .or_else(|| base_domain.as_ref().map(|b| format!("{}.{}", name.to_lowercase(), b)));
+
+        if let Some(domain) = resolved_domain {
+            if crate::proxy::domain_exists(&state, &domain) {
+                proxy_warning = Some(format!(
+                    "Proxy host '{domain}' already exists and was left unchanged."
+                ));
+            } else {
+                let forward_host = cfg
+                    .and_then(|c| c.forward_host.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&default_target)
+                    .to_string();
+                let forward_port = cfg
+                    .and_then(|c| c.forward_port)
+                    .filter(|p| *p > 0)
+                    .unwrap_or(default_port);
+                let websockets = cfg.and_then(|c| c.websockets).unwrap_or(true);
+
+                let proxy_payload = crate::proxy::ProxyHostPayload {
+                    domains: vec![domain.clone()],
+                    scheme: Some("http".to_string()),
+                    forward_host,
+                    forward_port,
+                    force_ssl: Some(false),
+                    websockets: Some(websockets),
+                    client_max_body_size: Some("50m".to_string()),
+                    custom_nginx: Some(String::new()),
+                    enabled: Some(true),
+                    ssl_email: state.config.admin_email.clone(),
+                };
+                match crate::proxy::create_host_internal(&state, proxy_payload).await {
+                    Ok(host) => proxy_host_created = Some(host),
+                    Err(err) => {
+                        tracing::warn!("Auto proxy creation failed for stack {name} ({domain}): {err}");
+                        proxy_warning = Some(err);
+                    }
+                }
+            }
+        } else {
+            proxy_warning = Some(
+                "No domain provided for automatic Nginx proxy host creation.".to_string(),
+            );
+        }
+    }
+
     (
         StatusCode::CREATED,
-        Json(serde_json::json!({ "ok": true, "name": name, "output": output })),
+        Json(serde_json::json!({
+            "ok": true,
+            "name": name,
+            "output": output,
+            "proxy_host": proxy_host_created,
+            "proxy_warning": proxy_warning,
+        })),
     )
         .into_response()
 }
@@ -289,6 +478,9 @@ pub async fn save_stack(
     Json(payload): Json<SaveStackPayload>,
 ) -> Response {
     if let Err(resp) = validate_stack_name(&name) {
+        return resp;
+    }
+    if let Err(resp) = check_not_system_stack(&name) {
         return resp;
     }
     if let Err(e) = serde_yaml::from_str::<serde_yaml::Value>(&payload.compose_yaml) {
@@ -337,6 +529,9 @@ pub async fn delete_stack(State(state): State<AppState>, Path(name): Path<String
     if let Err(resp) = validate_stack_name(&name) {
         return resp;
     }
+    if let Err(resp) = check_not_system_stack(&name) {
+        return resp;
+    }
     let dir = state.config.stacks_dir.join(&name);
     if !dir.is_dir() {
         return (
@@ -364,6 +559,9 @@ pub async fn stack_action(
     Json(payload): Json<StackActionPayload>,
 ) -> Response {
     if let Err(resp) = validate_stack_name(&name) {
+        return resp;
+    }
+    if let Err(resp) = check_not_system_stack(&name) {
         return resp;
     }
     let dir = state.config.stacks_dir.join(&name);
@@ -539,4 +737,49 @@ async fn handle_stack_logs_ws(mut socket: WebSocket, dir: PathBuf, name: String)
         }
     }
     let _ = child.kill().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifies_protected_system_stack() {
+        assert!(is_system_stack("vpsdeck"));
+        assert!(is_system_stack("VpsDeck"));
+        assert!(!is_system_stack("my-app"));
+    }
+
+    #[test]
+    fn extracts_default_proxy_target_from_compose() {
+        let yaml = r#"
+services:
+  db:
+    image: postgres:16-alpine
+  web:
+    container_name: my-web
+    image: louislam/uptime-kuma:1
+    ports:
+      - "127.0.0.1:3005:3001"
+    networks:
+      - default
+      - vpsdeck-net
+"#;
+        assert_eq!(
+            extract_default_proxy_target(yaml, "monitoring"),
+            ("my-web".to_string(), 3001)
+        );
+
+        let yaml_expose = r#"
+services:
+  app:
+    image: nginx:alpine
+    expose:
+      - "8080"
+"#;
+        assert_eq!(
+            extract_default_proxy_target(yaml_expose, "demo"),
+            ("app".to_string(), 8080)
+        );
+    }
 }

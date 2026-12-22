@@ -19,7 +19,7 @@ import { useI18n } from '../i18n';
 import type { StackDetail, StackSummary } from '../types';
 import NewStackModal, { type NewStackMode } from '../components/NewStackModal';
 
-export default function Stacks() {
+export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const { t } = useI18n();
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
@@ -158,18 +158,18 @@ export default function Stacks() {
       <div className="space-y-3 lg:col-span-3">
         <div className="flex gap-1.5">
           <button
-            onClick={() => setNewModalMode('yaml')}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-sm font-medium text-white hover:bg-sky-500"
+            onClick={() => setNewModalMode('wizard')}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-500"
           >
             <Plus className="h-4 w-4" />
             {t('stacks.newStack')}
           </button>
           <button
-            onClick={() => setNewModalMode('wizard')}
-            title={t('stacks.wizardTooltip')}
-            className="flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-emerald-400 hover:bg-slate-700"
+            onClick={() => setNewModalMode('yaml')}
+            title={t('stacks.yamlTooltip')}
+            className="flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-sky-400 hover:bg-slate-700"
           >
-            <Sparkles className="h-4 w-4" />
+            <FileCode2 className="h-4 w-4" />
           </button>
           <button
             onClick={() => setNewModalMode('docker-run')}
@@ -344,18 +344,18 @@ export default function Stacks() {
             <p className="text-sm text-slate-400">{t('stacks.emptyStateTitle')}</p>
             <div className="flex flex-wrap justify-center gap-2">
               <button
-                onClick={() => setNewModalMode('yaml')}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
-              >
-                <FileCode2 className="h-3.5 w-3.5" />
-                {t('stacks.emptyAction.yaml')}
-              </button>
-              <button
                 onClick={() => setNewModalMode('wizard')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {t('stacks.emptyAction.wizard')}
+              </button>
+              <button
+                onClick={() => setNewModalMode('yaml')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3.5 py-2 text-xs font-medium text-sky-300 hover:bg-sky-500/20"
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                {t('stacks.emptyAction.yaml')}
               </button>
               <button
                 onClick={() => setNewModalMode('docker-run')}
@@ -372,16 +372,26 @@ export default function Stacks() {
       {newModalMode && (
         <NewStackModal
           initialMode={newModalMode}
+          baseDomain={baseDomain}
           onClose={() => setNewModalMode(null)}
-          onCreated={async (createdName, deployed) => {
+          onCreated={async (createdName, deployed, proxyDomain, proxyWarning) => {
             setNewModalMode(null);
             await loadStacks();
             setSelectedName(createdName);
-            setFeedback({
-              type: 'ok',
-              text: deployed
+            const parts = [
+              deployed
                 ? t('stacks.createdAndDeployed', { name: createdName })
                 : t('stacks.created', { name: createdName }),
+            ];
+            if (proxyDomain) {
+              parts.push(t('stacks.createdWithProxy', { domain: proxyDomain }));
+            }
+            if (proxyWarning) {
+              parts.push(t('stacks.proxyWarning', { warning: proxyWarning }));
+            }
+            setFeedback({
+              type: 'ok',
+              text: parts.join('\n'),
             });
           }}
         />

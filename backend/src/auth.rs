@@ -32,6 +32,7 @@ pub struct AuthStatus {
     pub username: Option<String>,
     pub must_change_password: bool,
     pub default_username: Option<String>,
+    pub base_domain: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,8 +43,8 @@ pub struct AuthPayload {
 
 #[derive(Deserialize)]
 pub struct ChangePasswordPayload {
-    pub current_password: String,
     pub new_password: String,
+    pub confirm_password: String,
 }
 
 fn hash_password(password: &str) -> Result<String, String> {
@@ -237,6 +238,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
         username: claims.map(|c| c.sub),
         must_change_password,
         default_username: state.config.admin_email.clone(),
+        base_domain: crate::proxy::derive_base_domain(state.config.admin_domain.as_deref()),
     })
 }
 
@@ -420,6 +422,16 @@ pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Respon
     resp
 }
 
+fn validate_new_password(new_password: &str, confirm_password: &str) -> Result<(), &'static str> {
+    if new_password.len() < 8 {
+        return Err("New password must be at least 8 characters long.");
+    }
+    if new_password != confirm_password {
+        return Err("Passwords do not match.");
+    }
+    Ok(())
+}
+
 pub async fn change_password(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -435,37 +447,30 @@ pub async fn change_password(
             .into_response();
     };
 
-    if payload.new_password.len() < 8 {
+    if let Err(msg) = validate_new_password(&payload.new_password, &payload.confirm_password) {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "New password must be at least 8 characters long." })),
+            Json(serde_json::json!({ "error": msg })),
         )
             .into_response();
     }
 
-    let stored_hash: Option<String> = {
+    let user_exists: bool = {
         let conn = state.db.lock().unwrap();
         conn.query_row(
-            "SELECT password_hash FROM users WHERE LOWER(username) = LOWER(?1)",
+            "SELECT 1 FROM users WHERE LOWER(username) = LOWER(?1)",
             [&claims.sub],
-            |row| row.get(0),
+            |_| Ok(()),
         )
         .optional()
         .unwrap_or(None)
+        .is_some()
     };
 
-    let Some(hash) = stored_hash else {
+    if !user_exists {
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "User not found." })),
-        )
-            .into_response();
-    };
-
-    if !verify_password(&payload.current_password, &hash) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({ "error": "Current password is incorrect." })),
         )
             .into_response();
     }
@@ -637,5 +642,65 @@ mod tests {
         assert_eq!(must_change, 1);
         assert!(verify_password("FreshPass987654", &hash));
         assert!(!verify_password("OldPassword123", &hash));
+    }
+
+    #[tokio::test]
+    async fn change_password_validates_confirmation_without_current_password() {
+        let state = test_state(Some("admin@example.com"), Some("InitialPass12345"));
+        bootstrap_admin_user(&state);
+        let token = create_token("admin@example.com", &state.config.jwt_secret).unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {token}")).unwrap(),
+        );
+
+        // Short password rejected
+        let resp_short = change_password(
+            State(state.clone()),
+            headers.clone(),
+            Json(ChangePasswordPayload {
+                new_password: "short".to_string(),
+                confirm_password: "short".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(resp_short.status(), StatusCode::BAD_REQUEST);
+
+        // Mismatch rejected
+        let resp_mismatch = change_password(
+            State(state.clone()),
+            headers.clone(),
+            Json(ChangePasswordPayload {
+                new_password: "NewStrongPassword1".to_string(),
+                confirm_password: "NewStrongPassword2".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(resp_mismatch.status(), StatusCode::BAD_REQUEST);
+
+        // Matching password succeeds and clears must_change_password
+        let resp_ok = change_password(
+            State(state.clone()),
+            headers,
+            Json(ChangePasswordPayload {
+                new_password: "NewStrongPassword1".to_string(),
+                confirm_password: "NewStrongPassword1".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(resp_ok.status(), StatusCode::OK);
+
+        let (hash, must_change): (String, i64) = {
+            let conn = state.db.lock().unwrap();
+            conn.query_row(
+                "SELECT password_hash, must_change_password FROM users WHERE username = 'admin@example.com'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(must_change, 0);
+        assert!(verify_password("NewStrongPassword1", &hash));
     }
 }

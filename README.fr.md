@@ -11,12 +11,12 @@ Application tout-en-un légère (~30 Mo de RAM) écrite en **Rust (`axum` + `bol
 ## Fonctionnalités
 - **Interface multilingue (EN / FR)** — Anglais par défaut (détection automatique du français si le navigateur est en `fr`), avec un sélecteur **EN / FR** sur l'écran de connexion et dans la barre latérale.
 - **Dashboard serveur & historique** — CPU, RAM, Swap, disque NVMe et réseau RX/TX en temps réel (WebSocket), graphiques historiques (15 min → 7 j) stockés dans SQLite, et consommation CPU/RAM par conteneur.
-- **Stacks Docker Compose** (`/opt/stacks`) — 3 modes de création :
-  1. **Config YAML (défaut)** — éditeur `compose.yaml` + `.env` avec bouton Coller.
-  2. **Assistant guidé** — création visuelle multi-services avec modèles rapides (*App Web simple*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), connexion `vpsdeck-net`, ports, volumes, variables d'environnement, `depends_on` et aperçu YAML en direct.
+- **Stacks Docker Compose** (`/opt/stacks`) — 3 modes de création avec création automatique d'un **hôte Nginx Proxy** :
+  1. **Assistant guidé (défaut)** — création visuelle multi-services avec modèles rapides (*App Web simple*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), connexion `vpsdeck-net`, ports, volumes, variables d'environnement, `depends_on` et aperçu YAML en direct.
+  2. **Config YAML** — éditeur `compose.yaml` + `.env` avec bouton Coller.
   3. **Depuis `docker run`** — convertit une commande `docker run` (mono ou multi-lignes) en `compose.yaml`.
   - Actions complètes (`Up / Update / Restart / Down`) et logs en direct (WebSocket).
-- **Conteneurs & Terminal interactif** — Démarrer/arrêter/redémarrer/supprimer, stats CPU/RAM en direct, flux de logs et **terminal PTY `xterm.js`** directement dans le navigateur.
+- **Conteneurs & Terminal interactif** — Les conteneurs utilisateur sont séparés des **conteneurs système VpsDeck protégés** (`vpsdeck`, `vpsdeck-nginx`, `vpsdeck-certbot`, `vpsdeck-updater`, logs en lecture seule). Démarrer/arrêter/redémarrer/supprimer les conteneurs utilisateur, stats CPU/RAM en direct, flux de logs et **terminal PTY `xterm.js`** directement dans le navigateur.
 - **Nginx Reverse Proxy & SSL Let's Encrypt** — Validation `nginx -t` avec rollback automatique en cas d'erreur, résolution DNS dynamique Docker, support WebSockets, certificats Let's Encrypt en 1 clic et renouvellement automatique.
 - **Sécurisé par défaut** — Seuls les ports **22, 80 et 443** sont exposés (le port `3001` reste sur `127.0.0.1`). L'installeur configure HTTPS sur `https://deck.<votre-domaine>` (ou `https://deck.<IP>.sslip.io` sans domaine), demande votre email (certificat SSL + identifiant admin par défaut) et génère un mot de passe aléatoire de 20 caractères modifiable après connexion.
 - **Notifications & Mise à jour en 1 clic (GitHub Releases)** — Vérification en cache (toutes les 6 h) des GitHub Releases avec badge de version, bandeau d'alerte et **bouton « Mettre à jour » en 1 clic** directement dans l'interface web (télécharge d'abord la nouvelle image, redémarre proprement via un conteneur éphémère puis recharge la page), avec `./install.sh --update` en secours CLI dès qu'une nouvelle release `v*` est publiée (`git tag vX.Y.Z && git push origin vX.Y.Z`).

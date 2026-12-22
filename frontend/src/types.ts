@@ -4,6 +4,7 @@ export interface AuthStatus {
   username: string | null;
   must_change_password?: boolean;
   default_username?: string | null;
+  base_domain?: string | null;
 }
 
 export interface HostInfo {
@@ -73,6 +74,7 @@ export interface ContainerInfo {
   ports: ContainerPort[];
   networks: string[];
   stats?: ContainerStatsSummary;
+  is_system?: boolean;
 }
 
 export interface StackSummary {

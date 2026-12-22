@@ -32,6 +32,9 @@ export const fr: Record<TranslationKey, string> = {
   'shell.auth.logout': 'Déconnexion',
   'shell.auth.currentPassword': 'Mot de passe actuel',
   'shell.auth.newPassword': 'Nouveau mot de passe (min. 8 car.)',
+  'shell.auth.confirmPassword': 'Confirmer le nouveau mot de passe',
+  'shell.auth.passwordMismatch': 'Les mots de passe ne correspondent pas.',
+  'shell.auth.passwordTooShort': 'Le mot de passe doit contenir au moins 8 caractères.',
   'shell.auth.passwordUpdated': 'Mot de passe mis à jour avec succès.',
   'shell.auth.showPassword': 'Afficher le mot de passe',
   'shell.auth.hidePassword': 'Masquer le mot de passe',
@@ -103,6 +106,7 @@ export const fr: Record<TranslationKey, string> = {
 
   // Stacks
   'stacks.newStack': 'Nouvelle stack',
+  'stacks.yamlTooltip': 'Coller un YAML directement',
   'stacks.wizardTooltip': 'Assistant de création guidé',
   'stacks.convertTooltip': 'Convertir une commande docker run',
   'stacks.emptyListPrefix': 'Aucune stack dans',
@@ -123,17 +127,20 @@ export const fr: Record<TranslationKey, string> = {
   'stacks.deleted': 'Stack "{name}" supprimée.',
   'stacks.created': 'Stack "{name}" créée.',
   'stacks.createdAndDeployed': 'Stack "{name}" créée et déployée !',
+  'stacks.createdWithProxy': 'Hôte proxy créé : http://{domain}',
+  'stacks.proxyWarning': 'Avertissement proxy : {warning}',
   'stacks.waitingLogs': 'En attente des logs de la stack...',
 
   // New Stack Modal
   'newStack.title': 'Nouvelle stack Docker Compose',
   'newStack.subtitle':
-    'Choisissez votre méthode de création : YAML direct, assistant guidé ou conversion docker run.',
+    'Choisissez votre méthode : assistant guidé (par défaut), YAML direct ou conversion docker run.',
   'newStack.mode.yaml.title': 'Config YAML',
   'newStack.mode.yaml.subtitle': 'Coller / écrire directement',
   'newStack.mode.yaml.badge': 'Défaut',
   'newStack.mode.wizard.title': 'Assistant guidé',
   'newStack.mode.wizard.subtitle': 'Création visuelle sans YAML',
+  'newStack.mode.wizard.badge': 'Défaut',
   'newStack.mode.dockerRun.title': 'Depuis docker run',
   'newStack.mode.dockerRun.subtitle': 'Convertir une commande',
   'newStack.stackName': 'Nom de la stack',
@@ -177,6 +184,15 @@ export const fr: Record<TranslationKey, string> = {
   'newStack.deploying': 'Déploiement...',
   'newStack.errNameRequired': 'Veuillez renseigner un nom de stack.',
   'newStack.errImageRequired': 'Chaque service doit indiquer une image Docker.',
+  'newStack.proxy.title': 'Hôte Nginx Reverse Proxy',
+  'newStack.proxy.enable': 'Créer automatiquement un hôte proxy Nginx pour cette stack',
+  'newStack.proxy.domain': 'Nom de domaine',
+  'newStack.proxy.domainPlaceholder': 'app.mondomaine.be',
+  'newStack.proxy.targetHost': 'Conteneur cible (optionnel)',
+  'newStack.proxy.port': 'Port interne',
+  'newStack.proxy.websockets': 'Activer les WebSockets',
+  'newStack.proxy.hint':
+    "L'hôte HTTP est créé immédiatement dans Nginx. Vous pourrez activer SSL Let's Encrypt dans l'onglet Nginx Proxy & SSL.",
 
   // Containers
   'containers.filterPlaceholder': 'Filtrer par nom, image ou stack...',
@@ -195,6 +211,12 @@ export const fr: Record<TranslationKey, string> = {
   'containers.action.restart': 'Redémarrer',
   'containers.action.logs': 'Logs',
   'containers.action.delete': 'Supprimer',
+  'containers.section.user': 'Stacks Compose & Conteneurs utilisateur',
+  'containers.section.userEmpty': 'Aucun conteneur utilisateur pour le moment.',
+  'containers.section.system': 'Conteneurs système VpsDeck',
+  'containers.section.systemNote':
+    "Conteneurs d'infrastructure protégés — modification, arrêt, redémarrage, terminal et suppression désactivés.",
+  'containers.protected': 'Protégé',
   'containers.logsTitle': 'Logs — {name}',
   'containers.logsConnecting': 'Connexion au flux de logs...',
   'containers.terminalTitle': 'Terminal — {name}',

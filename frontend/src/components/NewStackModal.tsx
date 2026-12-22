@@ -8,6 +8,7 @@ import {
   Wand2,
   X,
   ArrowRight,
+  Globe,
   Network,
 } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -49,6 +50,8 @@ interface Preset {
   stackName: string;
   services: WizardService[];
   envContent?: string;
+  defaultPort?: number;
+  enableProxy?: boolean;
 }
 
 const DEFAULT_YAML = `services:
@@ -67,6 +70,8 @@ const PRESETS: Preset[] = [
   {
     labelKey: 'newStack.preset.simpleWeb',
     stackName: 'my-app',
+    defaultPort: 80,
+    enableProxy: true,
     services: [
       {
         name: 'app',
@@ -84,6 +89,8 @@ const PRESETS: Preset[] = [
   {
     labelKey: 'newStack.preset.uptimeKuma',
     stackName: 'uptime-kuma',
+    defaultPort: 3001,
+    enableProxy: true,
     services: [
       {
         name: 'uptime-kuma',
@@ -101,6 +108,8 @@ const PRESETS: Preset[] = [
   {
     labelKey: 'newStack.preset.n8n',
     stackName: 'n8n',
+    defaultPort: 5678,
+    enableProxy: true,
     services: [
       {
         name: 'n8n',
@@ -124,6 +133,8 @@ const PRESETS: Preset[] = [
   {
     labelKey: 'newStack.preset.postgres',
     stackName: 'postgres',
+    defaultPort: 5432,
+    enableProxy: false,
     services: [
       {
         name: 'db',
@@ -146,6 +157,8 @@ const PRESETS: Preset[] = [
   {
     labelKey: 'newStack.preset.wordpress',
     stackName: 'wordpress',
+    defaultPort: 80,
+    enableProxy: true,
     services: [
       {
         name: 'wordpress',
@@ -211,13 +224,39 @@ function yamlScalar(value: string): string {
   return value;
 }
 
-function generateComposeYaml(services: WizardService[]): string {
+function sanitizeSlug(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+function getProxyContainerName(
+  services: WizardService[],
+  svc: WizardService,
+  stackName: string
+): string | null {
+  if (!svc.attachProxyNet) return null;
+  const slug = sanitizeSlug(stackName);
+  if (!slug) return null;
+  const proxiedCount = services.filter((s) => s.attachProxyNet).length;
+  const svcSlug = sanitizeSlug(svc.name || 'app') || 'app';
+  return proxiedCount === 1 ? slug : `${slug}-${svcSlug}`;
+}
+
+function generateComposeYaml(services: WizardService[], stackName: string): string {
   const lines: string[] = ['services:'];
   let usesProxyNet = false;
 
   for (const svc of services) {
     const svcName = (svc.name.trim() || 'app').replace(/[^a-zA-Z0-9_-]/g, '-');
     lines.push(`  ${svcName}:`);
+    const containerName = getProxyContainerName(services, svc, stackName);
+    if (containerName) {
+      lines.push(`    container_name: ${containerName}`);
+    }
     lines.push(`    image: ${yamlScalar(svc.image.trim() || 'nginx:alpine')}`);
     lines.push(`    restart: ${svc.restart}`);
 
@@ -278,12 +317,19 @@ function generateComposeYaml(services: WizardService[]): string {
 
 interface NewStackModalProps {
   initialMode?: NewStackMode;
+  baseDomain?: string;
   onClose: () => void;
-  onCreated: (stackName: string, deployed: boolean) => void;
+  onCreated: (
+    stackName: string,
+    deployed: boolean,
+    proxyDomain?: string,
+    proxyWarning?: string
+  ) => void;
 }
 
 export default function NewStackModal({
-  initialMode = 'yaml',
+  initialMode = 'wizard',
+  baseDomain,
   onClose,
   onCreated,
 }: NewStackModalProps) {
@@ -292,6 +338,14 @@ export default function NewStackModal({
   const [stackName, setStackName] = useState('');
   const [composeYaml, setComposeYaml] = useState(DEFAULT_YAML);
   const [envContent, setEnvContent] = useState('');
+
+  // Auto Nginx proxy state
+  const [createProxy, setCreateProxy] = useState(true);
+  const [proxyDomain, setProxyDomain] = useState('');
+  const [domainTouched, setDomainTouched] = useState(false);
+  const [proxyPort, setProxyPort] = useState('80');
+  const [proxyTarget, setProxyTarget] = useState('');
+  const [proxyWebsockets, setProxyWebsockets] = useState(true);
 
   // Wizard state
   const [wizardServices, setWizardServices] = useState<WizardService[]>([
@@ -307,11 +361,25 @@ export default function NewStackModal({
   const [error, setError] = useState<string | null>(null);
 
   const generatedYaml = useMemo(
-    () => generateComposeYaml(wizardServices),
-    [wizardServices]
+    () => generateComposeYaml(wizardServices, stackName),
+    [wizardServices, stackName]
   );
 
+  const suggestedProxyTarget = useMemo(() => {
+    const primary = wizardServices.find((s) => s.attachProxyNet) ?? wizardServices[0];
+    if (!primary) return '';
+    return getProxyContainerName(wizardServices, primary, stackName) || primary.name || '';
+  }, [wizardServices, stackName]);
+
   const activeService = wizardServices[activeServiceIdx] ?? wizardServices[0];
+
+  const handleStackNameChange = (value: string) => {
+    setStackName(value);
+    if (!domainTouched && baseDomain) {
+      const slug = sanitizeSlug(value);
+      setProxyDomain(slug ? `${slug}.${baseDomain}` : '');
+    }
+  };
 
   const updateService = (idx: number, patch: Partial<WizardService>) => {
     setWizardServices((prev) =>
@@ -321,6 +389,16 @@ export default function NewStackModal({
 
   const applyPreset = (preset: Preset) => {
     setStackName(preset.stackName);
+    if (!domainTouched && baseDomain) {
+      const slug = sanitizeSlug(preset.stackName);
+      setProxyDomain(slug ? `${slug}.${baseDomain}` : '');
+    }
+    if (preset.defaultPort) {
+      setProxyPort(String(preset.defaultPort));
+    }
+    if (typeof preset.enableProxy === 'boolean') {
+      setCreateProxy(preset.enableProxy);
+    }
     setWizardServices(
       preset.services.map((s) => ({
         ...s,
@@ -357,7 +435,7 @@ export default function NewStackModal({
         method: 'POST',
         body: JSON.stringify({ command: dockerRunInput }),
       });
-      setStackName(res.suggested_name);
+      handleStackNameChange(res.suggested_name);
       setComposeYaml(res.compose_yaml);
       setConvertWarnings(res.warnings);
       setMode('yaml');
@@ -380,19 +458,40 @@ export default function NewStackModal({
       return;
     }
 
+    const resolvedTarget =
+      proxyTarget.trim() || (mode === 'wizard' ? suggestedProxyTarget : '');
+    const parsedPort = Number(proxyPort);
+
     setBusy(true);
     setError(null);
     try {
-      await apiRequest('/api/stacks', {
+      const res = await apiRequest<{
+        ok: boolean;
+        name: string;
+        proxy_host?: { domains?: string[] } | null;
+        proxy_warning?: string | null;
+      }>('/api/stacks', {
         method: 'POST',
         body: JSON.stringify({
           name: finalName,
           compose_yaml: finalYaml,
           env_content: envContent,
           deploy,
+          proxy: {
+            enabled: createProxy,
+            domain: proxyDomain.trim() || undefined,
+            forward_host: resolvedTarget || undefined,
+            forward_port: parsedPort > 0 && parsedPort <= 65535 ? parsedPort : undefined,
+            websockets: proxyWebsockets,
+          },
         }),
       });
-      onCreated(finalName, deploy);
+      onCreated(
+        finalName,
+        deploy,
+        res.proxy_host?.domains?.[0],
+        res.proxy_warning ?? undefined
+      );
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -417,19 +516,8 @@ export default function NewStackModal({
           </button>
         </div>
 
-        {/* 3 Mode Selector Tabs (YAML is default) */}
+        {/* 3 Mode Selector Tabs (Guided Wizard is default) */}
         <div className="grid grid-cols-3 gap-2 border-b border-slate-800 bg-slate-950/50 p-3">
-          <ModeCard
-            active={mode === 'yaml'}
-            onClick={() => {
-              setMode('yaml');
-              setError(null);
-            }}
-            icon={<FileCode2 className="h-4 w-4 text-sky-400" />}
-            title={t('newStack.mode.yaml.title')}
-            subtitle={t('newStack.mode.yaml.subtitle')}
-            badge={t('newStack.mode.yaml.badge')}
-          />
           <ModeCard
             active={mode === 'wizard'}
             onClick={() => {
@@ -439,6 +527,17 @@ export default function NewStackModal({
             icon={<Sparkles className="h-4 w-4 text-emerald-400" />}
             title={t('newStack.mode.wizard.title')}
             subtitle={t('newStack.mode.wizard.subtitle')}
+            badge={t('newStack.mode.wizard.badge')}
+          />
+          <ModeCard
+            active={mode === 'yaml'}
+            onClick={() => {
+              setMode('yaml');
+              setError(null);
+            }}
+            icon={<FileCode2 className="h-4 w-4 text-sky-400" />}
+            title={t('newStack.mode.yaml.title')}
+            subtitle={t('newStack.mode.yaml.subtitle')}
           />
           <ModeCard
             active={mode === 'docker-run'}
@@ -475,7 +574,7 @@ export default function NewStackModal({
                 </label>
                 <input
                   value={stackName}
-                  onChange={(e) => setStackName(e.target.value)}
+                  onChange={(e) => handleStackNameChange(e.target.value)}
                   placeholder={t('newStack.stackNamePlaceholder')}
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
                 />
@@ -547,7 +646,7 @@ export default function NewStackModal({
                 </label>
                 <input
                   value={stackName}
-                  onChange={(e) => setStackName(e.target.value)}
+                  onChange={(e) => handleStackNameChange(e.target.value)}
                   placeholder="uptime-kuma"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
                 />
@@ -970,6 +1069,87 @@ export default function NewStackModal({
                   {t('newStack.convertBtn')}
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Auto-create Nginx Proxy Host */}
+          {mode !== 'docker-run' && (
+            <div className="space-y-3 rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-xs font-semibold text-sky-200">
+                  <input
+                    type="checkbox"
+                    checked={createProxy}
+                    onChange={(e) => setCreateProxy(e.target.checked)}
+                  />
+                  <Globe className="h-3.5 w-3.5 text-sky-400" />
+                  <span>{t('newStack.proxy.enable')}</span>
+                </label>
+                <span className="text-[10px] font-medium uppercase tracking-wide text-sky-400/80">
+                  {t('newStack.proxy.title')}
+                </span>
+              </div>
+
+              {createProxy && (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <div className="sm:col-span-6">
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        {t('newStack.proxy.domain')}
+                      </label>
+                      <input
+                        value={proxyDomain}
+                        onChange={(e) => {
+                          setDomainTouched(true);
+                          setProxyDomain(e.target.value);
+                        }}
+                        placeholder={
+                          baseDomain
+                            ? `${sanitizeSlug(stackName) || 'app'}.${baseDomain}`
+                            : t('newStack.proxy.domainPlaceholder')
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        {t('newStack.proxy.targetHost')}
+                      </label>
+                      <input
+                        value={proxyTarget}
+                        onChange={(e) => setProxyTarget(e.target.value)}
+                        placeholder={suggestedProxyTarget || sanitizeSlug(stackName) || 'app'}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        {t('newStack.proxy.port')}
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={proxyPort}
+                        onChange={(e) => setProxyPort(e.target.value)}
+                        placeholder="80"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                    <label className="flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={proxyWebsockets}
+                        onChange={(e) => setProxyWebsockets(e.target.checked)}
+                      />
+                      {t('newStack.proxy.websockets')}
+                    </label>
+                    <span>{t('newStack.proxy.hint')}</span>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -11,12 +11,12 @@ Lightweight (~30 MB RAM) self-hosted VPS management platform built with **Rust (
 ## Features
 - **Multilingual UI (EN / FR)** — Defaults to English (auto-detects French browser locale) with an instant **EN / FR** toggle in the login screen and sidebar.
 - **Server Dashboard & History** — Real-time CPU, RAM, Swap, NVMe disk, and Network RX/TX via WebSocket, historical charts (15m → 7d) stored in SQLite, and per-container CPU/RAM usage.
-- **Docker Compose Stacks** (`/opt/stacks`) — 3 creation modes:
-  1. **YAML Config (default)** — direct `compose.yaml` + `.env` editor with clipboard paste.
-  2. **Guided Wizard** — visual multi-service builder with quick presets (*Simple Web App*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), `vpsdeck-net` attachment, ports, volumes, env vars, `depends_on`, and live YAML preview.
+- **Docker Compose Stacks** (`/opt/stacks`) — 3 creation modes with automatic **Nginx Proxy Host** creation:
+  1. **Guided Wizard (default)** — visual multi-service builder with quick presets (*Simple Web App*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), `vpsdeck-net` attachment, ports, volumes, env vars, `depends_on`, and live YAML preview.
+  2. **YAML Config** — direct `compose.yaml` + `.env` editor with clipboard paste.
   3. **From `docker run`** — converts single or multi-line `docker run` commands into valid `compose.yaml`.
   - Full lifecycle actions (`Up / Update / Restart / Down`) and live stack logs over WebSocket.
-- **Containers & Interactive Terminal** — Start/stop/restart/delete containers, live CPU/RAM stats, streaming logs, and an in-browser **PTY terminal (`xterm.js`)**.
+- **Containers & Interactive Terminal** — User containers are separated from **protected VpsDeck system containers** (`vpsdeck`, `vpsdeck-nginx`, `vpsdeck-certbot`, `vpsdeck-updater`, read-only logs only). Start/stop/restart/delete user containers, live CPU/RAM stats, streaming logs, and an in-browser **PTY terminal (`xterm.js`)**.
 - **Nginx Reverse Proxy & Let's Encrypt SSL** — Automatic `nginx -t` validation with rollback on error, dynamic Docker DNS resolution, WebSocket support, one-click SSL issuance, and automatic renewal.
 - **Secure by Default** — Only ports **22, 80, and 443** are exposed (port `3001` stays bound to `127.0.0.1`). The installer sets up HTTPS on `https://deck.<your-domain>` (or `https://deck.<IP>.sslip.io` if you don't have a domain yet), asks for your email (used for both Let's Encrypt and the default admin username), and auto-generates a 20-character initial password that can be changed after signing in.
 - **Update Notifications & One-Click Self-Update (GitHub Releases)** — Cached check (every 6h) against GitHub Releases displays a version badge, top banner, and a **one-click "Update now" button** directly in the web UI (pulls the new image first, restarts cleanly via an ephemeral helper container, and reloads automatically), with `./install.sh --update` as CLI fallback whenever a newer `v*` release is published (`git tag vX.Y.Z && git push origin vX.Y.Z`).

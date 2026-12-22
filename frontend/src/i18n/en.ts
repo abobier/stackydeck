@@ -30,6 +30,9 @@ export const en = {
   'shell.auth.logout': 'Sign out',
   'shell.auth.currentPassword': 'Current password',
   'shell.auth.newPassword': 'New password (min. 8 chars)',
+  'shell.auth.confirmPassword': 'Confirm new password',
+  'shell.auth.passwordMismatch': 'Passwords do not match.',
+  'shell.auth.passwordTooShort': 'Password must be at least 8 characters long.',
   'shell.auth.passwordUpdated': 'Password updated successfully.',
   'shell.auth.showPassword': 'Show password',
   'shell.auth.hidePassword': 'Hide password',
@@ -100,6 +103,7 @@ export const en = {
 
   // Stacks
   'stacks.newStack': 'New stack',
+  'stacks.yamlTooltip': 'Paste YAML directly',
   'stacks.wizardTooltip': 'Guided creation wizard',
   'stacks.convertTooltip': 'Convert a docker run command',
   'stacks.emptyListPrefix': 'No stacks in',
@@ -120,17 +124,20 @@ export const en = {
   'stacks.deleted': 'Stack "{name}" deleted.',
   'stacks.created': 'Stack "{name}" created.',
   'stacks.createdAndDeployed': 'Stack "{name}" created and deployed!',
+  'stacks.createdWithProxy': 'Proxy host created: http://{domain}',
+  'stacks.proxyWarning': 'Proxy warning: {warning}',
   'stacks.waitingLogs': 'Waiting for stack logs...',
 
   // New Stack Modal
   'newStack.title': 'New Docker Compose stack',
   'newStack.subtitle':
-    'Choose your creation method: direct YAML, guided wizard, or docker run conversion.',
+    'Choose your creation method: guided wizard (default), direct YAML, or docker run conversion.',
   'newStack.mode.yaml.title': 'YAML Config',
   'newStack.mode.yaml.subtitle': 'Paste or write directly',
   'newStack.mode.yaml.badge': 'Default',
   'newStack.mode.wizard.title': 'Guided wizard',
   'newStack.mode.wizard.subtitle': 'Visual builder without YAML',
+  'newStack.mode.wizard.badge': 'Default',
   'newStack.mode.dockerRun.title': 'From docker run',
   'newStack.mode.dockerRun.subtitle': 'Convert a command',
   'newStack.stackName': 'Stack name',
@@ -174,6 +181,15 @@ export const en = {
   'newStack.deploying': 'Deploying...',
   'newStack.errNameRequired': 'Please enter a stack name.',
   'newStack.errImageRequired': 'Each service must specify a Docker image.',
+  'newStack.proxy.title': 'Nginx Reverse Proxy host',
+  'newStack.proxy.enable': 'Automatically create an Nginx proxy host for this stack',
+  'newStack.proxy.domain': 'Domain name',
+  'newStack.proxy.domainPlaceholder': 'app.yourdomain.com',
+  'newStack.proxy.targetHost': 'Target container (optional)',
+  'newStack.proxy.port': 'Internal port',
+  'newStack.proxy.websockets': 'Enable WebSockets',
+  'newStack.proxy.hint':
+    'HTTP host is created immediately on Nginx. You can enable Let\'s Encrypt SSL in the Nginx Proxy & SSL tab.',
 
   // Containers
   'containers.filterPlaceholder': 'Filter by name, image, or stack...',
@@ -192,6 +208,12 @@ export const en = {
   'containers.action.restart': 'Restart',
   'containers.action.logs': 'Logs',
   'containers.action.delete': 'Delete',
+  'containers.section.user': 'Compose Stacks & User Containers',
+  'containers.section.userEmpty': 'No user containers found yet.',
+  'containers.section.system': 'VpsDeck System Containers',
+  'containers.section.systemNote':
+    'Protected infrastructure containers — modification, stop, restart, terminal, and deletion are disabled.',
+  'containers.protected': 'Protected',
   'containers.logsTitle': 'Logs — {name}',
   'containers.logsConnecting': 'Connecting to log stream...',
   'containers.terminalTitle': 'Terminal — {name}',

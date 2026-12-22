@@ -50,6 +50,7 @@ pub struct ContainerInfo {
     pub ports: Vec<ContainerPort>,
     pub networks: Vec<String>,
     pub stats: Option<ContainerStatsSummary>,
+    pub is_system: bool,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +87,48 @@ fn docker_error(msg: impl Into<String>) -> Response {
         Json(serde_json::json!({ "error": msg.into() })),
     )
         .into_response()
+}
+
+pub fn is_system_container(
+    name: &str,
+    stack: Option<&str>,
+    config: &crate::config::Config,
+) -> bool {
+    let clean = name.trim_start_matches('/');
+    clean == "vpsdeck"
+        || clean == "vpsdeck-updater"
+        || clean == config.nginx_container
+        || clean == config.certbot_container
+        || stack == Some("vpsdeck")
+}
+
+async fn check_not_system_container(
+    docker: &bollard::Docker,
+    id: &str,
+    config: &crate::config::Config,
+) -> Result<(), Response> {
+    if let Ok(inspect) = docker.inspect_container(id, None).await {
+        let name = inspect.name.as_deref().unwrap_or("");
+        let stack = inspect
+            .config
+            .as_ref()
+            .and_then(|c| c.labels.as_ref())
+            .and_then(|l| l.get("com.docker.compose.project"))
+            .map(String::as_str);
+        if is_system_container(name, stack, config) {
+            let clean = name.trim_start_matches('/');
+            return Err((
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": format!(
+                        "Container '{clean}' is a protected VpsDeck system container and cannot be modified, stopped, or deleted."
+                    )
+                })),
+            )
+                .into_response());
+        }
+    }
+    Ok(())
 }
 
 pub async fn list_containers(
@@ -239,6 +282,7 @@ pub async fn list_containers(
                 .map(|m| m.into_keys().collect())
                 .unwrap_or_default();
             let stats = stats_map.remove(&id);
+            let is_system = is_system_container(&name, stack.as_deref(), &state.config);
 
             ContainerInfo {
                 id,
@@ -252,6 +296,7 @@ pub async fn list_containers(
                 ports,
                 networks,
                 stats,
+                is_system,
             }
         })
         .collect();
@@ -267,6 +312,9 @@ pub async fn start_container(
     let Some(docker) = state.docker.as_ref() else {
         return docker_error("Docker daemon unavailable.");
     };
+    if let Err(resp) = check_not_system_container(docker, &id, &state.config).await {
+        return resp;
+    }
     match docker.start_container::<String>(&id, None).await {
         Ok(_) => Json(serde_json::json!({ "ok": true })).into_response(),
         Err(e) => docker_error(format!("Failed to start container: {e}")),
@@ -280,6 +328,9 @@ pub async fn stop_container(
     let Some(docker) = state.docker.as_ref() else {
         return docker_error("Docker daemon unavailable.");
     };
+    if let Err(resp) = check_not_system_container(docker, &id, &state.config).await {
+        return resp;
+    }
     match docker
         .stop_container(&id, Some(StopContainerOptions { t: 10 }))
         .await
@@ -296,6 +347,9 @@ pub async fn restart_container(
     let Some(docker) = state.docker.as_ref() else {
         return docker_error("Docker daemon unavailable.");
     };
+    if let Err(resp) = check_not_system_container(docker, &id, &state.config).await {
+        return resp;
+    }
     match docker
         .restart_container(&id, Some(RestartContainerOptions { t: 10 }))
         .await
@@ -313,6 +367,9 @@ pub async fn remove_container(
     let Some(docker) = state.docker.as_ref() else {
         return docker_error("Docker daemon unavailable.");
     };
+    if let Err(resp) = check_not_system_container(docker, &id, &state.config).await {
+        return resp;
+    }
     match docker
         .remove_container(
             &id,
@@ -402,6 +459,19 @@ async fn handle_exec_ws(mut socket: WebSocket, state: AppState, id: String, shel
             .await;
         return;
     };
+
+    if check_not_system_container(&docker, &id, &state.config)
+        .await
+        .is_err()
+    {
+        let _ = socket
+            .send(Message::Text(
+                "\r\n[Protected VpsDeck system container: interactive terminal disabled]\r\n"
+                    .into(),
+            ))
+            .await;
+        return;
+    }
 
     let cmd: Vec<String> = match shell.as_str() {
         "/bin/bash" | "bash" => vec!["/bin/bash".into()],
@@ -568,4 +638,43 @@ pub async fn exec_in_container(
         .map_err(|e| format!("inspect_exec ({container}): {e}"))?;
 
     Ok((inspect.exit_code.unwrap_or(0), combined))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn test_config() -> crate::config::Config {
+        crate::config::Config {
+            listen_addr: "127.0.0.1:0".to_string(),
+            data_dir: PathBuf::from("/tmp"),
+            stacks_dir: PathBuf::from("/tmp"),
+            nginx_conf_dir: PathBuf::from("/tmp"),
+            letsencrypt_dir: PathBuf::from("/tmp"),
+            nginx_container: "vpsdeck-nginx".to_string(),
+            certbot_container: "vpsdeck-certbot".to_string(),
+            app_version: "0.2.0".to_string(),
+            github_repo: "abobier/vpsdeck".to_string(),
+            admin_domain: None,
+            admin_email: None,
+            admin_password: None,
+            jwt_secret: "0123456789abcdef0123456789abcdef".to_string(),
+            cookie_secure: false,
+            metrics_interval_secs: 5,
+            metrics_retention_hours: 168,
+        }
+    }
+
+    #[test]
+    fn detects_protected_system_containers() {
+        let cfg = test_config();
+        assert!(is_system_container("vpsdeck", None, &cfg));
+        assert!(is_system_container("/vpsdeck-nginx", None, &cfg));
+        assert!(is_system_container("vpsdeck-certbot", None, &cfg));
+        assert!(is_system_container("vpsdeck-updater", None, &cfg));
+        assert!(is_system_container("custom-helper", Some("vpsdeck"), &cfg));
+        assert!(!is_system_container("uptime-kuma", Some("monitoring"), &cfg));
+        assert!(!is_system_container("my-app", None, &cfg));
+    }
 }

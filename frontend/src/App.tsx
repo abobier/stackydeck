@@ -107,9 +107,9 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
 
   const [showPwdModal, setShowPwdModal] = useState(false);
-  const [curPwd, setCurPwd] = useState('');
   const [newPwd, setNewPwd] = useState('');
-  const [pwdMsg, setPwdMsg] = useState<string | null>(null);
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -247,20 +247,35 @@ export default function App() {
     await checkAuth();
   };
 
+  const openPwdModal = () => {
+    setNewPwd('');
+    setConfirmPwd('');
+    setPwdMsg(null);
+    setShowPwdModal(true);
+  };
+
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwdMsg(null);
+    if (newPwd.length < 8) {
+      setPwdMsg({ type: 'err', text: t('shell.auth.passwordTooShort') });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdMsg({ type: 'err', text: t('shell.auth.passwordMismatch') });
+      return;
+    }
     try {
       await apiRequest('/api/auth/password', {
         method: 'POST',
-        body: JSON.stringify({ current_password: curPwd, new_password: newPwd }),
+        body: JSON.stringify({ new_password: newPwd, confirm_password: confirmPwd }),
       });
-      setCurPwd('');
       setNewPwd('');
-      setPwdMsg(t('shell.auth.passwordUpdated'));
+      setConfirmPwd('');
+      setPwdMsg({ type: 'ok', text: t('shell.auth.passwordUpdated') });
       await checkAuth();
     } catch (err: any) {
-      setPwdMsg(err.message);
+      setPwdMsg({ type: 'err', text: err.message });
     }
   };
 
@@ -375,10 +390,7 @@ export default function App() {
             )}
             <LangToggle />
             <button
-              onClick={() => {
-                setPwdMsg(null);
-                setShowPwdModal(true);
-              }}
+              onClick={openPwdModal}
               title={t('shell.auth.changePassword')}
               className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
@@ -416,10 +428,7 @@ export default function App() {
             <span className="truncate font-medium text-slate-300">{auth.username}</span>
             <div className="flex gap-1.5">
               <button
-                onClick={() => {
-                  setPwdMsg(null);
-                  setShowPwdModal(true);
-                }}
+                onClick={openPwdModal}
                 title={t('shell.auth.changePassword')}
                 className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
               >
@@ -520,10 +529,7 @@ export default function App() {
                 <span>{t('shell.auth.defaultPasswordBanner')}</span>
               </div>
               <button
-                onClick={() => {
-                  setPwdMsg(null);
-                  setShowPwdModal(true);
-                }}
+                onClick={openPwdModal}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
               >
                 {t('shell.auth.changePassword')}
@@ -531,7 +537,7 @@ export default function App() {
             </div>
           )}
           {page === 'dashboard' && <Dashboard />}
-          {page === 'stacks' && <Stacks />}
+          {page === 'stacks' && <Stacks baseDomain={auth.base_domain ?? undefined} />}
           {page === 'containers' && <Containers />}
           {page === 'proxy' && <Proxy />}
         </div>
@@ -557,22 +563,28 @@ export default function App() {
               </button>
             </div>
             {pwdMsg && (
-              <div className="mb-3 rounded-lg bg-slate-800 p-2 text-xs text-sky-300">
-                {pwdMsg}
+              <div
+                className={`mb-3 rounded-lg border p-2 text-xs ${
+                  pwdMsg.type === 'ok'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                }`}
+              >
+                {pwdMsg.text}
               </div>
             )}
             <div className="space-y-3">
-              <PasswordInput
-                autoComplete="current-password"
-                placeholder={t('shell.auth.currentPassword')}
-                value={curPwd}
-                onChange={(e) => setCurPwd(e.target.value)}
-              />
               <PasswordInput
                 autoComplete="new-password"
                 placeholder={t('shell.auth.newPassword')}
                 value={newPwd}
                 onChange={(e) => setNewPwd(e.target.value)}
+              />
+              <PasswordInput
+                autoComplete="new-password"
+                placeholder={t('shell.auth.confirmPassword')}
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
               />
             </div>
             <div className="mt-4 flex justify-end gap-2">

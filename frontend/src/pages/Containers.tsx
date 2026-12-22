@@ -7,6 +7,7 @@ import {
   Terminal as TerminalIcon,
   FileText,
   RefreshCw,
+  Shield,
   X,
 } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
@@ -65,8 +66,136 @@ export default function Containers() {
       (c.stack ?? '').toLowerCase().includes(filter.toLowerCase())
   );
 
+  const userContainers = filtered.filter((c) => !c.is_system);
+  const systemContainers = filtered.filter((c) => c.is_system);
+
+  const renderRows = (list: ContainerInfo[], isProtected: boolean) =>
+    list.map((c) => {
+      const running = c.state === 'running';
+      return (
+        <tr key={c.id} className="hover:bg-slate-800/40">
+          <td className="px-4 py-3">
+            <div className="flex items-center gap-2">
+              <span className="font-medium text-white">{c.name}</span>
+              {isProtected && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                  <Shield className="h-2.5 w-2.5" />
+                  {t('containers.protected')}
+                </span>
+              )}
+            </div>
+            <div className="text-[11px] text-slate-400">
+              {c.short_id} {c.stack ? `• stack: ${c.stack}` : ''}
+            </div>
+          </td>
+          <td className="max-w-[220px] truncate px-4 py-3 font-mono text-xs text-slate-300">
+            {c.image}
+          </td>
+          <td className="px-4 py-3">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                running
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  running ? 'bg-emerald-400' : 'bg-slate-500'
+                }`}
+              />
+              {c.state}
+            </span>
+            <div className="mt-0.5 text-[11px] text-slate-500">{c.status}</div>
+          </td>
+          <td className="px-4 py-3 font-mono text-xs">
+            {c.stats ? (
+              <div>
+                <div className="text-sky-300">{c.stats.cpu_percent} % CPU</div>
+                <div className="text-violet-300">
+                  {formatBytes(c.stats.mem_used_bytes, locale)} ({c.stats.mem_percent}%)
+                </div>
+              </div>
+            ) : (
+              <span className="text-slate-500">—</span>
+            )}
+          </td>
+          <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
+            {c.ports
+              .filter((p) => p.public_port)
+              .map((p, i) => (
+                <div key={i}>
+                  {p.ip ? `${p.ip}:` : ''}
+                  {p.public_port}→{p.private_port}/{p.proto}
+                </div>
+              ))}
+            {c.ports.filter((p) => p.public_port).length === 0 && (
+              <span className="text-slate-500">{t('containers.internalPort')}</span>
+            )}
+          </td>
+          <td className="px-4 py-3">
+            <div className="flex justify-end gap-1.5">
+              {!isProtected && (
+                <>
+                  {!running ? (
+                    <IconBtn
+                      title={t('containers.action.start')}
+                      onClick={() => act(c.id, 'start')}
+                      color="text-emerald-400"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                    </IconBtn>
+                  ) : (
+                    <>
+                      <IconBtn
+                        title={t('containers.action.terminal')}
+                        onClick={() => setExecTarget(c)}
+                        color="text-sky-400"
+                      >
+                        <TerminalIcon className="h-3.5 w-3.5" />
+                      </IconBtn>
+                      <IconBtn
+                        title={t('containers.action.stop')}
+                        onClick={() => act(c.id, 'stop')}
+                        color="text-amber-400"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                      </IconBtn>
+                    </>
+                  )}
+                  <IconBtn
+                    title={t('containers.action.restart')}
+                    onClick={() => act(c.id, 'restart')}
+                    color="text-slate-200"
+                  >
+                    <RotateCw className="h-3.5 w-3.5" />
+                  </IconBtn>
+                </>
+              )}
+              <IconBtn
+                title={t('containers.action.logs')}
+                onClick={() => setLogsTarget(c)}
+                color="text-violet-300"
+              >
+                <FileText className="h-3.5 w-3.5" />
+              </IconBtn>
+              {!isProtected && (
+                <IconBtn
+                  title={t('containers.action.delete')}
+                  onClick={() => act(c.id, 'delete')}
+                  color="text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </IconBtn>
+              )}
+            </div>
+          </td>
+        </tr>
+      );
+    });
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <input
           value={filter}
@@ -90,131 +219,67 @@ export default function Containers() {
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/70">
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-            <tr>
-              <th className="px-4 py-3">{t('containers.colContainer')}</th>
-              <th className="px-4 py-3">{t('containers.colImage')}</th>
-              <th className="px-4 py-3">{t('containers.colState')}</th>
-              <th className="px-4 py-3">{t('containers.colCpuRam')}</th>
-              <th className="px-4 py-3">{t('containers.colPorts')}</th>
-              <th className="px-4 py-3 text-right">{t('containers.colActions')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-800/70">
-            {filtered.map((c) => {
-              const running = c.state === 'running';
-              return (
-                <tr key={c.id} className="hover:bg-slate-800/40">
-                  <td className="px-4 py-3">
-                    <div className="font-medium text-white">{c.name}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {c.short_id} {c.stack ? `• stack: ${c.stack}` : ''}
-                    </div>
-                  </td>
-                  <td className="max-w-[220px] truncate px-4 py-3 font-mono text-xs text-slate-300">
-                    {c.image}
-                  </td>
-                  <td className="px-4 py-3">
-                    <span
-                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        running
-                          ? 'bg-emerald-500/15 text-emerald-400'
-                          : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          running ? 'bg-emerald-400' : 'bg-slate-500'
-                        }`}
-                      />
-                      {c.state}
-                    </span>
-                    <div className="mt-0.5 text-[11px] text-slate-500">{c.status}</div>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-xs">
-                    {c.stats ? (
-                      <div>
-                        <div className="text-sky-300">{c.stats.cpu_percent} % CPU</div>
-                        <div className="text-violet-300">
-                          {formatBytes(c.stats.mem_used_bytes, locale)} ({c.stats.mem_percent}%)
-                        </div>
-                      </div>
-                    ) : (
-                      <span className="text-slate-500">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3 font-mono text-[11px] text-slate-300">
-                    {c.ports
-                      .filter((p) => p.public_port)
-                      .map((p, i) => (
-                        <div key={i}>
-                          {p.ip ? `${p.ip}:` : ''}
-                          {p.public_port}→{p.private_port}/{p.proto}
-                        </div>
-                      ))}
-                    {c.ports.filter((p) => p.public_port).length === 0 && (
-                      <span className="text-slate-500">{t('containers.internalPort')}</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex justify-end gap-1.5">
-                      {!running ? (
-                        <IconBtn
-                          title={t('containers.action.start')}
-                          onClick={() => act(c.id, 'start')}
-                          color="text-emerald-400"
-                        >
-                          <Play className="h-3.5 w-3.5" />
-                        </IconBtn>
-                      ) : (
-                        <>
-                          <IconBtn
-                            title={t('containers.action.terminal')}
-                            onClick={() => setExecTarget(c)}
-                            color="text-sky-400"
-                          >
-                            <TerminalIcon className="h-3.5 w-3.5" />
-                          </IconBtn>
-                          <IconBtn
-                            title={t('containers.action.stop')}
-                            onClick={() => act(c.id, 'stop')}
-                            color="text-amber-400"
-                          >
-                            <Square className="h-3.5 w-3.5" />
-                          </IconBtn>
-                        </>
-                      )}
-                      <IconBtn
-                        title={t('containers.action.restart')}
-                        onClick={() => act(c.id, 'restart')}
-                        color="text-slate-200"
-                      >
-                        <RotateCw className="h-3.5 w-3.5" />
-                      </IconBtn>
-                      <IconBtn
-                        title={t('containers.action.logs')}
-                        onClick={() => setLogsTarget(c)}
-                        color="text-violet-300"
-                      >
-                        <FileText className="h-3.5 w-3.5" />
-                      </IconBtn>
-                      <IconBtn
-                        title={t('containers.action.delete')}
-                        onClick={() => act(c.id, 'delete')}
-                        color="text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </IconBtn>
-                    </div>
+      {/* User Compose Stacks & Containers */}
+      <div className="space-y-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+          {t('containers.section.user')} ({userContainers.length})
+        </h3>
+        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/70">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+              <tr>
+                <th className="px-4 py-3">{t('containers.colContainer')}</th>
+                <th className="px-4 py-3">{t('containers.colImage')}</th>
+                <th className="px-4 py-3">{t('containers.colState')}</th>
+                <th className="px-4 py-3">{t('containers.colCpuRam')}</th>
+                <th className="px-4 py-3">{t('containers.colPorts')}</th>
+                <th className="px-4 py-3 text-right">{t('containers.colActions')}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70">
+              {userContainers.length > 0 ? (
+                renderRows(userContainers, false)
+              ) : (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">
+                    {t('containers.section.userEmpty')}
                   </td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
+
+      {/* Protected VpsDeck System Containers */}
+      {systemContainers.length > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-300">
+              <Shield className="h-3.5 w-3.5" />
+              {t('containers.section.system')} ({systemContainers.length})
+            </h3>
+            <span className="text-[11px] text-slate-400">{t('containers.section.systemNote')}</span>
+          </div>
+          <div className="overflow-x-auto rounded-xl border border-amber-500/20 bg-slate-900/60">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="px-4 py-3">{t('containers.colContainer')}</th>
+                  <th className="px-4 py-3">{t('containers.colImage')}</th>
+                  <th className="px-4 py-3">{t('containers.colState')}</th>
+                  <th className="px-4 py-3">{t('containers.colCpuRam')}</th>
+                  <th className="px-4 py-3">{t('containers.colPorts')}</th>
+                  <th className="px-4 py-3 text-right">{t('containers.colActions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {renderRows(systemContainers, true)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {logsTarget && <LogsModal container={logsTarget} onClose={() => setLogsTarget(null)} />}
       {execTarget && <TerminalModal container={execTarget} onClose={() => setExecTarget(null)} />}

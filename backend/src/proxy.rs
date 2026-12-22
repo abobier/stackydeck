@@ -76,6 +76,31 @@ fn email_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^[^\s@;]+@[^\s@;]+\.[^\s@;]+$").unwrap())
 }
 
+pub fn derive_base_domain(admin_domain: Option<&str>) -> Option<String> {
+    let raw = admin_domain?.trim().to_lowercase();
+    if raw.is_empty() || !raw.contains('.') {
+        return None;
+    }
+    if let Some(rest) = raw.strip_prefix("deck.") {
+        if rest.contains('.') {
+            return Some(rest.to_string());
+        }
+    }
+    Some(raw)
+}
+
+pub fn domain_exists(state: &AppState, domain: &str) -> bool {
+    let needle = domain.trim().to_lowercase();
+    load_all_hosts(state)
+        .ok()
+        .map(|hosts| {
+            hosts
+                .into_iter()
+                .any(|h| h.domains.iter().any(|d| d.eq_ignore_ascii_case(&needle)))
+        })
+        .unwrap_or(false)
+}
+
 fn validate_payload(p: &ProxyHostPayload) -> Result<Vec<String>, String> {
     let domains: Vec<String> = p
         .domains
@@ -453,20 +478,11 @@ pub async fn list_hosts(State(state): State<AppState>) -> Response {
     }
 }
 
-pub async fn create_host(
-    State(state): State<AppState>,
-    Json(payload): Json<ProxyHostPayload>,
-) -> Response {
-    let domains = match validate_payload(&payload) {
-        Ok(d) => d,
-        Err(e) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": e })),
-            )
-                .into_response();
-        }
-    };
+pub async fn create_host_internal(
+    state: &AppState,
+    payload: ProxyHostPayload,
+) -> Result<ProxyHost, String> {
+    let domains = validate_payload(&payload)?;
 
     let now = Utc::now().timestamp();
     let domains_csv = domains.join(",");
@@ -484,8 +500,8 @@ pub async fn create_host(
     let ssl_email = payload.ssl_email.unwrap_or_default().trim().to_string();
 
     let id: i64 = {
-        let conn = state.db.lock().unwrap();
-        if let Err(e) = conn.execute(
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        conn.execute(
             "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?11)",
             rusqlite::params![
@@ -501,36 +517,37 @@ pub async fn create_host(
                 ssl_email,
                 now
             ],
-        ) {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({ "error": e.to_string() })),
-            )
-                .into_response();
-        }
+        )
+        .map_err(|e| e.to_string())?;
         conn.last_insert_rowid()
     };
 
-    let Ok(Some(host)) = load_host_by_id(&state, id) else {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": "Failed to reload created host." })),
-        )
-            .into_response();
-    };
+    let host = load_host_by_id(state, id)?
+        .ok_or_else(|| "Failed to reload created host.".to_string())?;
 
-    if let Err(err) = write_and_apply_host(&state, &host).await {
+    if let Err(err) = write_and_apply_host(state, &host).await {
         // Delete DB row if Nginx validation failed on creation
-        let conn = state.db.lock().unwrap();
-        let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [id]);
-        return (
+        if let Ok(conn) = state.db.lock() {
+            let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [id]);
+        }
+        return Err(err);
+    }
+
+    Ok(host)
+}
+
+pub async fn create_host(
+    State(state): State<AppState>,
+    Json(payload): Json<ProxyHostPayload>,
+) -> Response {
+    match create_host_internal(&state, payload).await {
+        Ok(host) => (StatusCode::CREATED, Json(host)).into_response(),
+        Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
         )
-            .into_response();
+            .into_response(),
     }
-
-    (StatusCode::CREATED, Json(host)).into_response()
 }
 
 pub async fn update_host(
@@ -838,5 +855,23 @@ mod tests {
         assert!(conf.contains("set $upstream http://my-app:8080;"));
         assert!(conf.contains("resolver 127.0.0.11"));
         assert!(conf.contains("/etc/letsencrypt/live/app.example.be/fullchain.pem"));
+    }
+
+    #[test]
+    fn derives_base_domain_from_admin_domain() {
+        assert_eq!(
+            derive_base_domain(Some("deck.example.be")),
+            Some("example.be".to_string())
+        );
+        assert_eq!(
+            derive_base_domain(Some("DECK.1.2.3.4.sslip.io")),
+            Some("1.2.3.4.sslip.io".to_string())
+        );
+        assert_eq!(
+            derive_base_domain(Some("panel.example.org")),
+            Some("panel.example.org".to_string())
+        );
+        assert_eq!(derive_base_domain(Some("  ")), None);
+        assert_eq!(derive_base_domain(None), None);
     }
 }
