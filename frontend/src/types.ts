@@ -2,6 +2,8 @@ export interface AuthStatus {
   initialized: boolean;
   authenticated: boolean;
   username: string | null;
+  must_change_password?: boolean;
+  default_username?: string | null;
 }
 
 export interface HostInfo {

@@ -16,6 +16,7 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
+            must_change_password INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         );
 
@@ -51,6 +52,12 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
         );
         ",
     )?;
+
+    // Idempotent migration for existing databases
+    let _ = conn.execute(
+        "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
 
     Ok(Arc::new(Mutex::new(conn)))
 }

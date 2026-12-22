@@ -73,6 +73,15 @@ set_env_var() {
   fi
 }
 
+is_valid_email() {
+  local email="$1"
+  [[ "$email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]]
+}
+
+generate_password() {
+  dd if=/dev/urandom bs=64 count=1 2>/dev/null | base64 | tr -dc 'A-Za-z0-9' | cut -c1-20
+}
+
 echo -e "${BOLD}${BLUE}"
 echo "=========================================="
 echo "   VpsDeck — Installation / Mise à jour   "
@@ -198,24 +207,32 @@ SERVER_IP="$(curl -fsS --max-time 4 https://api.ipify.org 2>/dev/null || hostnam
 DASHED_IP="${SERVER_IP//./-}"
 DEFAULT_ADMIN_DOMAIN="deck.${DASHED_IP}.sslip.io"
 
-# 6. Configuration du fichier .env (ports 22, 80 et 443 uniquement — interface sur https://deck.*)
+# 6. Configuration du fichier .env (ports 22, 80 et 443 uniquement — SSL + compte admin par défaut)
+GENERATED_PASSWORD=false
+ADMIN_PASSWORD=""
 if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   [ ! -f ".env" ] && cp .env.example .env
 
-  TZ_VAL="${TZ:-Europe/Brussels}"
-  ADMIN_DOMAIN="$DEFAULT_ADMIN_DOMAIN"
-  ADMIN_EMAIL=""
+  EXISTING_TZ="$(grep '^TZ=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_PASSWORD="$(grep '^VPSDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
+
+  TZ_VAL="${TZ:-${EXISTING_TZ:-Europe/Brussels}}"
+  ADMIN_DOMAIN="${EXISTING_DOMAIN:-$DEFAULT_ADMIN_DOMAIN}"
+  ADMIN_EMAIL="${VPSDECK_ADMIN_EMAIL:-$EXISTING_EMAIL}"
+  ADMIN_PASSWORD="$EXISTING_PASSWORD"
 
   if [ "$AUTO_YES" = false ]; then
-    read -r -p "Fuseau horaire [Europe/Brussels] : " INPUT_TZ
-    TZ_VAL="${INPUT_TZ:-Europe/Brussels}"
+    read -r -p "Fuseau horaire [${TZ_VAL}] : " INPUT_TZ
+    TZ_VAL="${INPUT_TZ:-$TZ_VAL}"
 
     echo ""
-    echo "Configuration de l'accès web (ports 80/443 uniquement, port 3001 fermé en externe) :"
+    echo "Configuration de l'accès web SSL (ports 80/443 uniquement, port 3001 fermé en externe) :"
     echo "  - Saisissez votre domaine (ex: mondomaine.be -> deviendra deck.mondomaine.be)"
     echo "  - Ou directement un sous-domaine complet (ex: deck.mondomaine.be)"
-    echo "  - Ou appuyez sur Entrée pour utiliser le domaine automatique ${DEFAULT_ADMIN_DOMAIN}"
-    read -r -p "Domaine de l'interface admin [${DEFAULT_ADMIN_DOMAIN}] : " INPUT_DOMAIN
+    echo "  - Ou appuyez sur Entrée pour utiliser ${ADMIN_DOMAIN}"
+    read -r -p "Domaine de l'interface admin [${ADMIN_DOMAIN}] : " INPUT_DOMAIN
 
     if [ -n "${INPUT_DOMAIN}" ]; then
       # Nettoyer http(s):// et slash final éventuels
@@ -230,21 +247,54 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
       fi
     fi
 
-    read -r -p "Email pour le certificat SSL Let's Encrypt (recommandé pour HTTPS) : " INPUT_EMAIL
-    ADMIN_EMAIL="${INPUT_EMAIL:-}"
+    echo ""
+    while true; do
+      if [ -n "$ADMIN_EMAIL" ]; then
+        read -r -p "Adresse email (certificat SSL Let's Encrypt + identifiant admin) [${ADMIN_EMAIL}] : " INPUT_EMAIL
+        CANDIDATE_EMAIL="${INPUT_EMAIL:-$ADMIN_EMAIL}"
+      else
+        read -r -p "Adresse email (certificat SSL Let's Encrypt + identifiant admin) : " CANDIDATE_EMAIL
+      fi
+      CANDIDATE_EMAIL="$(echo "$CANDIDATE_EMAIL" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+      if is_valid_email "$CANDIDATE_EMAIL"; then
+        ADMIN_EMAIL="$CANDIDATE_EMAIL"
+        break
+      fi
+      warn "Adresse email invalide (ex: vous@mondomaine.be). Cette adresse est requise pour activer SSL par défaut et créer votre compte admin."
+    done
+  else
+    ADMIN_EMAIL="$(echo "${ADMIN_EMAIL:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    if ! is_valid_email "$ADMIN_EMAIL"; then
+      err "Mode non-interactif (-y) : veuillez fournir une adresse email valide via VPSDECK_ADMIN_EMAIL=vous@exemple.be ./install.sh -y"
+      exit 1
+    fi
+  fi
+
+  if [ -z "$ADMIN_PASSWORD" ]; then
+    ADMIN_PASSWORD="$(generate_password)"
+    GENERATED_PASSWORD=true
   fi
 
   set_env_var "TZ" "$TZ_VAL"
   set_env_var "VPSDECK_BIND" "127.0.0.1:3001"
   set_env_var "VPSDECK_ADMIN_DOMAIN" "$ADMIN_DOMAIN"
   set_env_var "VPSDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"
+  set_env_var "VPSDECK_ADMIN_PASSWORD" "$ADMIN_PASSWORD"
   set_env_var "VPSDECK_COOKIE_SECURE" "false"
-  ok "Fichier .env configuré (domaine: ${ADMIN_DOMAIN}, bind local: 127.0.0.1:3001)."
+  chmod 600 .env
+  ok "Fichier .env configuré (domaine: ${ADMIN_DOMAIN}, admin/SSL: ${ADMIN_EMAIL}, bind local: 127.0.0.1:3001)."
 else
   # Lire les valeurs existantes de .env
   ADMIN_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
   ADMIN_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
-  ok "Fichier .env existant conservé (utilisez './install.sh --reconfigure' pour modifier le domaine)."
+  ADMIN_PASSWORD="$(grep '^VPSDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
+  if [ -z "$ADMIN_PASSWORD" ] && [ -n "$ADMIN_EMAIL" ]; then
+    ADMIN_PASSWORD="$(generate_password)"
+    set_env_var "VPSDECK_ADMIN_PASSWORD" "$ADMIN_PASSWORD"
+    chmod 600 .env
+    GENERATED_PASSWORD=true
+  fi
+  ok "Fichier .env existant conservé (utilisez './install.sh --reconfigure' pour modifier le domaine ou l'email)."
 fi
 
 # 7. Téléchargement de l'image (ou build local) et démarrage des conteneurs
@@ -301,7 +351,18 @@ if [ "$HTTPS_OK" = true ]; then
   echo -e "Interface admin HTTPS : ${GREEN}https://${ADMIN_DOMAIN}${NC}"
 elif [ -n "${ADMIN_DOMAIN:-}" ]; then
   echo -e "Interface admin HTTP  : ${YELLOW}http://${ADMIN_DOMAIN}${NC}"
-  echo "  (Activez ensuite HTTPS en 1 clic depuis l'onglet 'Nginx Proxy & SSL')"
+  echo "  (Vérifiez le DNS A de '${ADMIN_DOMAIN}' vers ${SERVER_IP}, puis activez HTTPS en 1 clic dans 'Nginx Proxy & SSL')"
+fi
+if [ -n "${ADMIN_EMAIL:-}" ]; then
+  echo -e "Identifiant (email)   : ${GREEN}${ADMIN_EMAIL}${NC}"
+fi
+if [ -n "${ADMIN_PASSWORD:-}" ]; then
+  if [ "$GENERATED_PASSWORD" = true ]; then
+    echo -e "Mot de passe initial  : ${GREEN}${ADMIN_PASSWORD}${NC}"
+    echo "  (Généré automatiquement — modifiez-le dès votre première connexion dans VpsDeck !)"
+  else
+    echo -e "Mot de passe initial  : ${YELLOW}${ADMIN_PASSWORD}${NC} (conservé dans .env ; ignoré si vous l'avez déjà modifié dans VpsDeck)"
+  fi
 fi
 echo ""
 echo "Accès de secours par tunnel SSH (si besoin) :"

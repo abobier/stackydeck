@@ -19,7 +19,9 @@ bash install.sh
 ```
 - Utilise directement l'image Docker pré-compilée **`ghcr.io/abobier/vpsdeck:latest`** (générée automatiquement via GitHub Actions).
 - **Seuls les ports `22`, `80` et `443` restent exposés** (le port `3001` reste sur `127.0.0.1`).
-- Le script configure automatiquement l'accès web sur **`https://deck.<votre-domaine>`** *(ou `https://deck.<IP>.sslip.io` si vous n'avez pas encore de domaine)* avec certificat **Let's Encrypt** et redirection HTTP → HTTPS !
+- Le script demande votre **adresse email** (requise par défaut) : elle sert à la fois pour le certificat **SSL Let's Encrypt** sur **`https://deck.<votre-domaine>`** *(ou `https://deck.<IP>.sslip.io`)* **et** comme **identifiant administrateur par défaut**.
+- Un **mot de passe initial aléatoire** est généré automatiquement et affiché en fin d'installation (modifiable ensuite depuis l'interface VpsDeck après connexion).
+- Mode non-interactif : `VPSDECK_ADMIN_EMAIL=vous@exemple.be ./install.sh -y`
 - Reconfigurer le domaine/SSL plus tard : `./install.sh --reconfigure`
 - Mettre à jour VpsDeck en une commande : `./install.sh --update`
 - Compiler localement depuis les sources : `./install.sh --build`

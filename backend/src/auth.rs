@@ -30,6 +30,8 @@ pub struct AuthStatus {
     pub initialized: bool,
     pub authenticated: bool,
     pub username: Option<String>,
+    pub must_change_password: bool,
+    pub default_username: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -119,15 +121,86 @@ fn has_any_user(state: &AppState) -> Result<bool, String> {
     Ok(count > 0)
 }
 
+pub fn bootstrap_admin_user(state: &AppState) {
+    if matches!(has_any_user(state), Ok(true)) {
+        return;
+    }
+
+    let (Some(email), Some(password)) = (
+        state.config.admin_email.as_deref(),
+        state.config.admin_password.as_deref(),
+    ) else {
+        return;
+    };
+
+    let username = email.trim().to_lowercase();
+    if username.len() < 3 || username.len() > 128 {
+        tracing::warn!("VPSDECK_ADMIN_EMAIL invalide ignoré pour la création du compte admin.");
+        return;
+    }
+    if password.len() < 8 {
+        tracing::warn!(
+            "VPSDECK_ADMIN_PASSWORD trop court (< 8 caractères) ignoré pour la création du compte admin."
+        );
+        return;
+    }
+
+    let hash = match hash_password(password) {
+        Ok(h) => h,
+        Err(e) => {
+            tracing::warn!("Impossible de hasher VPSDECK_ADMIN_PASSWORD: {e}");
+            return;
+        }
+    };
+
+    let now = Utc::now().timestamp();
+    let Ok(conn) = state.db.lock() else {
+        return;
+    };
+    match conn.execute(
+        "INSERT INTO users (username, password_hash, must_change_password, created_at) VALUES (?1, ?2, 1, ?3)",
+        rusqlite::params![username, hash, now],
+    ) {
+        Ok(_) => {
+            tracing::info!("Compte administrateur par défaut créé pour {username} (mot de passe à modifier après connexion).");
+        }
+        Err(e) => {
+            tracing::warn!("Impossible de créer le compte administrateur par défaut: {e}");
+        }
+    }
+}
+
 pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     let initialized = has_any_user(&state).unwrap_or(false);
     let claims = extract_token_from_headers(&headers)
         .and_then(|t| verify_token(&t, &state.config.jwt_secret));
 
+    let must_change_password = match &claims {
+        Some(c) => state
+            .db
+            .lock()
+            .ok()
+            .and_then(|conn| {
+                conn.query_row(
+                    "SELECT must_change_password FROM users WHERE LOWER(username) = LOWER(?1)",
+                    [&c.sub],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+            })
+            .map(|v| v != 0)
+            .unwrap_or(false),
+        None => false,
+    };
+
     Json(AuthStatus {
         initialized,
         authenticated: claims.is_some(),
         username: claims.map(|c| c.sub),
+        must_change_password,
+        default_username: state.config.admin_email.clone(),
     })
 }
 
@@ -136,10 +209,10 @@ pub async fn setup(
     Json(payload): Json<AuthPayload>,
 ) -> Response {
     let username = payload.username.trim();
-    if username.len() < 3 || username.len() > 32 {
+    if username.len() < 3 || username.len() > 128 {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Le nom d'utilisateur doit contenir entre 3 et 32 caractères." })),
+            Json(serde_json::json!({ "error": "Le nom d'utilisateur doit contenir entre 3 et 128 caractères." })),
         )
             .into_response();
     }
@@ -193,7 +266,7 @@ pub async fn setup(
             }
         };
         if let Err(e) = conn.execute(
-            "INSERT INTO users (username, password_hash, created_at) VALUES (?1, ?2, ?3)",
+            "INSERT INTO users (username, password_hash, must_change_password, created_at) VALUES (?1, ?2, 0, ?3)",
             rusqlite::params![username, hash, now],
         ) {
             return (
@@ -232,7 +305,7 @@ pub async fn login(
     Json(payload): Json<AuthPayload>,
 ) -> Response {
     let username = payload.username.trim();
-    let stored_hash: Option<String> = {
+    let stored: Option<(String, String)> = {
         let conn = match state.db.lock() {
             Ok(c) => c,
             Err(e) => {
@@ -244,15 +317,15 @@ pub async fn login(
             }
         };
         conn.query_row(
-            "SELECT password_hash FROM users WHERE username = ?1",
+            "SELECT username, password_hash FROM users WHERE LOWER(username) = LOWER(?1)",
             [username],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()
         .unwrap_or(None)
     };
 
-    let Some(hash) = stored_hash else {
+    let Some((canonical_username, hash)) = stored else {
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "Identifiants invalides." })),
@@ -268,7 +341,7 @@ pub async fn login(
             .into_response();
     }
 
-    let token = match create_token(username, &state.config.jwt_secret) {
+    let token = match create_token(&canonical_username, &state.config.jwt_secret) {
         Ok(t) => t,
         Err(e) => {
             return (
@@ -279,7 +352,8 @@ pub async fn login(
         }
     };
 
-    let mut resp = Json(serde_json::json!({ "ok": true, "username": username })).into_response();
+    let mut resp =
+        Json(serde_json::json!({ "ok": true, "username": canonical_username })).into_response();
     let cookie = build_auth_cookie(&token, state.config.cookie_secure, false);
     if let Ok(val) = HeaderValue::from_str(&cookie) {
         resp.headers_mut().insert(header::SET_COOKIE, val);
@@ -322,7 +396,7 @@ pub async fn change_password(
     let stored_hash: Option<String> = {
         let conn = state.db.lock().unwrap();
         conn.query_row(
-            "SELECT password_hash FROM users WHERE username = ?1",
+            "SELECT password_hash FROM users WHERE LOWER(username) = LOWER(?1)",
             [&claims.sub],
             |row| row.get(0),
         )
@@ -359,7 +433,7 @@ pub async fn change_password(
 
     let conn = state.db.lock().unwrap();
     if let Err(e) = conn.execute(
-        "UPDATE users SET password_hash = ?1 WHERE username = ?2",
+        "UPDATE users SET password_hash = ?1, must_change_password = 0 WHERE LOWER(username) = LOWER(?2)",
         rusqlite::params![new_hash, &claims.sub],
     ) {
         return (
@@ -389,4 +463,95 @@ pub async fn require_auth(
             .into_response();
     }
     next.run(req).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use crate::db;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use tokio::sync::{broadcast, RwLock};
+
+    fn test_state(email: Option<&str>, password: Option<&str>) -> AppState {
+        let cfg = Config {
+            listen_addr: "127.0.0.1:0".to_string(),
+            data_dir: PathBuf::from("/tmp"),
+            stacks_dir: PathBuf::from("/tmp"),
+            nginx_conf_dir: PathBuf::from("/tmp"),
+            letsencrypt_dir: PathBuf::from("/tmp"),
+            nginx_container: "nginx".to_string(),
+            certbot_container: "certbot".to_string(),
+            admin_domain: None,
+            admin_email: email.map(|s| s.to_string()),
+            admin_password: password.map(|s| s.to_string()),
+            jwt_secret: "0123456789abcdef0123456789abcdef".to_string(),
+            cookie_secure: false,
+            metrics_interval_secs: 5,
+            metrics_retention_hours: 168,
+        };
+        let db_pool = db::init_db(std::path::Path::new(":memory:")).expect("in-memory db");
+        let (metrics_tx, _) = broadcast::channel(4);
+        AppState {
+            config: cfg,
+            db: db_pool,
+            docker: None,
+            latest_metrics: Arc::new(RwLock::new(None)),
+            metrics_tx,
+        }
+    }
+
+    #[test]
+    fn bootstrap_admin_user_creates_once_and_does_not_overwrite() {
+        let state = test_state(Some("Admin@Example.BE"), Some("InitialPass12345"));
+        bootstrap_admin_user(&state);
+
+        let (username, hash, must_change): (String, String, i64) = {
+            let conn = state.db.lock().unwrap();
+            conn.query_row(
+                "SELECT username, password_hash, must_change_password FROM users LIMIT 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .expect("admin user should exist")
+        };
+        assert_eq!(username, "admin@example.be");
+        assert_eq!(must_change, 1);
+        assert!(verify_password("InitialPass12345", &hash));
+
+        // Update password and clear flag, then re-run bootstrap with a different password
+        let updated_hash = hash_password("NewStrongPass999").unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "UPDATE users SET password_hash = ?1, must_change_password = 0 WHERE username = ?2",
+                rusqlite::params![updated_hash, username],
+            )
+            .unwrap();
+        }
+
+        let mut state_new_env = state.clone();
+        state_new_env.config.admin_password = Some("DifferentBootPass1".to_string());
+        bootstrap_admin_user(&state_new_env);
+
+        let (count, final_hash, final_flag): (i64, String, i64) = {
+            let conn = state.db.lock().unwrap();
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+                .unwrap();
+            let (h, f): (String, i64) = conn
+                .query_row(
+                    "SELECT password_hash, must_change_password FROM users LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .unwrap();
+            (count, h, f)
+        };
+        assert_eq!(count, 1);
+        assert_eq!(final_flag, 0);
+        assert!(verify_password("NewStrongPass999", &final_hash));
+        assert!(!verify_password("DifferentBootPass1", &final_hash));
+    }
 }

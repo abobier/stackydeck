@@ -97,6 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         metrics_tx,
     };
 
+    auth::bootstrap_admin_user(&app_state);
     metrics::spawn_collector(app_state.clone());
     proxy::sync_all_configs(&app_state).await;
     proxy::bootstrap_admin_host(app_state.clone()).await;

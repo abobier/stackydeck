@@ -14,6 +14,7 @@ pub struct Config {
     pub certbot_container: String,
     pub admin_domain: Option<String>,
     pub admin_email: Option<String>,
+    pub admin_password: Option<String>,
     pub jwt_secret: String,
     pub cookie_secure: bool,
     pub metrics_interval_secs: u64,
@@ -38,6 +39,10 @@ impl Config {
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty());
         let admin_email = env::var("VPSDECK_ADMIN_EMAIL")
+            .ok()
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty());
+        let admin_password = env::var("VPSDECK_ADMIN_PASSWORD")
             .ok()
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
@@ -88,6 +93,7 @@ impl Config {
             certbot_container,
             admin_domain,
             admin_email,
+            admin_password,
             jwt_secret,
             cookie_secure,
             metrics_interval_secs,

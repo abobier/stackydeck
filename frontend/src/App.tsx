@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   LayoutDashboard,
   Layers,
   Box,
@@ -21,7 +22,7 @@ type Page = 'dashboard' | 'stacks' | 'containers' | 'proxy';
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
-  const [username, setUsername] = useState('admin');
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authErr, setAuthErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -35,6 +36,9 @@ export default function App() {
     try {
       const s = await apiRequest<AuthStatus>('/api/auth/status');
       setAuth(s);
+      if (s.default_username) {
+        setUsername((prev) => prev || s.default_username || '');
+      }
     } catch {
       setAuth({ initialized: false, authenticated: false, username: null });
     }
@@ -80,6 +84,7 @@ export default function App() {
       setCurPwd('');
       setNewPwd('');
       setPwdMsg('Mot de passe mis à jour avec succès.');
+      await checkAuth();
     } catch (err: any) {
       setPwdMsg(err.message);
     }
@@ -122,9 +127,11 @@ export default function App() {
 
           <div className="space-y-3">
             <div>
-              <label className="mb-1 block text-xs text-slate-400">Utilisateur</label>
+              <label className="mb-1 block text-xs text-slate-400">Email / Utilisateur</label>
               <input
                 required
+                autoComplete="username"
+                placeholder="vous@mondomaine.be"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
@@ -167,13 +174,34 @@ export default function App() {
     <div className="flex min-h-screen flex-col bg-slate-950 md:flex-row">
       {/* Sidebar */}
       <aside className="flex w-full flex-col border-b border-slate-800 bg-slate-900/60 md:w-60 md:border-b-0 md:border-r">
-        <div className="flex items-center gap-2.5 border-b border-slate-800 px-5 py-4">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
-            <Shield className="h-4 w-4" />
+        <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/20 text-sky-400">
+              <Shield className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-sm font-bold text-white">VpsDeck</div>
+              <div className="text-[11px] text-slate-400">Rust • Docker • Nginx</div>
+            </div>
           </div>
-          <div>
-            <div className="text-sm font-bold text-white">VpsDeck</div>
-            <div className="text-[11px] text-slate-400">Rust • Docker • Nginx</div>
+          <div className="flex items-center gap-1 md:hidden">
+            <button
+              onClick={() => {
+                setPwdMsg(null);
+                setShowPwdModal(true);
+              }}
+              title="Changer de mot de passe"
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <KeyRound className="h-4 w-4" />
+            </button>
+            <button
+              onClick={handleLogout}
+              title="Déconnexion"
+              className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
           </div>
         </div>
 
@@ -220,7 +248,27 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="mx-auto max-w-7xl">
+        <div className="mx-auto max-w-7xl space-y-4">
+          {auth.must_change_password && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+              <div className="flex items-center gap-2.5">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                <span>
+                  Vous utilisez actuellement le <strong>mot de passe généré par défaut</strong>.
+                  Pensez à le modifier pour sécuriser l'accès à VpsDeck.
+                </span>
+              </div>
+              <button
+                onClick={() => {
+                  setPwdMsg(null);
+                  setShowPwdModal(true);
+                }}
+                className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+              >
+                Modifier le mot de passe
+              </button>
+            </div>
+          )}
           {page === 'dashboard' && <Dashboard />}
           {page === 'stacks' && <Stacks />}
           {page === 'containers' && <Containers />}
