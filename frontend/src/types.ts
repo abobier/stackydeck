@@ -2,7 +2,7 @@ export interface AuthStatus {
   initialized: boolean;
   authenticated: boolean;
   username: string | null;
-  role?: 'admin' | 'user' | string | null;
+  role?: 'superadmin' | 'admin' | 'user' | string | null;
   must_change_password?: boolean;
   default_username?: string | null;
   base_domain?: string | null;
@@ -13,7 +13,7 @@ export interface AuthStatus {
 export interface UserAccount {
   id: number;
   username: string;
-  role: 'admin' | 'user' | string;
+  role: 'superadmin' | 'admin' | 'user' | string;
   must_change_password: boolean;
   created_at: number;
 }

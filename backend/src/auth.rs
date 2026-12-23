@@ -62,6 +62,20 @@ pub struct UpdateUserPayload {
     pub must_change_password: Option<bool>,
 }
 
+fn normalize_role(raw: &str) -> &'static str {
+    if raw.eq_ignore_ascii_case("superadmin") {
+        "superadmin"
+    } else if raw.eq_ignore_ascii_case("user") {
+        "user"
+    } else {
+        "admin"
+    }
+}
+
+fn is_admin_role(role: &str) -> bool {
+    role == "admin" || role == "superadmin"
+}
+
 fn validate_role(role: &str) -> Result<&'static str, &'static str> {
     match role.trim().to_lowercase().as_str() {
         "admin" => Ok("admin"),
@@ -77,11 +91,7 @@ fn lookup_user_record(db: &crate::db::DbPool, username: &str) -> Option<(i64, St
         [username],
         |row| {
             let role_raw: String = row.get(2)?;
-            let role = if role_raw.eq_ignore_ascii_case("user") {
-                "user".to_string()
-            } else {
-                "admin".to_string()
-            };
+            let role = normalize_role(&role_raw).to_string();
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,
@@ -97,7 +107,7 @@ fn lookup_user_record(db: &crate::db::DbPool, username: &str) -> Option<(i64, St
 
 fn count_admins(conn: &rusqlite::Connection) -> Result<i64, String> {
     conn.query_row(
-        "SELECT COUNT(*) FROM users WHERE LOWER(role) = 'admin'",
+        "SELECT COUNT(*) FROM users WHERE LOWER(role) IN ('admin', 'superadmin')",
         [],
         |row| row.get(0),
     )
@@ -219,7 +229,7 @@ pub fn reset_admin_user(
     tx.execute("DELETE FROM users", [])
         .map_err(|e| e.to_string())?;
     tx.execute(
-        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'admin', 1, ?3)",
+        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'superadmin', 1, ?3)",
         rusqlite::params![username, hash, now],
     )
     .map_err(|e| e.to_string())?;
@@ -264,7 +274,7 @@ pub fn bootstrap_admin_user(state: &AppState) {
         return;
     };
     match conn.execute(
-        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'admin', 1, ?3)",
+        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'superadmin', 1, ?3)",
         rusqlite::params![username, hash, now],
     ) {
         Ok(_) => {
@@ -291,7 +301,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
         }
         None => (false, None, None, false),
     };
-    let is_admin = role.as_deref() == Some("admin");
+    let is_admin = role.as_deref().map(is_admin_role).unwrap_or(false);
 
     Json(AuthStatus {
         initialized,
@@ -381,7 +391,7 @@ pub async fn setup(
             }
         };
         if let Err(e) = conn.execute(
-            "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'admin', 0, ?3)",
+            "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'superadmin', 0, ?3)",
             rusqlite::params![username, hash, now],
         ) {
             return (
@@ -603,11 +613,7 @@ pub async fn list_users(State(state): State<AppState>) -> Response {
     let users: Vec<UserInfo> = stmt
         .query_map([], |row| {
             let role_raw: String = row.get(2)?;
-            let role = if role_raw.eq_ignore_ascii_case("user") {
-                "user".to_string()
-            } else {
-                "admin".to_string()
-            };
+            let role = normalize_role(&role_raw).to_string();
             Ok(UserInfo {
                 id: row.get(0)?,
                 username: row.get(1)?,
@@ -723,22 +729,14 @@ pub async fn create_user(
 
 pub async fn update_user(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Path(id): Path<i64>,
     Json(payload): Json<UpdateUserPayload>,
 ) -> Response {
-    let new_role = match payload.role.as_deref() {
-        Some(r) => match validate_role(r) {
-            Ok(valid) => Some(valid),
-            Err(msg) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({ "error": msg })),
-                )
-                    .into_response();
-            }
-        },
-        None => None,
-    };
+    let caller_role = extract_token_from_headers(&headers)
+        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
+        .and_then(|c| lookup_user_record(&state.db, &c.sub))
+        .map(|(_, _, role, _)| role);
 
     let new_hash = match payload.password.as_deref().filter(|p| !p.is_empty()) {
         Some(pwd) => {
@@ -797,14 +795,51 @@ pub async fn update_user(
         )
             .into_response();
     };
-    let current_role = if current_role_raw.eq_ignore_ascii_case("user") {
-        "user"
+    let current_role = normalize_role(&current_role_raw);
+
+    if current_role == "superadmin" {
+        if let Some(requested_role) = payload.role.as_deref() {
+            if !requested_role.trim().eq_ignore_ascii_case("superadmin") {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error": "Super administrator role cannot be changed."
+                    })),
+                )
+                    .into_response();
+            }
+        }
+        if caller_role.as_deref() != Some("superadmin") {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "Only the super administrator can modify this account."
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    let new_role = if current_role == "superadmin" {
+        Some("superadmin")
     } else {
-        "admin"
+        match payload.role.as_deref() {
+            Some(r) => match validate_role(r) {
+                Ok(valid) => Some(valid),
+                Err(msg) => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(serde_json::json!({ "error": msg })),
+                    )
+                        .into_response();
+                }
+            },
+            None => None,
+        }
     };
 
     if let Some(target_role) = new_role {
-        if current_role == "admin" && target_role != "admin" {
+        if is_admin_role(current_role) && !is_admin_role(target_role) {
             let admins = count_admins(&conn).unwrap_or(1);
             if admins <= 1 {
                 return (
@@ -888,6 +923,14 @@ pub async fn delete_user(
             .into_response();
     };
 
+    if normalize_role(&target_role) == "superadmin" {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Super administrator account cannot be deleted." })),
+        )
+            .into_response();
+    }
+
     if caller.as_deref() == Some(target_username.to_lowercase().as_str()) {
         return (
             StatusCode::BAD_REQUEST,
@@ -951,7 +994,7 @@ pub async fn require_admin(
         )
             .into_response();
     };
-    if role != "admin" {
+    if !is_admin_role(&role) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({ "error": "Administrator privileges required." })),
@@ -1151,7 +1194,10 @@ mod tests {
     async fn creates_updates_and_protects_last_admin_user() {
         let state = test_state(Some("admin@example.com"), Some("InitialPass12345"));
         bootstrap_admin_user(&state);
-        let admin_id = lookup_user_record(&state.db, "admin@example.com").unwrap().0;
+        let (admin_id, _name, admin_role, _) =
+            lookup_user_record(&state.db, "admin@example.com").unwrap();
+        assert_eq!(admin_role, "superadmin");
+
         let admin_token = create_token("admin@example.com", &state.config.jwt_secret).unwrap();
         let mut admin_headers = HeaderMap::new();
         admin_headers.insert(
@@ -1159,22 +1205,36 @@ mod tests {
             HeaderValue::from_str(&format!("Bearer {admin_token}")).unwrap(),
         );
 
-        // Cannot demote the only admin
-        let demote_last = update_user(
+        // Cannot create another superadmin via API
+        let create_sa = create_user(
             State(state.clone()),
+            Json(CreateUserPayload {
+                username: "other-sa@example.com".to_string(),
+                password: "StrongPassword1".to_string(),
+                role: "superadmin".to_string(),
+                must_change_password: None,
+            }),
+        )
+        .await;
+        assert_eq!(create_sa.status(), StatusCode::BAD_REQUEST);
+
+        // Cannot change superadmin role
+        let demote_sa = update_user(
+            State(state.clone()),
+            admin_headers.clone(),
             Path(admin_id),
             Json(UpdateUserPayload {
-                role: Some("user".to_string()),
+                role: Some("admin".to_string()),
                 password: None,
                 must_change_password: None,
             }),
         )
         .await;
-        assert_eq!(demote_last.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(demote_sa.status(), StatusCode::FORBIDDEN);
 
-        // Cannot delete own account
+        // Cannot delete superadmin account
         let self_del = delete_user(State(state.clone()), admin_headers.clone(), Path(admin_id)).await;
-        assert_eq!(self_del.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(self_del.status(), StatusCode::FORBIDDEN);
 
         // Create a standard user
         let created = create_user(
@@ -1204,9 +1264,10 @@ mod tests {
 
         let viewer_id = lookup_user_record(&state.db, "viewer@example.com").unwrap().0;
 
-        // Promote viewer to admin, then demote back to user
+        // Promote viewer to admin
         let promoted = update_user(
             State(state.clone()),
+            admin_headers.clone(),
             Path(viewer_id),
             Json(UpdateUserPayload {
                 role: Some("admin".to_string()),
@@ -1221,8 +1282,33 @@ mod tests {
             "admin"
         );
 
+        // Regular admin cannot delete or reset superadmin password
+        let viewer_token = create_token("viewer@example.com", &state.config.jwt_secret).unwrap();
+        let mut viewer_headers = HeaderMap::new();
+        viewer_headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {viewer_token}")).unwrap(),
+        );
+        let admin_del_sa =
+            delete_user(State(state.clone()), viewer_headers.clone(), Path(admin_id)).await;
+        assert_eq!(admin_del_sa.status(), StatusCode::FORBIDDEN);
+        let admin_pwd_sa = update_user(
+            State(state.clone()),
+            viewer_headers,
+            Path(admin_id),
+            Json(UpdateUserPayload {
+                role: None,
+                password: Some("HackedPassword1".to_string()),
+                must_change_password: None,
+            }),
+        )
+        .await;
+        assert_eq!(admin_pwd_sa.status(), StatusCode::FORBIDDEN);
+
+        // Superadmin can demote and delete regular admin/user
         let demoted = update_user(
             State(state.clone()),
+            admin_headers.clone(),
             Path(viewer_id),
             Json(UpdateUserPayload {
                 role: Some("user".to_string()),
@@ -1233,7 +1319,6 @@ mod tests {
         .await;
         assert_eq!(demoted.status(), StatusCode::OK);
 
-        // Admin can delete viewer
         let deleted = delete_user(State(state.clone()), admin_headers, Path(viewer_id)).await;
         assert_eq!(deleted.status(), StatusCode::OK);
         assert!(lookup_user_record(&state.db, "viewer@example.com").is_none());

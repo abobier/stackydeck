@@ -90,6 +90,13 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
         "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'",
         [],
     );
+    let _ = conn.execute(
+        "UPDATE users
+         SET role = 'superadmin'
+         WHERE id = (SELECT MIN(id) FROM users WHERE LOWER(role) = 'admin')
+           AND NOT EXISTS (SELECT 1 FROM users WHERE LOWER(role) = 'superadmin')",
+        [],
+    );
 
     Ok(Arc::new(Mutex::new(conn)))
 }

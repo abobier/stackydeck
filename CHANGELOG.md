@@ -2,6 +2,9 @@
 
 All notable changes to VpsDeck are documented in this file.
 
+## [v0.4.2]
+- **Immutable `superadmin` role**: assigns the `superadmin` (Super Administrator) role to the account created during installation, initial setup, or CLI reset (and automatically promotes the initial admin account on existing SQLite databases via an idempotent migration). The `superadmin` account cannot be deleted, cannot have its role changed, cannot be created/assigned via the API, and cannot have its password modified by regular `admin` accounts. Displayed with a locked purple **Super Administrator** badge in Settings and sidebar.
+
 ## [v0.4.1]
 - **Dashboard Icons integration (`homarr-labs/dashboard-icons`)**: automatically resolves app tile icons by name/stack/domain via jsDelivr CDN (`metadata.json` + optimized `.webp`, dark-background `-light` variants when available, zero VPS RAM/CPU/disk overhead), with a live catalog search picker and **Auto (by name)** toggle in the Apps customization modal.
 - **Sidebar grouping & new Apps icon**: separates **Dashboard** and **Apps** from the **Administration** section (Stacks Compose, Containers, Nginx Proxy & SSL) in the left sidebar and replaces `LayoutGrid` with `AppWindow`.

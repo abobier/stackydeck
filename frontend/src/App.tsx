@@ -235,7 +235,8 @@ export default function App() {
     checkAuth();
   }, []);
 
-  const isAdmin = auth?.role === 'admin';
+  const isSuperAdmin = auth?.role === 'superadmin';
+  const isAdmin = auth?.role === 'admin' || isSuperAdmin;
 
   useEffect(() => {
     const handleAuthRequired = () => {
@@ -519,7 +520,11 @@ export default function App() {
             <div className="min-w-0">
               <div className="truncate font-medium text-slate-300">{auth.username}</div>
               <div className="text-[10px] text-slate-500">
-                {isAdmin ? t('settings.roles.admin') : t('settings.roles.user')}
+                {isSuperAdmin
+                  ? t('settings.roles.superadmin')
+                  : isAdmin
+                    ? t('settings.roles.admin')
+                    : t('settings.roles.user')}
               </div>
             </div>
             <div className="flex shrink-0 gap-1.5">

@@ -366,8 +366,11 @@ export const en = {
   'settings.password.subtitle': 'Update the password for your currently signed-in account.',
   'settings.password.saved': 'Your password has been updated.',
   'settings.password.submit': 'Update password',
+  'settings.roles.superadmin': 'Super Administrator',
   'settings.roles.admin': 'Administrator',
   'settings.roles.user': 'User',
+  'settings.users.superadminProtected':
+    'Protected super administrator (immutable role, cannot be deleted)',
   'settings.users.title': 'Users & Roles',
   'settings.users.subtitle':
     'Create accounts and assign roles. Only administrators can manage users, stacks, containers, proxy, settings, and updates.',

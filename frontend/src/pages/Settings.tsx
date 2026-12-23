@@ -5,6 +5,7 @@ import {
   Globe,
   Database,
   Shield,
+  Lock,
   RefreshCw,
   KeyRound,
   ArrowUpCircle,
@@ -81,7 +82,8 @@ export default function Settings({
   onSettingsSaved: () => void;
 }) {
   const { locale, setLocale, t } = useI18n();
-  const isAdmin = role === 'admin';
+  const isSuperAdmin = role === 'superadmin';
+  const isAdmin = role === 'admin' || isSuperAdmin;
 
   // Current user password state (available to all roles)
   const [newPwd, setNewPwd] = useState('');
@@ -382,13 +384,20 @@ export default function Settings({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="truncate font-medium text-slate-200">{username || '—'}</span>
             <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                isAdmin
-                  ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
-                  : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                isSuperAdmin
+                  ? 'bg-violet-500/15 text-violet-300 ring-1 ring-violet-500/30'
+                  : isAdmin
+                    ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                    : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
               }`}
             >
-              {isAdmin ? t('settings.roles.admin') : t('settings.roles.user')}
+              {isSuperAdmin && <Lock className="h-2.5 w-2.5" />}
+              {isSuperAdmin
+                ? t('settings.roles.superadmin')
+                : isAdmin
+                  ? t('settings.roles.admin')
+                  : t('settings.roles.user')}
             </span>
           </div>
         </div>
@@ -495,6 +504,7 @@ export default function Settings({
             {users.map((u) => {
               const isSelf =
                 Boolean(username) && u.username.toLowerCase() === username!.toLowerCase();
+              const targetIsSuperAdmin = u.role === 'superadmin';
               const isResetOpen = resetPwdUserId === u.id;
               return (
                 <div key={u.id} className="space-y-2 p-3 text-xs">
@@ -513,32 +523,48 @@ export default function Settings({
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        disabled={userBusy}
-                        value={u.role}
-                        onChange={(e) => handleUpdateUserRole(u, e.target.value)}
-                        className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
-                      >
-                        <option value="admin">{t('settings.roles.admin')}</option>
-                        <option value="user">{t('settings.roles.user')}</option>
-                      </select>
+                      {targetIsSuperAdmin ? (
+                        <span
+                          title={t('settings.users.superadminProtected')}
+                          className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/15 px-2.5 py-1 text-xs font-medium text-violet-200"
+                        >
+                          <Lock className="h-3 w-3" />
+                          {t('settings.roles.superadmin')}
+                        </span>
+                      ) : (
+                        <select
+                          disabled={userBusy}
+                          value={u.role}
+                          onChange={(e) => handleUpdateUserRole(u, e.target.value)}
+                          className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                        >
+                          <option value="admin">{t('settings.roles.admin')}</option>
+                          <option value="user">{t('settings.roles.user')}</option>
+                        </select>
+                      )}
+                      {(!targetIsSuperAdmin || isSuperAdmin) && !isSelf && (
+                        <button
+                          type="button"
+                          disabled={userBusy}
+                          onClick={() => {
+                            setResetPwdUserId(isResetOpen ? null : u.id);
+                            setResetPwdValue('');
+                          }}
+                          title={t('settings.users.resetPwd')}
+                          className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-50"
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
-                        disabled={userBusy}
-                        onClick={() => {
-                          setResetPwdUserId(isResetOpen ? null : u.id);
-                          setResetPwdValue('');
-                        }}
-                        title={t('settings.users.resetPwd')}
-                        className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-50"
-                      >
-                        <KeyRound className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={userBusy || isSelf}
+                        disabled={userBusy || isSelf || targetIsSuperAdmin}
                         onClick={() => handleDeleteUser(u)}
-                        title={t('common.delete')}
+                        title={
+                          targetIsSuperAdmin
+                            ? t('settings.users.superadminProtected')
+                            : t('common.delete')
+                        }
                         className="rounded-md bg-rose-600/15 p-1.5 text-rose-300 hover:bg-rose-600/25 disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />

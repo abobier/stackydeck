@@ -373,8 +373,11 @@ export const fr: Record<TranslationKey, string> = {
   'settings.password.subtitle': 'Modifiez le mot de passe de votre compte actuellement connecté.',
   'settings.password.saved': 'Votre mot de passe a été mis à jour.',
   'settings.password.submit': 'Mettre à jour le mot de passe',
+  'settings.roles.superadmin': 'Super Administrateur',
   'settings.roles.admin': 'Administrateur',
   'settings.roles.user': 'Utilisateur',
+  'settings.users.superadminProtected':
+    'Super administrateur protégé (rôle fixe, non supprimable)',
   'settings.users.title': 'Utilisateurs & Rôles',
   'settings.users.subtitle':
     'Créez des comptes et attribuez des rôles. Seuls les administrateurs peuvent gérer les utilisateurs, stacks, conteneurs, proxy, paramètres et mises à jour.',
