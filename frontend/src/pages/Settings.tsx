@@ -12,30 +12,84 @@ import {
   FileKey,
   AlertTriangle,
   Plus,
+  Users,
+  Trash2,
+  Eye,
+  EyeOff,
+  UserPlus,
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useI18n } from '../i18n';
-import type { AppSettings, UpdateInfo } from '../types';
+import type { AppSettings, UpdateInfo, UserAccount } from '../types';
+
+function SecretInput({
+  value,
+  onChange,
+  placeholder,
+  required = true,
+  autoComplete = 'new-password',
+}: {
+  value: string;
+  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  placeholder?: string;
+  required?: boolean;
+  autoComplete?: string;
+}) {
+  const { t } = useI18n();
+  const [visible, setVisible] = useState(false);
+  const label = visible ? t('shell.auth.hidePassword') : t('shell.auth.showPassword');
+  return (
+    <div className="relative">
+      <input
+        required={required}
+        type={visible ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        placeholder={placeholder}
+        value={value}
+        onChange={onChange}
+        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 pr-10 text-sm text-white focus:border-sky-500 focus:outline-none"
+      />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        aria-label={label}
+        title={label}
+        className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-slate-200"
+      >
+        {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
 
 export default function Settings({
   username,
+  role,
   updateInfo,
   checkingUpdate,
   onCheckUpdate,
   onOpenUpdateModal,
-  onOpenPwdModal,
   onSettingsSaved,
 }: {
   username: string | null;
+  role: string;
   updateInfo: UpdateInfo | null;
   checkingUpdate: boolean;
   onCheckUpdate: (force: boolean) => void;
   onOpenUpdateModal: () => void;
-  onOpenPwdModal: () => void;
   onSettingsSaved: () => void;
 }) {
   const { locale, setLocale, t } = useI18n();
+  const isAdmin = role === 'admin';
+
+  // Current user password state (available to all roles)
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const [pwdFeedback, setPwdFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Admin settings state
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [serverName, setServerName] = useState('');
   const [baseDomain, setBaseDomain] = useState('');
@@ -47,6 +101,19 @@ export default function Settings({
   const [globalEnv, setGlobalEnv] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Admin user management state
+  const [users, setUsers] = useState<UserAccount[]>([]);
+  const [usersFeedback, setUsersFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [newUsername, setNewUsername] = useState('');
+  const [newUserPwd, setNewUserPwd] = useState('');
+  const [newUserRole, setNewUserRole] = useState<'user' | 'admin'>('user');
+  const [newUserForceChange, setNewUserForceChange] = useState(false);
+  const [userBusy, setUserBusy] = useState(false);
+  const [resetPwdUserId, setResetPwdUserId] = useState<number | null>(null);
+  const [resetPwdValue, setResetPwdValue] = useState('');
 
   const loadSettings = async () => {
     try {
@@ -65,9 +132,150 @@ export default function Settings({
     }
   };
 
+  const loadUsers = async () => {
+    try {
+      const list = await apiRequest<UserAccount[]>('/api/users');
+      setUsers(list);
+    } catch (e: any) {
+      setUsersFeedback({ type: 'err', text: e.message });
+    }
+  };
+
   useEffect(() => {
-    loadSettings();
-  }, []);
+    if (isAdmin) {
+      loadSettings();
+      loadUsers();
+    }
+  }, [isAdmin]);
+
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdFeedback(null);
+    if (newPwd.length < 8) {
+      setPwdFeedback({ type: 'err', text: t('shell.auth.passwordTooShort') });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdFeedback({ type: 'err', text: t('shell.auth.passwordMismatch') });
+      return;
+    }
+    setPwdBusy(true);
+    try {
+      await apiRequest('/api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({ new_password: newPwd, confirm_password: confirmPwd }),
+      });
+      setNewPwd('');
+      setConfirmPwd('');
+      setPwdFeedback({ type: 'ok', text: t('settings.password.saved') });
+      onSettingsSaved();
+    } catch (err: any) {
+      setPwdFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setPwdBusy(false);
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUsersFeedback(null);
+    if (newUserPwd.length < 8) {
+      setUsersFeedback({ type: 'err', text: t('shell.auth.passwordTooShort') });
+      return;
+    }
+    setUserBusy(true);
+    try {
+      const created = await apiRequest<UserAccount>('/api/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          username: newUsername.trim(),
+          password: newUserPwd,
+          role: newUserRole,
+          must_change_password: newUserForceChange,
+        }),
+      });
+      setNewUsername('');
+      setNewUserPwd('');
+      setNewUserRole('user');
+      setNewUserForceChange(false);
+      setUsersFeedback({
+        type: 'ok',
+        text: t('settings.users.created', { username: created.username }),
+      });
+      await loadUsers();
+    } catch (err: any) {
+      setUsersFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setUserBusy(false);
+    }
+  };
+
+  const handleUpdateUserRole = async (u: UserAccount, targetRole: string) => {
+    setUsersFeedback(null);
+    setUserBusy(true);
+    try {
+      const updated = await apiRequest<UserAccount>(`/api/users/${u.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ role: targetRole }),
+      });
+      setUsersFeedback({
+        type: 'ok',
+        text: t('settings.users.updated', { username: updated.username }),
+      });
+      await loadUsers();
+      if (username && u.username.toLowerCase() === username.toLowerCase()) {
+        onSettingsSaved();
+      }
+    } catch (err: any) {
+      setUsersFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setUserBusy(false);
+    }
+  };
+
+  const handleResetUserPassword = async (u: UserAccount) => {
+    setUsersFeedback(null);
+    if (resetPwdValue.length < 8) {
+      setUsersFeedback({ type: 'err', text: t('shell.auth.passwordTooShort') });
+      return;
+    }
+    setUserBusy(true);
+    try {
+      await apiRequest<UserAccount>(`/api/users/${u.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ password: resetPwdValue, must_change_password: true }),
+      });
+      setResetPwdUserId(null);
+      setResetPwdValue('');
+      setUsersFeedback({
+        type: 'ok',
+        text: t('settings.users.pwdResetDone', { username: u.username }),
+      });
+      await loadUsers();
+    } catch (err: any) {
+      setUsersFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setUserBusy(false);
+    }
+  };
+
+  const handleDeleteUser = async (u: UserAccount) => {
+    if (!window.confirm(t('settings.users.confirmDelete', { username: u.username }))) return;
+    setUsersFeedback(null);
+    setUserBusy(true);
+    try {
+      await apiRequest(`/api/users/${u.id}`, { method: 'DELETE' });
+      setUsersFeedback({
+        type: 'ok',
+        text: t('settings.users.deleted', { username: u.username }),
+      });
+      await loadUsers();
+    } catch (err: any) {
+      setUsersFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setUserBusy(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -154,10 +362,290 @@ export default function Settings({
           <SettingsIcon className="h-5 w-5 text-sky-400" />
           {t('settings.title')}
         </h2>
-        <p className="text-xs text-slate-400">{t('settings.subtitle')}</p>
+        <p className="text-xs text-slate-400">
+          {isAdmin ? t('settings.subtitle') : t('settings.subtitleUser')}
+        </p>
       </div>
 
-      {feedback && (
+      {/* My Account & Password (available to all users) */}
+      <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <KeyRound className="h-4 w-4 text-amber-400" />
+              {t('settings.password.title')}
+            </h3>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              {t('settings.password.subtitle')}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="truncate font-medium text-slate-200">{username || '—'}</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                isAdmin
+                  ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30'
+                  : 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
+              }`}
+            >
+              {isAdmin ? t('settings.roles.admin') : t('settings.roles.user')}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+          <span className="text-slate-300">{t('settings.account.language')}</span>
+          <div className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 font-semibold">
+            <button
+              type="button"
+              onClick={() => setLocale('en')}
+              className={`rounded px-2.5 py-1 transition ${
+                locale === 'en'
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale('fr')}
+              className={`rounded px-2.5 py-1 transition ${
+                locale === 'fr'
+                  ? 'bg-sky-500/25 text-sky-300'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Français
+            </button>
+          </div>
+        </div>
+
+        {pwdFeedback && (
+          <div
+            className={`rounded-lg border p-2.5 text-xs ${
+              pwdFeedback.type === 'ok'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+            }`}
+          >
+            {pwdFeedback.text}
+          </div>
+        )}
+
+        <form onSubmit={handlePasswordSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:items-end">
+          <div>
+            <label className="mb-1 block text-xs text-slate-300">
+              {t('shell.auth.newPassword')}
+            </label>
+            <SecretInput
+              value={newPwd}
+              onChange={(e) => setNewPwd(e.target.value)}
+              placeholder={t('shell.auth.newPassword')}
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs text-slate-300">
+              {t('shell.auth.confirmPassword')}
+            </label>
+            <SecretInput
+              value={confirmPwd}
+              onChange={(e) => setConfirmPwd(e.target.value)}
+              placeholder={t('shell.auth.confirmPassword')}
+            />
+          </div>
+          <div>
+            <button
+              type="submit"
+              disabled={pwdBusy}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+            >
+              <KeyRound className="h-4 w-4" />
+              {t('settings.password.submit')}
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Admin-only: Users & Roles Management */}
+      {isAdmin && (
+        <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Users className="h-4 w-4 text-sky-400" />
+              {t('settings.users.title')}
+            </h3>
+            <p className="mt-0.5 text-[11px] text-slate-400">{t('settings.users.subtitle')}</p>
+          </div>
+
+          {usersFeedback && (
+            <div
+              className={`rounded-lg border p-2.5 text-xs ${
+                usersFeedback.type === 'ok'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+              }`}
+            >
+              {usersFeedback.text}
+            </div>
+          )}
+
+          {/* Existing users list */}
+          <div className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/50">
+            {users.map((u) => {
+              const isSelf =
+                Boolean(username) && u.username.toLowerCase() === username!.toLowerCase();
+              const isResetOpen = resetPwdUserId === u.id;
+              return (
+                <div key={u.id} className="space-y-2 p-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <span className="truncate font-medium text-white">{u.username}</span>
+                      {isSelf && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                          {t('settings.users.youBadge')}
+                        </span>
+                      )}
+                      {u.must_change_password && (
+                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                          {t('settings.users.mustChangeBadge')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        disabled={userBusy}
+                        value={u.role}
+                        onChange={(e) => handleUpdateUserRole(u, e.target.value)}
+                        className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-white focus:border-sky-500 focus:outline-none disabled:opacity-50"
+                      >
+                        <option value="admin">{t('settings.roles.admin')}</option>
+                        <option value="user">{t('settings.roles.user')}</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={userBusy}
+                        onClick={() => {
+                          setResetPwdUserId(isResetOpen ? null : u.id);
+                          setResetPwdValue('');
+                        }}
+                        title={t('settings.users.resetPwd')}
+                        className="rounded-md border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={userBusy || isSelf}
+                        onClick={() => handleDeleteUser(u)}
+                        title={t('common.delete')}
+                        className="rounded-md bg-rose-600/15 p-1.5 text-rose-300 hover:bg-rose-600/25 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  {isResetOpen && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <div className="min-w-[200px] flex-1">
+                        <SecretInput
+                          value={resetPwdValue}
+                          onChange={(e) => setResetPwdValue(e.target.value)}
+                          placeholder={t('settings.users.resetPwdPrompt')}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={userBusy}
+                        onClick={() => handleResetUserPassword(u)}
+                        className="rounded-lg bg-amber-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+                      >
+                        {t('common.save')}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Add new user form */}
+          <form
+            onSubmit={handleCreateUser}
+            className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-3"
+          >
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+              <UserPlus className="h-3.5 w-3.5 text-emerald-400" />
+              {t('settings.users.addUser')}
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t('settings.users.usernameLabel')}
+                </label>
+                <input
+                  required
+                  value={newUsername}
+                  onChange={(e) => setNewUsername(e.target.value)}
+                  placeholder={t('settings.users.usernamePlaceholder')}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t('settings.users.passwordLabel')}
+                </label>
+                <SecretInput
+                  value={newUserPwd}
+                  onChange={(e) => setNewUserPwd(e.target.value)}
+                  placeholder={t('settings.users.passwordLabel')}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t('settings.users.roleLabel')}
+                </label>
+                <select
+                  value={newUserRole}
+                  onChange={(e) => setNewUserRole(e.target.value as 'user' | 'admin')}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="user">{t('settings.roles.user')}</option>
+                  <option value="admin">{t('settings.roles.admin')}</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={newUserForceChange}
+                    onChange={(e) => setNewUserForceChange(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-950"
+                  />
+                  {t('settings.users.forceChange')}
+                </label>
+                <p>
+                  {newUserRole === 'admin'
+                    ? t('settings.users.roleAdminHint')
+                    : t('settings.users.roleUserHint')}
+                </p>
+              </div>
+              <button
+                type="submit"
+                disabled={userBusy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('settings.users.addUser')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {isAdmin && feedback && (
         <div
           className={`rounded-xl border p-3 text-xs ${
             feedback.type === 'ok'
@@ -169,6 +657,7 @@ export default function Settings({
         </div>
       )}
 
+      {isAdmin && (
       <form onSubmit={handleSave} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Server & Identity */}
@@ -268,52 +757,12 @@ export default function Settings({
             </div>
           </div>
 
-          {/* Interface, Security & Updates */}
+          {/* Updates */}
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
               <Shield className="h-4 w-4 text-amber-400" />
-              {t('settings.account.title')}
+              {t('settings.account.updates')}
             </h3>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
-              <span className="text-slate-300">{t('settings.account.language')}</span>
-              <div className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 font-semibold">
-                <button
-                  type="button"
-                  onClick={() => setLocale('en')}
-                  className={`rounded px-2.5 py-1 transition ${
-                    locale === 'en'
-                      ? 'bg-sky-500/25 text-sky-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  English
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLocale('fr')}
-                  className={`rounded px-2.5 py-1 transition ${
-                    locale === 'fr'
-                      ? 'bg-sky-500/25 text-sky-300'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  Français
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
-              <span className="truncate font-medium text-slate-300">{username || '—'}</span>
-              <button
-                type="button"
-                onClick={onOpenPwdModal}
-                className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:bg-slate-700"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                {t('shell.auth.changePassword')}
-              </button>
-            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
               <div className="flex items-center gap-2">
@@ -546,6 +995,7 @@ export default function Settings({
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 }

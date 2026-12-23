@@ -253,7 +253,7 @@ fn load_host_by_id(state: &AppState, id: i64) -> Result<Option<ProxyHost>, Strin
     .map_err(|e| e.to_string())
 }
 
-fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
+pub fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(

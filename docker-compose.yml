@@ -32,6 +32,9 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${VPSDECK_STACKS_DIR:-/opt/stacks}:${VPSDECK_STACKS_DIR:-/opt/stacks}
+      - /var/log:/host/var/log:ro
+      - /var/lib/fail2ban:/host/var/lib/fail2ban:ro
+      - /etc/ufw:/host/etc/ufw:ro
       - vpsdeck_data:/data
       - nginx_conf:/etc/nginx/conf.d
       - certbot_conf:/etc/letsencrypt:ro

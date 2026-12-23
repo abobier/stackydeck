@@ -9,6 +9,10 @@ import {
   Box,
   Clock,
   Shield,
+  ShieldAlert,
+  Flame,
+  RefreshCw,
+  X,
 } from 'lucide-react';
 import {
   Area,
@@ -21,7 +25,7 @@ import {
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
 import { useI18n } from '../i18n';
-import type { ContainerInfo, MetricsPoint, MetricsSnapshot } from '../types';
+import type { ContainerInfo, MetricsPoint, MetricsSnapshot, SecurityStats } from '../types';
 
 export default function Dashboard() {
   const { locale, t } = useI18n();
@@ -29,6 +33,24 @@ export default function Dashboard() {
   const [history, setHistory] = useState<MetricsPoint[]>([]);
   const [minutes, setMinutes] = useState(60);
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
+  const [security, setSecurity] = useState<SecurityStats | null>(null);
+  const [refreshingSec, setRefreshingSec] = useState(false);
+  const [mountHintDismissed, setMountHintDismissed] = useState(false);
+
+  const loadSecurity = async (force = false) => {
+    setRefreshingSec(true);
+    try {
+      const data = await apiRequest<SecurityStats>(
+        `/api/security/stats${force ? '?force=true' : ''}`,
+        { cache: 'no-store' }
+      );
+      setSecurity(data);
+    } catch {
+      // ignore optional host stats errors
+    } finally {
+      setRefreshingSec(false);
+    }
+  };
 
   const ranges = [
     { label: t('dashboard.range.15m'), minutes: 15 },
@@ -83,6 +105,16 @@ export default function Dashboard() {
       .then(setHistory)
       .catch(() => {});
   }, [minutes]);
+
+  useEffect(() => {
+    loadSecurity(false);
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        loadSecurity(false);
+      }
+    }, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   const memPct =
     live && live.mem_total_bytes > 0
@@ -381,6 +413,316 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* Security & Intrusions (Fail2ban & Firewall) */}
+      {security && (security.fail2ban.available || security.firewall.available) ? (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-400">
+              <ShieldAlert className="h-4 w-4 text-rose-400" />
+              {t('dashboard.security.title')}
+            </h3>
+            <button
+              type="button"
+              disabled={refreshingSec}
+              onClick={() => loadSecurity(true)}
+              title={t('dashboard.security.refresh')}
+              aria-label={t('dashboard.security.refresh')}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshingSec ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
+
+          <div
+            className={`grid grid-cols-1 gap-4 ${
+              security.fail2ban.available && security.firewall.available ? 'lg:grid-cols-2' : ''
+            }`}
+          >
+            {security.fail2ban.available && (
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <ShieldAlert className="h-4 w-4 text-rose-400" />
+                    {t('dashboard.security.f2b.title')}
+                  </h4>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                      security.fail2ban.running
+                        ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {security.fail2ban.running
+                      ? t('dashboard.security.active')
+                      : t('dashboard.security.inactive')}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">
+                      {t('dashboard.security.f2b.currentlyBanned')}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-rose-400">
+                      {security.fail2ban.currently_banned}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">
+                      {t('dashboard.security.f2b.bans24h')}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-amber-300">
+                      {security.fail2ban.bans_24h}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">
+                      {t('dashboard.security.f2b.failed24h')}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-sky-300">
+                      {security.fail2ban.failed_24h}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">
+                      {t('dashboard.security.f2b.totalBanned')}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-slate-200">
+                      {security.fail2ban.total_banned}
+                    </div>
+                  </div>
+                </div>
+
+                {security.fail2ban.jails.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                      {t('dashboard.security.f2b.jails')}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {security.fail2ban.jails.map((j) => (
+                        <span
+                          key={j.name}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200"
+                        >
+                          <span>{j.name}</span>
+                          <span className="text-rose-400">{j.currently_banned}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                    {t('dashboard.security.f2b.recentBans')}
+                  </div>
+                  {security.fail2ban.recent_bans.length === 0 ? (
+                    <p className="text-xs text-slate-500">{t('dashboard.security.f2b.noRecent')}</p>
+                  ) : (
+                    <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-slate-950/50 text-xs">
+                      {security.fail2ban.recent_bans.slice(0, 6).map((ev, idx) => (
+                        <div
+                          key={`${ev.ip}-${ev.ts}-${idx}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5"
+                        >
+                          <div className="flex items-center gap-2 font-mono">
+                            <span className="text-rose-300">{ev.ip}</span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                              {ev.jail}
+                            </span>
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-500">{ev.ts}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {security.firewall.available && (
+              <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <Flame className="h-4 w-4 text-amber-400" />
+                    {t('dashboard.security.fw.title')}
+                  </h4>
+                  <div className="flex items-center gap-1.5">
+                    {security.firewall.log_level && (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                        {t('dashboard.security.fw.logLevel', {
+                          level: security.firewall.log_level,
+                        })}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        security.firewall.enabled
+                          ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/30'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {security.firewall.enabled
+                        ? t('dashboard.security.active')
+                        : t('dashboard.security.inactive')}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">
+                      {t('dashboard.security.fw.rulesCount')}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-emerald-400">
+                      {security.firewall.rules_count}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">
+                      {t('dashboard.security.fw.blocked24h')}
+                    </div>
+                    <div className="mt-1 font-mono text-lg font-bold text-amber-300">
+                      {security.firewall.logs_available ? security.firewall.blocked_24h : '—'}
+                    </div>
+                  </div>
+                </div>
+
+                {security.firewall.rules.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                      {t('dashboard.security.fw.rules')}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {security.firewall.rules.slice(0, 12).map((r, idx) => (
+                        <span
+                          key={`${r.action}-${r.proto}-${r.port}-${r.source}-${idx}`}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-200"
+                        >
+                          <span
+                            className={
+                              r.action === 'ALLOW'
+                                ? 'text-emerald-400'
+                                : r.action === 'LIMIT'
+                                  ? 'text-amber-400'
+                                  : 'text-rose-400'
+                            }
+                          >
+                            {r.action}
+                          </span>
+                          <span>
+                            {r.port}/{r.proto}
+                          </span>
+                          {r.comment && <span className="text-slate-400">· {r.comment}</span>}
+                          <span className="text-slate-500">
+                            {r.ipv4 && r.ipv6 ? 'v4/v6' : r.ipv6 ? 'v6' : 'v4'}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {!security.firewall.logs_available ? (
+                  <p className="rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-2 text-[11px] text-slate-400">
+                    {t('dashboard.security.fw.noLogs')}
+                  </p>
+                ) : security.firewall.blocked_sample === 0 ? (
+                  <p className="text-xs text-slate-500">{t('dashboard.security.fw.noBlocks')}</p>
+                ) : (
+                  <>
+                    {(security.firewall.top_ports.length > 0 ||
+                      security.firewall.top_ips.length > 0) && (
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {security.firewall.top_ports.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                              {t('dashboard.security.fw.topPorts')}
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {security.firewall.top_ports.map((p) => (
+                                <span
+                                  key={p.port}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-slate-200"
+                                >
+                                  <span>{p.port}</span>
+                                  <span className="text-amber-300">{p.count}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        {security.firewall.top_ips.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                              {t('dashboard.security.fw.topIps')}
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              {security.firewall.top_ips.slice(0, 4).map((ip) => (
+                                <span
+                                  key={ip.ip}
+                                  className="inline-flex items-center gap-1 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-slate-200"
+                                >
+                                  <span className="text-rose-300">{ip.ip}</span>
+                                  <span className="text-slate-400">{ip.count}</span>
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {security.firewall.recent_blocks.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                          {t('dashboard.security.fw.recentBlocks')}
+                        </div>
+                        <div className="divide-y divide-slate-800/70 rounded-lg border border-slate-800 bg-slate-950/50 text-xs">
+                          {security.firewall.recent_blocks.slice(0, 5).map((b, idx) => (
+                            <div
+                              key={`${b.src_ip}-${b.dst_port}-${b.ts}-${idx}`}
+                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5"
+                            >
+                              <div className="flex items-center gap-2 font-mono">
+                                <span className="text-rose-300">{b.src_ip}</span>
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                  {b.dst_port}/{b.proto}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-500">{b.ts}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        security &&
+        !security.mounts_ready &&
+        !mountHintDismissed && (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-400">
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 shrink-0 text-sky-400" />
+              <span>{t('dashboard.security.mountHint')}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMountHintDismissed(true)}
+              aria-label={t('common.close')}
+              className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )
+      )}
 
       {/* Active user containers snapshot */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">

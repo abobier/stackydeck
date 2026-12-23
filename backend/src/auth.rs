@@ -4,7 +4,7 @@ use argon2::{
     Argon2,
 };
 use axum::{
-    extract::{Request, State},
+    extract::{Path, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -30,11 +30,78 @@ pub struct AuthStatus {
     pub initialized: bool,
     pub authenticated: bool,
     pub username: Option<String>,
+    pub role: Option<String>,
     pub must_change_password: bool,
     pub default_username: Option<String>,
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UserInfo {
+    pub id: i64,
+    pub username: String,
+    pub role: String,
+    pub must_change_password: bool,
+    pub created_at: i64,
+}
+
+#[derive(Deserialize)]
+pub struct CreateUserPayload {
+    pub username: String,
+    pub password: String,
+    pub role: String,
+    pub must_change_password: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub struct UpdateUserPayload {
+    pub role: Option<String>,
+    pub password: Option<String>,
+    pub must_change_password: Option<bool>,
+}
+
+fn validate_role(role: &str) -> Result<&'static str, &'static str> {
+    match role.trim().to_lowercase().as_str() {
+        "admin" => Ok("admin"),
+        "user" => Ok("user"),
+        _ => Err("Role must be 'admin' or 'user'."),
+    }
+}
+
+fn lookup_user_record(db: &crate::db::DbPool, username: &str) -> Option<(i64, String, String, bool)> {
+    let conn = db.lock().ok()?;
+    conn.query_row(
+        "SELECT id, username, role, must_change_password FROM users WHERE LOWER(username) = LOWER(?1)",
+        [username],
+        |row| {
+            let role_raw: String = row.get(2)?;
+            let role = if role_raw.eq_ignore_ascii_case("user") {
+                "user".to_string()
+            } else {
+                "admin".to_string()
+            };
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                role,
+                row.get::<_, i64>(3)? != 0,
+            ))
+        },
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+fn count_admins(conn: &rusqlite::Connection) -> Result<i64, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM users WHERE LOWER(role) = 'admin'",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -152,7 +219,7 @@ pub fn reset_admin_user(
     tx.execute("DELETE FROM users", [])
         .map_err(|e| e.to_string())?;
     tx.execute(
-        "INSERT INTO users (username, password_hash, must_change_password, created_at) VALUES (?1, ?2, 1, ?3)",
+        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'admin', 1, ?3)",
         rusqlite::params![username, hash, now],
     )
     .map_err(|e| e.to_string())?;
@@ -197,7 +264,7 @@ pub fn bootstrap_admin_user(state: &AppState) {
         return;
     };
     match conn.execute(
-        "INSERT INTO users (username, password_hash, must_change_password, created_at) VALUES (?1, ?2, 1, ?3)",
+        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'admin', 1, ?3)",
         rusqlite::params![username, hash, now],
     ) {
         Ok(_) => {
@@ -214,34 +281,39 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
     let claims = extract_token_from_headers(&headers)
         .and_then(|t| verify_token(&t, &state.config.jwt_secret));
 
-    let must_change_password = match &claims {
-        Some(c) => state
-            .db
-            .lock()
-            .ok()
-            .and_then(|conn| {
-                conn.query_row(
-                    "SELECT must_change_password FROM users WHERE LOWER(username) = LOWER(?1)",
-                    [&c.sub],
-                    |row| row.get::<_, i64>(0),
-                )
-                .optional()
-                .ok()
-                .flatten()
-            })
-            .map(|v| v != 0)
-            .unwrap_or(false),
-        None => false,
+    let user_record = claims
+        .as_ref()
+        .and_then(|c| lookup_user_record(&state.db, &c.sub));
+
+    let (authenticated, username, role, must_change_password) = match user_record {
+        Some((_id, canonical, role, must_change)) => {
+            (true, Some(canonical), Some(role), must_change)
+        }
+        None => (false, None, None, false),
     };
+    let is_admin = role.as_deref() == Some("admin");
 
     Json(AuthStatus {
         initialized,
-        authenticated: claims.is_some(),
-        username: claims.map(|c| c.sub),
+        authenticated,
+        username,
+        role,
         must_change_password,
-        default_username: state.config.admin_email.clone(),
-        base_domain: crate::settings::effective_base_domain(&state),
-        ssl_email: crate::settings::effective_ssl_email(&state),
+        default_username: if !authenticated || is_admin {
+            state.config.admin_email.clone()
+        } else {
+            None
+        },
+        base_domain: if is_admin {
+            crate::settings::effective_base_domain(&state)
+        } else {
+            None
+        },
+        ssl_email: if is_admin {
+            crate::settings::effective_ssl_email(&state)
+        } else {
+            None
+        },
         version: state.config.app_version.clone(),
     })
 }
@@ -309,7 +381,7 @@ pub async fn setup(
             }
         };
         if let Err(e) = conn.execute(
-            "INSERT INTO users (username, password_hash, must_change_password, created_at) VALUES (?1, ?2, 0, ?3)",
+            "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'admin', 0, ?3)",
             rusqlite::params![username, hash, now],
         ) {
             return (
@@ -505,6 +577,344 @@ pub async fn change_password(
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
+pub async fn list_users(State(state): State<AppState>) -> Response {
+    let conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let mut stmt = match conn.prepare(
+        "SELECT id, username, role, must_change_password, created_at FROM users ORDER BY id ASC",
+    ) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let users: Vec<UserInfo> = stmt
+        .query_map([], |row| {
+            let role_raw: String = row.get(2)?;
+            let role = if role_raw.eq_ignore_ascii_case("user") {
+                "user".to_string()
+            } else {
+                "admin".to_string()
+            };
+            Ok(UserInfo {
+                id: row.get(0)?,
+                username: row.get(1)?,
+                role,
+                must_change_password: row.get::<_, i64>(3)? != 0,
+                created_at: row.get(4)?,
+            })
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default();
+
+    Json(users).into_response()
+}
+
+pub async fn create_user(
+    State(state): State<AppState>,
+    Json(payload): Json<CreateUserPayload>,
+) -> Response {
+    let username = payload.username.trim().to_string();
+    if username.len() < 3
+        || username.len() > 128
+        || username.chars().any(|c| c.is_control())
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Username must be between 3 and 128 characters." })),
+        )
+            .into_response();
+    }
+    if payload.password.len() < 8 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Password must be at least 8 characters long." })),
+        )
+            .into_response();
+    }
+    let role = match validate_role(&payload.role) {
+        Ok(r) => r,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    let hash = match hash_password(&payload.password) {
+        Ok(h) => h,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    };
+
+    let must_change = payload.must_change_password.unwrap_or(false);
+    let now = Utc::now().timestamp();
+    let conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let duplicate: bool = conn
+        .query_row(
+            "SELECT 1 FROM users WHERE LOWER(username) = LOWER(?1)",
+            [&username],
+            |_| Ok(()),
+        )
+        .optional()
+        .unwrap_or(None)
+        .is_some();
+    if duplicate {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": "A user with this username already exists." })),
+        )
+            .into_response();
+    }
+
+    if let Err(e) = conn.execute(
+        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![username, hash, role, if must_change { 1 } else { 0 }, now],
+    ) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response();
+    }
+    let id = conn.last_insert_rowid();
+
+    (
+        StatusCode::CREATED,
+        Json(UserInfo {
+            id,
+            username,
+            role: role.to_string(),
+            must_change_password: must_change,
+            created_at: now,
+        }),
+    )
+        .into_response()
+}
+
+pub async fn update_user(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpdateUserPayload>,
+) -> Response {
+    let new_role = match payload.role.as_deref() {
+        Some(r) => match validate_role(r) {
+            Ok(valid) => Some(valid),
+            Err(msg) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": msg })),
+                )
+                    .into_response();
+            }
+        },
+        None => None,
+    };
+
+    let new_hash = match payload.password.as_deref().filter(|p| !p.is_empty()) {
+        Some(pwd) => {
+            if pwd.len() < 8 {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": "Password must be at least 8 characters long." })),
+                )
+                    .into_response();
+            }
+            match hash_password(pwd) {
+                Ok(h) => Some(h),
+                Err(e) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e })),
+                    )
+                        .into_response();
+                }
+            }
+        }
+        None => None,
+    };
+
+    let conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let existing: Option<(String, String, bool, i64)> = conn
+        .query_row(
+            "SELECT username, role, must_change_password, created_at FROM users WHERE id = ?1",
+            [id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                    row.get::<_, i64>(3)?,
+                ))
+            },
+        )
+        .optional()
+        .unwrap_or(None);
+
+    let Some((username, current_role_raw, current_must_change, created_at)) = existing else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "User not found." })),
+        )
+            .into_response();
+    };
+    let current_role = if current_role_raw.eq_ignore_ascii_case("user") {
+        "user"
+    } else {
+        "admin"
+    };
+
+    if let Some(target_role) = new_role {
+        if current_role == "admin" && target_role != "admin" {
+            let admins = count_admins(&conn).unwrap_or(1);
+            if admins <= 1 {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": "Cannot demote the last remaining administrator."
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    let final_role = new_role.unwrap_or(current_role);
+    let final_must_change = payload.must_change_password.unwrap_or(current_must_change);
+
+    let res = if let Some(hash) = new_hash {
+        conn.execute(
+            "UPDATE users SET role = ?1, must_change_password = ?2, password_hash = ?3 WHERE id = ?4",
+            rusqlite::params![final_role, if final_must_change { 1 } else { 0 }, hash, id],
+        )
+    } else {
+        conn.execute(
+            "UPDATE users SET role = ?1, must_change_password = ?2 WHERE id = ?3",
+            rusqlite::params![final_role, if final_must_change { 1 } else { 0 }, id],
+        )
+    };
+
+    if let Err(e) = res {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response();
+    }
+
+    Json(UserInfo {
+        id,
+        username,
+        role: final_role.to_string(),
+        must_change_password: final_must_change,
+        created_at,
+    })
+    .into_response()
+}
+
+pub async fn delete_user(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    let caller = extract_token_from_headers(&headers)
+        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
+        .map(|c| c.sub.to_lowercase());
+
+    let conn = match state.db.lock() {
+        Ok(c) => c,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let existing: Option<(String, String)> = conn
+        .query_row(
+            "SELECT username, role FROM users WHERE id = ?1",
+            [id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .unwrap_or(None);
+
+    let Some((target_username, target_role)) = existing else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "User not found." })),
+        )
+            .into_response();
+    };
+
+    if caller.as_deref() == Some(target_username.to_lowercase().as_str()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "You cannot delete your own account." })),
+        )
+            .into_response();
+    }
+
+    if !target_role.eq_ignore_ascii_case("user") && count_admins(&conn).unwrap_or(1) <= 1 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Cannot delete the last remaining administrator." })),
+        )
+            .into_response();
+    }
+
+    if let Err(e) = conn.execute("DELETE FROM users WHERE id = ?1", [id]) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e.to_string() })),
+        )
+            .into_response();
+    }
+
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
 pub async fn require_auth(
     State(state): State<AppState>,
     req: Request,
@@ -512,12 +922,39 @@ pub async fn require_auth(
 ) -> Response {
     let authorized = extract_token_from_headers(req.headers())
         .and_then(|t| verify_token(&t, &state.config.jwt_secret))
+        .and_then(|c| lookup_user_record(&state.db, &c.sub))
         .is_some();
 
     if !authorized {
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "error": "Authentication required." })),
+        )
+            .into_response();
+    }
+    next.run(req).await
+}
+
+pub async fn require_admin(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let user = extract_token_from_headers(req.headers())
+        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
+        .and_then(|c| lookup_user_record(&state.db, &c.sub));
+
+    let Some((_id, _username, role, _must_change)) = user else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Authentication required." })),
+        )
+            .into_response();
+    };
+    if role != "admin" {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "Administrator privileges required." })),
         )
             .into_response();
     }
@@ -708,5 +1145,97 @@ mod tests {
         };
         assert_eq!(must_change, 0);
         assert!(verify_password("NewStrongPassword1", &hash));
+    }
+
+    #[tokio::test]
+    async fn creates_updates_and_protects_last_admin_user() {
+        let state = test_state(Some("admin@example.com"), Some("InitialPass12345"));
+        bootstrap_admin_user(&state);
+        let admin_id = lookup_user_record(&state.db, "admin@example.com").unwrap().0;
+        let admin_token = create_token("admin@example.com", &state.config.jwt_secret).unwrap();
+        let mut admin_headers = HeaderMap::new();
+        admin_headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {admin_token}")).unwrap(),
+        );
+
+        // Cannot demote the only admin
+        let demote_last = update_user(
+            State(state.clone()),
+            Path(admin_id),
+            Json(UpdateUserPayload {
+                role: Some("user".to_string()),
+                password: None,
+                must_change_password: None,
+            }),
+        )
+        .await;
+        assert_eq!(demote_last.status(), StatusCode::BAD_REQUEST);
+
+        // Cannot delete own account
+        let self_del = delete_user(State(state.clone()), admin_headers.clone(), Path(admin_id)).await;
+        assert_eq!(self_del.status(), StatusCode::BAD_REQUEST);
+
+        // Create a standard user
+        let created = create_user(
+            State(state.clone()),
+            Json(CreateUserPayload {
+                username: "viewer@example.com".to_string(),
+                password: "ViewerPassword1".to_string(),
+                role: "user".to_string(),
+                must_change_password: Some(true),
+            }),
+        )
+        .await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+
+        // Duplicate rejected
+        let dup = create_user(
+            State(state.clone()),
+            Json(CreateUserPayload {
+                username: "VIEWER@example.com".to_string(),
+                password: "ViewerPassword2".to_string(),
+                role: "user".to_string(),
+                must_change_password: None,
+            }),
+        )
+        .await;
+        assert_eq!(dup.status(), StatusCode::CONFLICT);
+
+        let viewer_id = lookup_user_record(&state.db, "viewer@example.com").unwrap().0;
+
+        // Promote viewer to admin, then demote back to user
+        let promoted = update_user(
+            State(state.clone()),
+            Path(viewer_id),
+            Json(UpdateUserPayload {
+                role: Some("admin".to_string()),
+                password: None,
+                must_change_password: None,
+            }),
+        )
+        .await;
+        assert_eq!(promoted.status(), StatusCode::OK);
+        assert_eq!(
+            lookup_user_record(&state.db, "viewer@example.com").unwrap().2,
+            "admin"
+        );
+
+        let demoted = update_user(
+            State(state.clone()),
+            Path(viewer_id),
+            Json(UpdateUserPayload {
+                role: Some("user".to_string()),
+                password: Some("NewViewerPass99".to_string()),
+                must_change_password: Some(false),
+            }),
+        )
+        .await;
+        assert_eq!(demoted.status(), StatusCode::OK);
+
+        // Admin can delete viewer
+        let deleted = delete_user(State(state.clone()), admin_headers, Path(viewer_id)).await;
+        assert_eq!(deleted.status(), StatusCode::OK);
+        assert!(lookup_user_record(&state.db, "viewer@example.com").is_none());
     }
 }

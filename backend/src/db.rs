@@ -20,6 +20,7 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL UNIQUE,
             password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'admin',
             must_change_password INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL
         );
@@ -59,12 +60,34 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS app_tiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tile_key TEXT NOT NULL UNIQUE,
+            display_name TEXT NOT NULL DEFAULT '',
+            description TEXT NOT NULL DEFAULT '',
+            url TEXT NOT NULL DEFAULT '',
+            icon_url TEXT NOT NULL DEFAULT '',
+            icon_name TEXT NOT NULL DEFAULT '',
+            accent TEXT NOT NULL DEFAULT 'sky',
+            category TEXT NOT NULL DEFAULT '',
+            stack_name TEXT NOT NULL DEFAULT '',
+            proxy_host_id INTEGER,
+            hidden INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            is_custom INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        );
         ",
     )?;
 
-    // Idempotent migration for existing databases
+    // Idempotent migrations for existing databases
     let _ = conn.execute(
         "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'admin'",
         [],
     );
 

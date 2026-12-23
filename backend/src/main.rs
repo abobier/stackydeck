@@ -1,3 +1,4 @@
+mod apps;
 mod auth;
 mod config;
 mod db;
@@ -5,6 +6,7 @@ mod docker_api;
 mod docker_run_parser;
 mod metrics;
 mod proxy;
+mod security;
 mod settings;
 mod stacks;
 mod state;
@@ -136,8 +138,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/logout", post(auth::logout));
 
-    let protected_api = Router::new()
+    let authenticated_api = Router::new()
         .route("/api/auth/password", post(auth::change_password))
+        // Metrics & host security stats (read-only)
+        .route("/api/metrics/current", get(metrics::get_current))
+        .route("/api/metrics/history", get(metrics::get_history))
+        .route("/api/ws/metrics", get(metrics::ws_metrics))
+        .route("/api/security/stats", get(security::get_security_stats))
+        // Read-only containers list for Dashboard & apps launcher list
+        .route("/api/containers", get(docker_api::list_containers))
+        .route("/api/apps", get(apps::list_apps))
+        .layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            auth::require_auth,
+        ));
+
+    let admin_api = Router::new()
+        // User & role management
+        .route("/api/users", get(auth::list_users).post(auth::create_user))
+        .route(
+            "/api/users/:id",
+            put(auth::update_user).delete(auth::delete_user),
+        )
         // System updates & settings
         .route("/api/system/update", get(update::check_update))
         .route("/api/system/update/apply", post(update::apply_update))
@@ -145,18 +167,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/settings",
             get(settings::get_settings).put(settings::update_settings),
         )
-        // Metrics
-        .route("/api/metrics/current", get(metrics::get_current))
-        .route("/api/metrics/history", get(metrics::get_history))
-        .route("/api/ws/metrics", get(metrics::ws_metrics))
-        // Docker containers
-        .route("/api/containers", get(docker_api::list_containers))
+        // Docker container management
         .route("/api/containers/:id/start", post(docker_api::start_container))
         .route("/api/containers/:id/stop", post(docker_api::stop_container))
         .route("/api/containers/:id/restart", post(docker_api::restart_container))
         .route("/api/containers/:id", delete(docker_api::remove_container))
         .route("/api/ws/containers/:id/logs", get(docker_api::ws_container_logs))
         .route("/api/ws/containers/:id/exec", get(docker_api::ws_container_exec))
+        // Applications launcher management
+        .route("/api/apps", post(apps::create_app_tile))
+        .route(
+            "/api/apps/:key",
+            put(apps::save_app_tile).delete(apps::delete_app_tile),
+        )
         // Compose stacks
         .route("/api/stacks", get(stacks::list_stacks).post(stacks::create_stack))
         .route("/api/stacks/convert-run", post(stacks::convert_run_endpoint))
@@ -179,12 +202,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/api/proxy/renew", post(proxy::renew_all_ssl))
         .layer(middleware::from_fn_with_state(
             app_state.clone(),
-            auth::require_auth,
+            auth::require_admin,
         ));
 
     let app = Router::new()
         .merge(public_api)
-        .merge(protected_api)
+        .merge(authenticated_api)
+        .merge(admin_api)
         .fallback(serve_spa)
         .with_state(app_state)
         .layer(TraceLayer::new_for_http());

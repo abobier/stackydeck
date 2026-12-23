@@ -2,11 +2,20 @@ export interface AuthStatus {
   initialized: boolean;
   authenticated: boolean;
   username: string | null;
+  role?: 'admin' | 'user' | string | null;
   must_change_password?: boolean;
   default_username?: string | null;
   base_domain?: string | null;
   ssl_email?: string | null;
   version?: string;
+}
+
+export interface UserAccount {
+  id: number;
+  username: string;
+  role: 'admin' | 'user' | string;
+  must_change_password: boolean;
+  created_at: number;
 }
 
 export interface HostInfo {
@@ -159,4 +168,104 @@ export interface AppSettings {
   data_dir: string;
   global_env: string;
   detected_env: DetectedEnvDefaults;
+}
+
+export interface Fail2banJail {
+  name: string;
+  currently_banned: number;
+  bans_24h: number;
+  failed_24h: number;
+  total_banned: number;
+}
+
+export interface Fail2banEvent {
+  jail: string;
+  ip: string;
+  action: string;
+  ts: string;
+}
+
+export interface Fail2banStats {
+  available: boolean;
+  running: boolean;
+  currently_banned: number;
+  bans_24h: number;
+  failed_24h: number;
+  total_banned: number;
+  jails: Fail2banJail[];
+  recent_bans: Fail2banEvent[];
+}
+
+export interface FirewallRule {
+  action: string;
+  proto: string;
+  port: string;
+  direction: string;
+  source: string;
+  comment: string | null;
+  ipv4: boolean;
+  ipv6: boolean;
+}
+
+export interface PortCount {
+  port: string;
+  count: number;
+}
+
+export interface IpCount {
+  ip: string;
+  count: number;
+}
+
+export interface FirewallBlockEvent {
+  ts: string;
+  src_ip: string;
+  proto: string;
+  dst_port: string;
+}
+
+export interface FirewallStats {
+  available: boolean;
+  enabled: boolean;
+  log_level: string | null;
+  rules_count: number;
+  rules: FirewallRule[];
+  logs_available: boolean;
+  blocked_24h: number;
+  blocked_sample: number;
+  top_ports: PortCount[];
+  top_ips: IpCount[];
+  recent_blocks: FirewallBlockEvent[];
+}
+
+export interface SecurityStats {
+  mounts_ready: boolean;
+  collected_at: number;
+  fail2ban: Fail2banStats;
+  firewall: FirewallStats;
+}
+
+export interface AppTile {
+  tile_key: string;
+  display_name: string;
+  default_name: string;
+  description: string;
+  url: string | null;
+  default_url: string | null;
+  custom_url: string;
+  ssl_active: boolean;
+  domain: string | null;
+  icon_url: string;
+  icon_name: string;
+  accent: string;
+  category: string;
+  stack_name: string | null;
+  proxy_host_id: number | null;
+  status: 'running' | 'partial' | 'stopped' | 'inactive' | string | null;
+  running_containers: number;
+  total_containers: number;
+  hidden: boolean;
+  sort_order: number;
+  is_custom: boolean;
+  customized: boolean;
 }
