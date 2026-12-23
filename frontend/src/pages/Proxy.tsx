@@ -435,6 +435,7 @@ export default function Proxy({
           <button
             type="button"
             disabled={busy}
+            title={t('proxy.tooltip.reload')}
             onClick={handleReload}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
           >
@@ -444,6 +445,7 @@ export default function Proxy({
           <button
             type="button"
             disabled={busy}
+            title={t('proxy.tooltip.renew')}
             onClick={handleRenewAll}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
           >
@@ -452,6 +454,7 @@ export default function Proxy({
           </button>
           <button
             type="button"
+            title={t('proxy.tooltip.newHost')}
             onClick={openCreate}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
           >
@@ -477,6 +480,7 @@ export default function Proxy({
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5">
           <button
             type="button"
+            title={t('proxy.tooltip.toggleUnproxied')}
             onClick={() => setShowUnproxied((v) => !v)}
             className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
           >
@@ -547,6 +551,7 @@ export default function Proxy({
                     <button
                       type="button"
                       disabled={busy}
+                      title={t('proxy.tooltip.configureAssistant')}
                       onClick={() => openAssistant(c)}
                       className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 sm:w-auto sm:py-1.5"
                     >
@@ -580,6 +585,7 @@ export default function Proxy({
                             href={`${proto}://${d}`}
                             target="_blank"
                             rel="noreferrer"
+                            title={`${proto}://${d}`}
                             className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-sky-300 hover:bg-slate-700"
                           >
                             <Globe className="h-3 w-3 shrink-0" />
@@ -694,6 +700,7 @@ export default function Proxy({
                             href={`${proto}://${d}`}
                             target="_blank"
                             rel="noreferrer"
+                            title={`${proto}://${d}`}
                             className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-slate-700"
                           >
                             <Globe className="h-3 w-3" />
@@ -802,6 +809,8 @@ export default function Proxy({
               </h3>
               <button
                 type="button"
+                title={t('common.close')}
+                aria-label={t('common.close')}
                 onClick={() => setShowForm(false)}
                 className="text-slate-400 hover:text-white"
               >
@@ -925,6 +934,7 @@ export default function Proxy({
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
+                title={t('common.cancel')}
                 onClick={() => setShowForm(false)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
               >
@@ -933,6 +943,7 @@ export default function Proxy({
               <button
                 type="submit"
                 disabled={busy}
+                title={editing ? t('proxy.modal.saveReload') : t('proxy.modal.createReload')}
                 className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 {editing ? t('proxy.modal.saveReload') : t('proxy.modal.createReload')}
@@ -956,6 +967,8 @@ export default function Proxy({
               </h3>
               <button
                 type="button"
+                title={t('common.close')}
+                aria-label={t('common.close')}
                 onClick={() => setSslTarget(null)}
                 className="text-slate-400 hover:text-white"
               >
@@ -994,6 +1007,7 @@ export default function Proxy({
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
+                title={t('common.cancel')}
                 onClick={() => setSslTarget(null)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300"
               >
@@ -1002,6 +1016,7 @@ export default function Proxy({
               <button
                 type="submit"
                 disabled={busy}
+                title={t('proxy.ssl.generateBtn')}
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
               >
                 {busy ? t('proxy.ssl.generating') : t('proxy.ssl.generateBtn')}
@@ -1031,6 +1046,8 @@ export default function Proxy({
               <button
                 type="button"
                 disabled={busy}
+                title={t('common.close')}
+                aria-label={t('common.close')}
                 onClick={() => setAssistantTarget(null)}
                 className="text-slate-400 hover:text-white disabled:opacity-40"
               >
@@ -1092,6 +1109,7 @@ export default function Proxy({
                     <button
                       key={p}
                       type="button"
+                      title={String(p)}
                       onClick={() => setAssistantPort(String(p))}
                       className={`rounded px-2 py-0.5 font-mono transition ${
                         String(p) === assistantPort
@@ -1167,6 +1185,7 @@ export default function Proxy({
               <button
                 type="button"
                 disabled={busy}
+                title={t('common.cancel')}
                 onClick={() => setAssistantTarget(null)}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
               >
@@ -1175,6 +1194,9 @@ export default function Proxy({
               <button
                 type="submit"
                 disabled={busy}
+                title={
+                  assistantIssueSsl ? t('proxy.assistant.submitSsl') : t('proxy.assistant.submit')
+                }
                 className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 <Sparkles className="h-3.5 w-3.5" />

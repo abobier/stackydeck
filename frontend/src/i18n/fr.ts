@@ -162,6 +162,9 @@ export const fr: Record<TranslationKey, string> = {
   'stacks.createdWithProxy': 'Hôte proxy créé : http://{domain}',
   'stacks.proxyWarning': 'Avertissement proxy : {warning}',
   'stacks.waitingLogs': 'En attente des logs de la stack...',
+  'stacks.editWithWizard': "Modifier avec l'assistant",
+  'stacks.openingWizard': 'Chargement...',
+  'stacks.savedAndDeployed': 'Stack "{name}" enregistrée et redéployée !',
 
   // New Stack Modal
   'newStack.title': 'Nouvelle stack Docker Compose',
@@ -190,6 +193,7 @@ export const fr: Record<TranslationKey, string> = {
   'newStack.preset.wordpress': 'WordPress + MariaDB',
   'newStack.addService': 'Ajouter un service',
   'newStack.serviceName': 'Nom du service',
+  'newStack.containerName': 'Nom du conteneur (optionnel)',
   'newStack.restartPolicy': 'Redémarrage',
   'newStack.image': 'Image Docker',
   'newStack.imagePlaceholder': 'ex: louislam/uptime-kuma:1',
@@ -228,6 +232,17 @@ export const fr: Record<TranslationKey, string> = {
   'newStack.proxy.websockets': 'Activer les WebSockets',
   'newStack.proxy.hint':
     "L'hôte HTTP est créé immédiatement dans Nginx. Vous pourrez activer SSL Let's Encrypt dans l'onglet Nginx Proxy & SSL.",
+  'editStack.title': 'Modifier la stack — {name}',
+  'editStack.subtitle':
+    "Modifiez visuellement les services, ports, volumes, variables d'environnement et le .env.",
+  'editStack.saveAndDeploy': 'Enregistrer & Redéployer',
+  'editStack.saving': 'Enregistrement...',
+  'editStack.applyToYaml': "Appliquer à l'éditeur YAML",
+  'editStack.preservedHint':
+    'Les propriétés YAML avancées (healthcheck, labels, volumes nommés, réseaux personnalisés, etc.) sont conservées automatiquement.',
+  'editStack.complexDependsOnHint':
+    'Les conditions depends_on avancées sont conservées automatiquement dans le YAML.',
+  'editStack.warningsTitle': "Notes d'import assistant : {warnings}",
 
   // Containers
   'containers.filterPlaceholder': 'Filtrer par nom, image ou stack...',
@@ -494,4 +509,59 @@ export const fr: Record<TranslationKey, string> = {
   'apps.created': 'Tuile personnalisée créée.',
   'apps.deleted': 'Tuile supprimée.',
   'apps.reset': 'Tuile réinitialisée par défaut.',
+
+  // Shared tooltips & UX helpers
+  'tooltip.langEn': "Passer l'interface en anglais",
+  'tooltip.langFr': "Passer l'interface en français",
+  'tooltip.openUpdates': 'Voir la version et les mises à jour de StackyDeck',
+  'tooltip.changePassword': 'Ouvrir la fenêtre de changement de mot de passe',
+  'tooltip.copyCmd': 'Copier la commande dans le presse-papiers',
+  'tooltip.openRelease': 'Ouvrir les notes de version sur GitHub',
+  'dashboard.tooltip.range': 'Afficher les métriques sur les dernières {range}',
+
+  // Stacks status, .env mini-guide & tooltips
+  'stacks.status.running': 'Actif',
+  'stacks.status.partial': 'Partiel',
+  'stacks.status.stopped': 'Arrêté',
+  'stacks.status.inactive': 'Inactif',
+  'stacks.envGuide.title': 'Comment utiliser les variables .env',
+  'stacks.envGuide.define':
+    'Définissez une variable par ligne ici (ex. DB_PASSWORD=secret, APP_PORT=8080).',
+  'stacks.envGuide.use':
+    'Référencez-les dans compose.yaml avec ${VAR} ou une valeur par défaut ${VAR:-defaut} (ex. POSTGRES_PASSWORD: ${DB_PASSWORD}).',
+  'stacks.envGuide.global':
+    'Les variables du .env global configurées dans Paramètres (TZ, PUID, PGID, STACKS_DIR, …) sont chargées automatiquement ; toute variable définie ici remplace la valeur globale.',
+  'stacks.composeEnvTip':
+    'Astuce : utilisez ${VAR} ou ${VAR:-defaut} pour injecter des variables du .env de cette stack ou du .env global (TZ, PUID, PGID, STACKS_DIR, …).',
+  'stacks.tooltip.refresh': 'Actualiser la liste et l’état des stacks',
+  'stacks.tooltip.newStack': 'Créer une nouvelle stack Docker Compose',
+  'stacks.tooltip.up': 'Enregistrer et démarrer/mettre à jour la stack (docker compose up -d)',
+  'stacks.tooltip.update': 'Télécharger les dernières images et redéployer la stack',
+  'stacks.tooltip.restart': 'Redémarrer les conteneurs de la stack',
+  'stacks.tooltip.down': 'Arrêter et retirer les conteneurs de la stack (docker compose down)',
+  'stacks.tooltip.save': 'Enregistrer compose.yaml et .env sans redéployer',
+  'stacks.tooltip.delete': 'Arrêter et supprimer définitivement cette stack',
+  'stacks.tooltip.editWizard': 'Modifier visuellement les services, ports, volumes et variables',
+  'stacks.tooltip.tabCompose': 'Éditer la configuration YAML Docker Compose',
+  'stacks.tooltip.tabEnv': 'Éditer les variables .env propres à cette stack',
+  'stacks.tooltip.tabLogs': 'Afficher les logs en direct de cette stack',
+
+  // NewStackModal tooltips
+  'newStack.tooltip.paste': 'Coller compose.yaml depuis le presse-papiers',
+  'newStack.tooltip.preset': 'Charger le modèle {name}',
+  'newStack.tooltip.selectService': 'Modifier le service {name}',
+  'newStack.tooltip.removeService': 'Supprimer ce service',
+
+  // Proxy tooltips
+  'proxy.tooltip.reload': 'Tester la syntaxe Nginx et recharger la configuration',
+  'proxy.tooltip.renew': "Tenter le renouvellement de tous les certificats SSL Let's Encrypt",
+  'proxy.tooltip.newHost': 'Ajouter un nouvel hôte reverse proxy Nginx',
+  'proxy.tooltip.toggleUnproxied': 'Afficher ou masquer les conteneurs sans hôte proxy',
+  'proxy.tooltip.configureAssistant': "Ouvrir l'assistant automatique de configuration Proxy & SSL",
+
+  // Apps tooltips
+  'apps.tooltip.addApp': 'Ajouter une tuile d’application personnalisée',
+  'apps.tooltip.filterCategory': 'Filtrer les applications par catégorie : {category}',
+  'apps.tooltip.openApp': 'Ouvrir {name} ({url})',
+  'apps.tooltip.accentColor': 'Choisir la couleur d’accent {color}',
 };

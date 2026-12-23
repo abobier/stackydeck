@@ -159,6 +159,9 @@ export const en = {
   'stacks.createdWithProxy': 'Proxy host created: http://{domain}',
   'stacks.proxyWarning': 'Proxy warning: {warning}',
   'stacks.waitingLogs': 'Waiting for stack logs...',
+  'stacks.editWithWizard': 'Edit with wizard',
+  'stacks.openingWizard': 'Loading wizard...',
+  'stacks.savedAndDeployed': 'Stack "{name}" saved and redeployed!',
 
   // New Stack Modal
   'newStack.title': 'New Docker Compose stack',
@@ -187,6 +190,7 @@ export const en = {
   'newStack.preset.wordpress': 'WordPress + MariaDB',
   'newStack.addService': 'Add service',
   'newStack.serviceName': 'Service name',
+  'newStack.containerName': 'Container name (optional)',
   'newStack.restartPolicy': 'Restart policy',
   'newStack.image': 'Docker image',
   'newStack.imagePlaceholder': 'e.g. louislam/uptime-kuma:1',
@@ -225,6 +229,17 @@ export const en = {
   'newStack.proxy.websockets': 'Enable WebSockets',
   'newStack.proxy.hint':
     'HTTP host is created immediately on Nginx. You can enable Let\'s Encrypt SSL in the Nginx Proxy & SSL tab.',
+  'editStack.title': 'Edit stack — {name}',
+  'editStack.subtitle':
+    'Visually edit services, ports, volumes, environment variables, and .env.',
+  'editStack.saveAndDeploy': 'Save & Redeploy',
+  'editStack.saving': 'Saving...',
+  'editStack.applyToYaml': 'Apply to YAML editor',
+  'editStack.preservedHint':
+    'Advanced YAML properties (e.g. healthcheck, labels, named volumes, custom networks) are preserved automatically.',
+  'editStack.complexDependsOnHint':
+    'Complex depends_on conditions are preserved in advanced YAML.',
+  'editStack.warningsTitle': 'Wizard import notes: {warnings}',
 
   // Containers
   'containers.filterPlaceholder': 'Filter by name, image, or stack...',
@@ -486,6 +501,61 @@ export const en = {
   'apps.created': 'Custom application tile created.',
   'apps.deleted': 'Application tile deleted.',
   'apps.reset': 'Application tile reset to defaults.',
+
+  // Shared tooltips & UX helpers
+  'tooltip.langEn': 'Switch interface to English',
+  'tooltip.langFr': 'Switch interface to French',
+  'tooltip.openUpdates': 'View version details and StackyDeck updates',
+  'tooltip.changePassword': 'Open password change dialog',
+  'tooltip.copyCmd': 'Copy command to clipboard',
+  'tooltip.openRelease': 'Open release notes on GitHub',
+  'dashboard.tooltip.range': 'Show metrics for the last {range}',
+
+  // Stacks status, .env mini-guide & tooltips
+  'stacks.status.running': 'Running',
+  'stacks.status.partial': 'Partial',
+  'stacks.status.stopped': 'Stopped',
+  'stacks.status.inactive': 'Inactive',
+  'stacks.envGuide.title': 'How to use .env variables',
+  'stacks.envGuide.define':
+    'Define one variable per line here (e.g. DB_PASSWORD=secret, APP_PORT=8080).',
+  'stacks.envGuide.use':
+    'Reference them in compose.yaml with ${VAR} or a fallback ${VAR:-default} (e.g. POSTGRES_PASSWORD: ${DB_PASSWORD}).',
+  'stacks.envGuide.global':
+    'Global .env variables from Settings (TZ, PUID, PGID, STACKS_DIR, …) are loaded automatically; any variable defined here overrides the global value.',
+  'stacks.composeEnvTip':
+    'Tip: use ${VAR} or ${VAR:-default} to inject variables from this stack .env or global .env (TZ, PUID, PGID, STACKS_DIR, …).',
+  'stacks.tooltip.refresh': 'Refresh stack list and statuses',
+  'stacks.tooltip.newStack': 'Create a new Docker Compose stack',
+  'stacks.tooltip.up': 'Save files and start/update stack containers (docker compose up -d)',
+  'stacks.tooltip.update': 'Pull latest images and redeploy stack',
+  'stacks.tooltip.restart': 'Restart stack containers',
+  'stacks.tooltip.down': 'Stop and remove stack containers (docker compose down)',
+  'stacks.tooltip.save': 'Save compose.yaml and .env without redeploying',
+  'stacks.tooltip.delete': 'Stop and permanently delete this stack',
+  'stacks.tooltip.editWizard': 'Edit services, ports, volumes, and variables visually',
+  'stacks.tooltip.tabCompose': 'Edit Docker Compose YAML configuration',
+  'stacks.tooltip.tabEnv': 'Edit stack-specific .env variables',
+  'stacks.tooltip.tabLogs': 'Stream live logs from this stack',
+
+  // NewStackModal tooltips
+  'newStack.tooltip.paste': 'Paste compose.yaml from clipboard',
+  'newStack.tooltip.preset': 'Load the {name} template',
+  'newStack.tooltip.selectService': 'Edit service {name}',
+  'newStack.tooltip.removeService': 'Remove this service',
+
+  // Proxy tooltips
+  'proxy.tooltip.reload': 'Test Nginx syntax and reload configuration',
+  'proxy.tooltip.renew': "Attempt renewal of all Let's Encrypt SSL certificates",
+  'proxy.tooltip.newHost': 'Add a new Nginx reverse proxy host',
+  'proxy.tooltip.toggleUnproxied': 'Show or hide containers without a proxy host',
+  'proxy.tooltip.configureAssistant': 'Open automatic Nginx proxy & SSL setup wizard',
+
+  // Apps tooltips
+  'apps.tooltip.addApp': 'Add a custom application tile',
+  'apps.tooltip.filterCategory': 'Filter applications by category: {category}',
+  'apps.tooltip.openApp': 'Open {name} ({url})',
+  'apps.tooltip.accentColor': 'Select {color} accent color',
 } as const;
 
 export type TranslationKey = keyof typeof en;

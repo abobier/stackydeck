@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.4.5]
+- **Edit existing Compose stacks with the guided wizard**: adds `POST /api/stacks/parse-wizard` (powered by `serde_yaml`) and an **Edit with wizard** button in Compose Stacks to visually modify services, `container_name`, image, restart policy, command, ports (short & long syntax), volumes (short, long & `:ro`/`:rw`), environment variables (list & map), `depends_on`, and networks (`stackydeck-net` + custom networks) while automatically preserving advanced YAML fields (`healthcheck`, `logging`, `labels`, `build`, conditional `depends_on`, named volumes, custom networks) without duplicating keys.
+- **Visible Compose stack execution status**: adds colored status dots and localized status pills (`Running`, `Partial`, `Stopped`, `Inactive` with `running/total` counts) directly on the stack buttons and selected stack header, plus lightweight `visibilitychange` status refreshes that never overwrite unsaved edits.
+- **Tooltips on all buttons and links**: adds localized `title` tooltips across every `<button>` and `<a>` in the application (100% coverage across all views and modals).
+- **Compact `.env` usage guide**: adds a 3-point guide card in the `.env` tab (defining variables, referencing `${VAR}` / `${VAR:-default}`, and global `.env` override priority) plus a concise one-line tip under `compose.yaml` and modal `.env` editors.
+
 ## [v0.4.4]
 - **Selectable storage mode in Settings (`STACKS_DIR` unified vs separated)**: adds a 2-option selector under **Directories & Storage Paths**, defaulting to **Unified (`STACKS_DIR`)** (single directory for Compose files and stack data, omitting `CONFIGS_DIR` and `DATA_DIR` from generated `global.env` defaults) while letting admins switch to **Separated (`CONFIGS_DIR` & `DATA_DIR`)** with quick presets and automatic directory creation. Preserves backward compatibility for existing databases that already configured `configs_dir` or `data_dir`.
 - **Harmonized Compose Stacks & Nginx Proxy & SSL pages**: adds a matching header (icon, title, subtitle, Refresh + primary sky button) to **Compose Stacks**, removes the extra inline YAML and `docker run` buttons next to **New stack** (and in the empty state), moves feedback banners full-width under the header, adds a border to the Restart button, and aligns primary CTA and Proxy & SSL Assistant accents to `sky`.

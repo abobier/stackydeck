@@ -183,6 +183,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Compose stacks
         .route("/api/stacks", get(stacks::list_stacks).post(stacks::create_stack))
         .route("/api/stacks/convert-run", post(stacks::convert_run_endpoint))
+        .route("/api/stacks/parse-wizard", post(stacks::parse_wizard_endpoint))
         .route(
             "/api/stacks/:name",
             get(stacks::get_stack)

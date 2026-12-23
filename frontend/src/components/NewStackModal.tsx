@@ -33,16 +33,50 @@ interface EnvVar {
   value: string;
 }
 
+export interface ParsedWizardService {
+  name: string;
+  container_name: string;
+  image: string;
+  restart: string;
+  attach_proxy_net: boolean;
+  extra_networks: string[];
+  ports: PortMapping[];
+  volumes: VolumeMapping[];
+  env: EnvVar[];
+  command: string;
+  depends_on: string[];
+  has_complex_depends_on: boolean;
+  extra_yaml: string;
+}
+
+export interface ParsedWizardCompose {
+  services: ParsedWizardService[];
+  extra_networks_yaml: string;
+  extra_top_level_yaml: string;
+  warnings: string[];
+}
+
+export interface EditStackInitial {
+  name: string;
+  composeYaml: string;
+  envContent: string;
+  parsed: ParsedWizardCompose;
+}
+
 interface WizardService {
   name: string;
+  containerName: string;
   image: string;
   restart: 'unless-stopped' | 'always' | 'on-failure' | 'no';
   attachProxyNet: boolean;
+  extraNetworks: string[];
   ports: PortMapping[];
   volumes: VolumeMapping[];
   env: EnvVar[];
   command: string;
   dependsOn: string[];
+  hasComplexDependsOn?: boolean;
+  extraYaml?: string;
 }
 
 interface Preset {
@@ -75,9 +109,11 @@ const PRESETS: Preset[] = [
     services: [
       {
         name: 'app',
+        containerName: '',
         image: 'nginx:alpine',
         restart: 'unless-stopped',
         attachProxyNet: true,
+        extraNetworks: [],
         ports: [],
         volumes: [{ source: './html', target: '/usr/share/nginx/html', readonly: true }],
         env: [{ key: 'TZ', value: '${TZ}' }],
@@ -94,9 +130,11 @@ const PRESETS: Preset[] = [
     services: [
       {
         name: 'uptime-kuma',
+        containerName: '',
         image: 'louislam/uptime-kuma:1',
         restart: 'unless-stopped',
         attachProxyNet: true,
+        extraNetworks: [],
         ports: [],
         volumes: [{ source: './data', target: '/app/data', readonly: false }],
         env: [{ key: 'TZ', value: '${TZ}' }],
@@ -113,9 +151,11 @@ const PRESETS: Preset[] = [
     services: [
       {
         name: 'n8n',
+        containerName: '',
         image: 'docker.n8n.io/n8nio/n8n:latest',
         restart: 'unless-stopped',
         attachProxyNet: true,
+        extraNetworks: [],
         ports: [],
         volumes: [{ source: './n8n_data', target: '/home/node/.n8n', readonly: false }],
         env: [
@@ -138,9 +178,11 @@ const PRESETS: Preset[] = [
     services: [
       {
         name: 'db',
+        containerName: '',
         image: 'postgres:16-alpine',
         restart: 'unless-stopped',
         attachProxyNet: false,
+        extraNetworks: [],
         ports: [{ host: '127.0.0.1:5432', container: '5432' }],
         volumes: [{ source: './pgdata', target: '/var/lib/postgresql/data', readonly: false }],
         env: [
@@ -162,9 +204,11 @@ const PRESETS: Preset[] = [
     services: [
       {
         name: 'wordpress',
+        containerName: '',
         image: 'wordpress:latest',
         restart: 'unless-stopped',
         attachProxyNet: true,
+        extraNetworks: [],
         ports: [],
         volumes: [{ source: './wp_html', target: '/var/www/html', readonly: false }],
         env: [
@@ -178,9 +222,11 @@ const PRESETS: Preset[] = [
       },
       {
         name: 'db',
+        containerName: '',
         image: 'mariadb:11',
         restart: 'unless-stopped',
         attachProxyNet: false,
+        extraNetworks: [],
         ports: [],
         volumes: [{ source: './db_data', target: '/var/lib/mysql', readonly: false }],
         env: [
@@ -201,15 +247,57 @@ const PRESETS: Preset[] = [
 function createEmptyService(index: number): WizardService {
   return {
     name: index === 0 ? 'app' : `service-${index + 1}`,
+    containerName: '',
     image: index === 0 ? 'nginx:alpine' : '',
     restart: 'unless-stopped',
     attachProxyNet: index === 0,
+    extraNetworks: [],
     ports: [],
     volumes: [],
     env: [{ key: 'TZ', value: '${TZ}' }],
     command: '',
     dependsOn: [],
   };
+}
+
+function normalizeRestartPolicy(raw: string): WizardService['restart'] {
+  if (raw === 'always' || raw === 'on-failure' || raw === 'no' || raw === 'unless-stopped') {
+    return raw;
+  }
+  return 'no';
+}
+
+function toWizardServices(parsed: ParsedWizardCompose): WizardService[] {
+  if (!parsed.services || parsed.services.length === 0) {
+    return [createEmptyService(0)];
+  }
+  return parsed.services.map((s) => ({
+    name: s.name || 'app',
+    containerName: s.container_name || '',
+    image: s.image || '',
+    restart: normalizeRestartPolicy(s.restart),
+    attachProxyNet: Boolean(s.attach_proxy_net),
+    extraNetworks: Array.isArray(s.extra_networks) ? [...s.extra_networks] : [],
+    ports: (s.ports ?? []).map((p) => ({ host: p.host ?? '', container: p.container ?? '' })),
+    volumes: (s.volumes ?? []).map((v) => ({
+      source: v.source ?? '',
+      target: v.target ?? '',
+      readonly: Boolean(v.readonly),
+    })),
+    env: (s.env ?? []).map((e) => ({ key: e.key ?? '', value: e.value ?? '' })),
+    command: s.command ?? '',
+    dependsOn: Array.isArray(s.depends_on) ? [...s.depends_on] : [],
+    hasComplexDependsOn: Boolean(s.has_complex_depends_on),
+    extraYaml: s.extra_yaml || '',
+  }));
+}
+
+function indentBlock(text: string, spaces: number): string {
+  const pad = ' '.repeat(spaces);
+  return text
+    .split(/\r?\n/)
+    .map((line) => (line.trim().length > 0 ? `${pad}${line}` : ''))
+    .join('\n');
 }
 
 function yamlScalar(value: string): string {
@@ -246,38 +334,56 @@ function getProxyContainerName(
   return proxiedCount === 1 ? slug : `${slug}-${svcSlug}`;
 }
 
-function generateComposeYaml(services: WizardService[], stackName: string): string {
+function generateComposeYaml(
+  services: WizardService[],
+  stackName: string,
+  options?: { isEdit?: boolean; extraNetworksYaml?: string; extraTopLevelYaml?: string }
+): string {
   const lines: string[] = ['services:'];
   let usesProxyNet = false;
 
   for (const svc of services) {
     const svcName = (svc.name.trim() || 'app').replace(/[^a-zA-Z0-9_-]/g, '-');
     lines.push(`  ${svcName}:`);
-    const containerName = getProxyContainerName(services, svc, stackName);
+    const explicitContainer = svc.containerName.trim();
+    const containerName = explicitContainer
+      ? explicitContainer
+      : options?.isEdit
+        ? null
+        : getProxyContainerName(services, svc, stackName);
     if (containerName) {
-      lines.push(`    container_name: ${containerName}`);
+      lines.push(`    container_name: ${yamlScalar(containerName)}`);
     }
-    lines.push(`    image: ${yamlScalar(svc.image.trim() || 'nginx:alpine')}`);
+    const img = svc.image.trim();
+    if (img || !options?.isEdit) {
+      lines.push(`    image: ${yamlScalar(img || 'nginx:alpine')}`);
+    }
     lines.push(`    restart: ${svc.restart}`);
 
     if (svc.command.trim()) {
       lines.push(`    command: ${yamlScalar(svc.command.trim())}`);
     }
 
-    const validPorts = svc.ports.filter((p) => p.host.trim() && p.container.trim());
+    const validPorts = svc.ports.filter((p) => p.container.trim());
     if (validPorts.length > 0) {
       lines.push('    ports:');
       for (const p of validPorts) {
-        lines.push(`      - ${JSON.stringify(`${p.host.trim()}:${p.container.trim()}`)}`);
+        const spec = p.host.trim()
+          ? `${p.host.trim()}:${p.container.trim()}`
+          : p.container.trim();
+        lines.push(`      - ${JSON.stringify(spec)}`);
       }
     }
 
-    const validVolumes = svc.volumes.filter((v) => v.source.trim() && v.target.trim());
+    const validVolumes = svc.volumes.filter((v) => v.target.trim());
     if (validVolumes.length > 0) {
       lines.push('    volumes:');
       for (const v of validVolumes) {
         const suffix = v.readonly ? ':ro' : '';
-        lines.push(`      - ${yamlScalar(`${v.source.trim()}:${v.target.trim()}${suffix}`)}`);
+        const spec = v.source.trim()
+          ? `${v.source.trim()}:${v.target.trim()}${suffix}`
+          : `${v.target.trim()}${suffix}`;
+        lines.push(`      - ${yamlScalar(spec)}`);
       }
     }
 
@@ -289,27 +395,56 @@ function generateComposeYaml(services: WizardService[], stackName: string): stri
       }
     }
 
-    const validDeps = svc.dependsOn.filter((d) => d && d !== svcName);
-    if (validDeps.length > 0) {
-      lines.push('    depends_on:');
-      for (const d of validDeps) {
-        lines.push(`      - ${d}`);
+    if (!svc.hasComplexDependsOn) {
+      const validDeps = svc.dependsOn.filter((d) => d && d !== svcName);
+      if (validDeps.length > 0) {
+        lines.push('    depends_on:');
+        for (const d of validDeps) {
+          lines.push(`      - ${d}`);
+        }
       }
     }
 
-    if (svc.attachProxyNet) {
-      usesProxyNet = true;
+    const extraNets = (svc.extraNetworks ?? []).map((n) => n.trim()).filter(Boolean);
+    if (svc.attachProxyNet || extraNets.length > 0) {
+      const nets: string[] = ['default'];
+      if (svc.attachProxyNet) {
+        usesProxyNet = true;
+        nets.push('stackydeck-net');
+      }
+      for (const net of extraNets) {
+        if (!nets.includes(net)) {
+          nets.push(net);
+        }
+      }
       lines.push('    networks:');
-      lines.push('      - default');
-      lines.push('      - stackydeck-net');
+      for (const net of nets) {
+        lines.push(`      - ${net}`);
+      }
+    }
+
+    if (svc.extraYaml && svc.extraYaml.trim()) {
+      lines.push(indentBlock(svc.extraYaml.trimEnd(), 4));
     }
   }
 
-  if (usesProxyNet) {
+  const extraNetsYaml = (options?.extraNetworksYaml ?? '').trimEnd();
+  if (usesProxyNet || extraNetsYaml) {
     lines.push('');
     lines.push('networks:');
-    lines.push('  stackydeck-net:');
-    lines.push('    external: true');
+    if (usesProxyNet) {
+      lines.push('  stackydeck-net:');
+      lines.push('    external: true');
+    }
+    if (extraNetsYaml) {
+      lines.push(indentBlock(extraNetsYaml, 2));
+    }
+  }
+
+  const extraTopYaml = (options?.extraTopLevelYaml ?? '').trimEnd();
+  if (extraTopYaml) {
+    lines.push('');
+    lines.push(extraTopYaml);
   }
 
   return lines.join('\n') + '\n';
@@ -580,29 +715,39 @@ function extractWizardPortOptions(
 interface NewStackModalProps {
   initialMode?: NewStackMode;
   baseDomain?: string;
+  editStack?: EditStackInitial;
   onClose: () => void;
-  onCreated: (
+  onCreated?: (
     stackName: string,
     deployed: boolean,
     proxyDomain?: string,
     proxyWarning?: string
   ) => void;
+  onSaved?: (stackName: string, deployed: boolean, output?: string) => void;
+  onApplyToEditor?: (yaml: string, env: string) => void;
 }
 
 export default function NewStackModal({
   initialMode = 'wizard',
   baseDomain,
+  editStack,
   onClose,
   onCreated,
+  onSaved,
+  onApplyToEditor,
 }: NewStackModalProps) {
   const { t } = useI18n();
-  const [mode, setMode] = useState<NewStackMode>(initialMode);
-  const [stackName, setStackName] = useState('');
-  const [composeYaml, setComposeYaml] = useState(DEFAULT_YAML);
-  const [envContent, setEnvContent] = useState('');
+  const isEdit = Boolean(editStack);
+  const [mode, setMode] = useState<NewStackMode>(isEdit ? 'wizard' : initialMode);
+  const [stackName, setStackName] = useState(editStack?.name ?? '');
+  const [composeYaml, setComposeYaml] = useState(editStack?.composeYaml ?? DEFAULT_YAML);
+  const [envContent, setEnvContent] = useState(editStack?.envContent ?? '');
+  const [extraNetworksYaml] = useState(editStack?.parsed.extra_networks_yaml ?? '');
+  const [extraTopLevelYaml] = useState(editStack?.parsed.extra_top_level_yaml ?? '');
+  const [importWarnings] = useState<string[]>(editStack?.parsed.warnings ?? []);
 
   // Auto Nginx proxy state
-  const [createProxy, setCreateProxy] = useState(true);
+  const [createProxy, setCreateProxy] = useState(!isEdit);
   const [proxyDomain, setProxyDomain] = useState('');
   const [domainTouched, setDomainTouched] = useState(false);
   const [proxyPort, setProxyPort] = useState('80');
@@ -614,9 +759,9 @@ export default function NewStackModal({
   const [proxyWebsockets, setProxyWebsockets] = useState(true);
 
   // Wizard state
-  const [wizardServices, setWizardServices] = useState<WizardService[]>([
-    createEmptyService(0),
-  ]);
+  const [wizardServices, setWizardServices] = useState<WizardService[]>(() =>
+    editStack ? toWizardServices(editStack.parsed) : [createEmptyService(0)]
+  );
   const [activeServiceIdx, setActiveServiceIdx] = useState(0);
 
   // Docker run converter state
@@ -627,9 +772,20 @@ export default function NewStackModal({
   const [error, setError] = useState<string | null>(null);
 
   const generatedYaml = useMemo(
-    () => generateComposeYaml(wizardServices, stackName),
-    [wizardServices, stackName]
+    () =>
+      generateComposeYaml(wizardServices, stackName, {
+        isEdit,
+        extraNetworksYaml,
+        extraTopLevelYaml,
+      }),
+    [wizardServices, stackName, isEdit, extraNetworksYaml, extraTopLevelYaml]
   );
+
+  const hasPreservedYaml =
+    isEdit &&
+    (wizardServices.some((s) => Boolean(s.extraYaml?.trim())) ||
+      Boolean(extraNetworksYaml.trim()) ||
+      Boolean(extraTopLevelYaml.trim()));
 
   const detectedPorts = useMemo(() => {
     if (mode === 'wizard') {
@@ -697,6 +853,42 @@ export default function NewStackModal({
     );
   };
 
+  const handleServiceNameChange = (idx: number, newName: string) => {
+    setWizardServices((prev) => {
+      const oldName = prev[idx]?.name;
+      return prev.map((s, i) => {
+        if (i === idx) {
+          return { ...s, name: newName };
+        }
+        if (oldName && s.dependsOn.includes(oldName)) {
+          return {
+            ...s,
+            dependsOn: s.dependsOn.map((d) => (d === oldName ? newName : d)),
+          };
+        }
+        return s;
+      });
+    });
+  };
+
+  const handleRemoveService = (idx: number) => {
+    setWizardServices((prev) => {
+      const removedName = prev[idx]?.name;
+      return prev
+        .filter((_, i) => i !== idx)
+        .map((s) =>
+          removedName && s.dependsOn.includes(removedName)
+            ? { ...s, dependsOn: s.dependsOn.filter((d) => d !== removedName) }
+            : s
+        );
+    });
+    setActiveServiceIdx((prevIdx) => {
+      if (prevIdx > idx) return prevIdx - 1;
+      if (prevIdx === idx) return Math.max(0, idx - 1);
+      return prevIdx;
+    });
+  };
+
   const applyPreset = (preset: Preset) => {
     setStackName(preset.stackName);
     if (!domainTouched && baseDomain) {
@@ -716,6 +908,7 @@ export default function NewStackModal({
     setWizardServices(
       preset.services.map((s) => ({
         ...s,
+        extraNetworks: [...s.extraNetworks],
         ports: s.ports.map((p) => ({ ...p })),
         volumes: s.volumes.map((v) => ({ ...v })),
         env: s.env.map((e) => ({ ...e })),
@@ -777,16 +970,51 @@ export default function NewStackModal({
       setError(t('newStack.errNameRequired'));
       return;
     }
-    if (mode === 'wizard' && wizardServices.some((s) => !s.image.trim())) {
+    if (
+      mode === 'wizard' &&
+      wizardServices.some(
+        (s) => !s.image.trim() && !(isEdit && /^build\s*:/m.test(s.extraYaml ?? ''))
+      )
+    ) {
       setError(t('newStack.errImageRequired'));
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+
+    if (isEdit) {
+      try {
+        await apiRequest(`/api/stacks/${encodeURIComponent(finalName)}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            compose_yaml: finalYaml,
+            env_content: envContent,
+          }),
+        });
+        let output: string | undefined;
+        if (deploy) {
+          const res = await apiRequest<{ ok: boolean; output: string }>(
+            `/api/stacks/${encodeURIComponent(finalName)}/action`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ action: 'up' }),
+            }
+          );
+          output = res.output;
+        }
+        onSaved?.(finalName, deploy, output);
+      } catch (e: any) {
+        setError(e.message);
+      } finally {
+        setBusy(false);
+      }
       return;
     }
 
     const resolvedTarget = proxyTarget.trim() || suggestedProxyTarget;
     const parsedPort = Number(proxyPort);
 
-    setBusy(true);
-    setError(null);
     try {
       const res = await apiRequest<{
         ok: boolean;
@@ -809,7 +1037,7 @@ export default function NewStackModal({
           },
         }),
       });
-      onCreated(
+      onCreated?.(
         finalName,
         deploy,
         res.proxy_host?.domains?.[0],
@@ -828,10 +1056,17 @@ export default function NewStackModal({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-4">
           <div>
-            <h3 className="text-base font-semibold text-white">{t('newStack.title')}</h3>
-            <p className="text-xs text-slate-400">{t('newStack.subtitle')}</p>
+            <h3 className="text-base font-semibold text-white">
+              {isEdit ? t('editStack.title', { name: stackName }) : t('newStack.title')}
+            </h3>
+            <p className="text-xs text-slate-400">
+              {isEdit ? t('editStack.subtitle') : t('newStack.subtitle')}
+            </p>
           </div>
           <button
+            type="button"
+            title={t('common.close')}
+            aria-label={t('common.close')}
             onClick={onClose}
             className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
           >
@@ -839,46 +1074,60 @@ export default function NewStackModal({
           </button>
         </div>
 
-        {/* 3 Mode Selector Tabs (Guided Wizard is default) */}
-        <div className="grid grid-cols-3 gap-2 border-b border-slate-800 bg-slate-950/50 p-3">
-          <ModeCard
-            active={mode === 'wizard'}
-            onClick={() => {
-              setMode('wizard');
-              setError(null);
-            }}
-            icon={<Sparkles className="h-4 w-4 text-emerald-400" />}
-            title={t('newStack.mode.wizard.title')}
-            subtitle={t('newStack.mode.wizard.subtitle')}
-            badge={t('newStack.mode.wizard.badge')}
-          />
-          <ModeCard
-            active={mode === 'yaml'}
-            onClick={() => {
-              setMode('yaml');
-              setError(null);
-            }}
-            icon={<FileCode2 className="h-4 w-4 text-sky-400" />}
-            title={t('newStack.mode.yaml.title')}
-            subtitle={t('newStack.mode.yaml.subtitle')}
-          />
-          <ModeCard
-            active={mode === 'docker-run'}
-            onClick={() => {
-              setMode('docker-run');
-              setError(null);
-            }}
-            icon={<Wand2 className="h-4 w-4 text-amber-400" />}
-            title={t('newStack.mode.dockerRun.title')}
-            subtitle={t('newStack.mode.dockerRun.subtitle')}
-          />
-        </div>
+        {/* 3 Mode Selector Tabs (create mode only) */}
+        {!isEdit && (
+          <div className="grid grid-cols-3 gap-2 border-b border-slate-800 bg-slate-950/50 p-3">
+            <ModeCard
+              active={mode === 'wizard'}
+              onClick={() => {
+                setMode('wizard');
+                setError(null);
+              }}
+              icon={<Sparkles className="h-4 w-4 text-emerald-400" />}
+              title={t('newStack.mode.wizard.title')}
+              subtitle={t('newStack.mode.wizard.subtitle')}
+              badge={t('newStack.mode.wizard.badge')}
+            />
+            <ModeCard
+              active={mode === 'yaml'}
+              onClick={() => {
+                setMode('yaml');
+                setError(null);
+              }}
+              icon={<FileCode2 className="h-4 w-4 text-sky-400" />}
+              title={t('newStack.mode.yaml.title')}
+              subtitle={t('newStack.mode.yaml.subtitle')}
+            />
+            <ModeCard
+              active={mode === 'docker-run'}
+              onClick={() => {
+                setMode('docker-run');
+                setError(null);
+              }}
+              icon={<Wand2 className="h-4 w-4 text-amber-400" />}
+              title={t('newStack.mode.dockerRun.title')}
+              subtitle={t('newStack.mode.dockerRun.subtitle')}
+            />
+          </div>
+        )}
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
           {error && (
             <div className="whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
               {error}
+            </div>
+          )}
+
+          {isEdit && importWarnings.length > 0 && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
+              {t('editStack.warningsTitle', { warnings: importWarnings.join(' • ') })}
+            </div>
+          )}
+
+          {hasPreservedYaml && (
+            <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-xs text-sky-200">
+              {t('editStack.preservedHint')}
             </div>
           )}
 
@@ -908,6 +1157,7 @@ export default function NewStackModal({
                   <label className="text-xs font-medium text-slate-300">compose.yaml</label>
                   <button
                     type="button"
+                    title={t('newStack.tooltip.paste')}
                     onClick={handlePasteYaml}
                     className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
                   >
@@ -936,6 +1186,7 @@ export default function NewStackModal({
                   placeholder="TZ=UTC"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">{t('stacks.composeEnvTip')}</p>
               </div>
             </div>
           )}
@@ -943,37 +1194,42 @@ export default function NewStackModal({
           {/* MODE 1: Guided Wizard */}
           {mode === 'wizard' && (
             <div className="space-y-4">
-              {/* Quick Presets */}
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-slate-400">
-                  {t('newStack.presets')}
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {PRESETS.map((p) => (
-                    <button
-                      key={p.labelKey}
-                      type="button"
-                      onClick={() => applyPreset(p)}
-                      className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200 transition hover:border-emerald-500/50 hover:bg-slate-800"
-                    >
-                      {t(p.labelKey)}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              {!isEdit && (
+                <>
+                  {/* Quick Presets */}
+                  <div>
+                    <label className="mb-1.5 block text-xs font-medium text-slate-400">
+                      {t('newStack.presets')}
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {PRESETS.map((p) => (
+                        <button
+                          key={p.labelKey}
+                          type="button"
+                          title={t('newStack.tooltip.preset', { name: t(p.labelKey) })}
+                          onClick={() => applyPreset(p)}
+                          className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-xs text-slate-200 transition hover:border-emerald-500/50 hover:bg-slate-800"
+                        >
+                          {t(p.labelKey)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              {/* Stack name */}
-              <div>
-                <label className="mb-1 block text-xs font-medium text-slate-300">
-                  {t('newStack.stackName')}
-                </label>
-                <input
-                  value={stackName}
-                  onChange={(e) => handleStackNameChange(e.target.value)}
-                  placeholder="uptime-kuma"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
+                  {/* Stack name */}
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-slate-300">
+                      {t('newStack.stackName')}
+                    </label>
+                    <input
+                      value={stackName}
+                      onChange={(e) => handleStackNameChange(e.target.value)}
+                      placeholder="uptime-kuma"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </>
+              )}
 
               {/* Services tabs */}
               <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-800 pb-2">
@@ -986,16 +1242,21 @@ export default function NewStackModal({
                         : 'border-slate-700 bg-slate-800/60 text-slate-300 hover:bg-slate-800'
                     }`}
                   >
-                    <button type="button" onClick={() => setActiveServiceIdx(idx)}>
+                    <button
+                      type="button"
+                      title={t('newStack.tooltip.selectService', {
+                        name: s.name || `service-${idx + 1}`,
+                      })}
+                      onClick={() => setActiveServiceIdx(idx)}
+                    >
                       {s.name || `service-${idx + 1}`}
                     </button>
                     {wizardServices.length > 1 && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setWizardServices((prev) => prev.filter((_, i) => i !== idx));
-                          setActiveServiceIdx(0);
-                        }}
+                        title={t('newStack.tooltip.removeService')}
+                        aria-label={t('newStack.tooltip.removeService')}
+                        onClick={() => handleRemoveService(idx)}
                         className="text-slate-400 hover:text-rose-400"
                       >
                         <X className="h-3 w-3" />
@@ -1005,6 +1266,7 @@ export default function NewStackModal({
                 ))}
                 <button
                   type="button"
+                  title={t('newStack.addService')}
                   onClick={() => {
                     const nextIdx = wizardServices.length;
                     setWizardServices((prev) => [...prev, createEmptyService(nextIdx)]);
@@ -1021,7 +1283,7 @@ export default function NewStackModal({
               {activeService && (
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                   <div className="space-y-3 lg:col-span-7">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                       <div>
                         <label className="mb-1 block text-xs text-slate-400">
                           {t('newStack.serviceName')}
@@ -1029,10 +1291,23 @@ export default function NewStackModal({
                         <input
                           value={activeService.name}
                           onChange={(e) =>
-                            updateService(activeServiceIdx, { name: e.target.value })
+                            handleServiceNameChange(activeServiceIdx, e.target.value)
                           }
                           placeholder="app"
                           className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-slate-400">
+                          {t('newStack.containerName')}
+                        </label>
+                        <input
+                          value={activeService.containerName}
+                          onChange={(e) =>
+                            updateService(activeServiceIdx, { containerName: e.target.value })
+                          }
+                          placeholder={activeService.name || 'app'}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white"
                         />
                       </div>
                       <div>
@@ -1092,6 +1367,7 @@ export default function NewStackModal({
                         </label>
                         <button
                           type="button"
+                          title={t('newStack.addPort')}
                           onClick={() =>
                             updateService(activeServiceIdx, {
                               ports: [
@@ -1131,6 +1407,8 @@ export default function NewStackModal({
                             />
                             <button
                               type="button"
+                              title={t('common.delete')}
+                              aria-label={t('common.delete')}
                               onClick={() =>
                                 updateService(activeServiceIdx, {
                                   ports: activeService.ports.filter((_, i) => i !== pi),
@@ -1153,6 +1431,7 @@ export default function NewStackModal({
                         </label>
                         <button
                           type="button"
+                          title={t('newStack.addVolume')}
                           onClick={() =>
                             updateService(activeServiceIdx, {
                               volumes: [
@@ -1204,6 +1483,8 @@ export default function NewStackModal({
                             </label>
                             <button
                               type="button"
+                              title={t('common.delete')}
+                              aria-label={t('common.delete')}
                               onClick={() =>
                                 updateService(activeServiceIdx, {
                                   volumes: activeService.volumes.filter((_, i) => i !== vi),
@@ -1226,6 +1507,7 @@ export default function NewStackModal({
                         </label>
                         <button
                           type="button"
+                          title={t('newStack.addEnv')}
                           onClick={() =>
                             updateService(activeServiceIdx, {
                               env: [...activeService.env, { key: '', value: '' }],
@@ -1262,6 +1544,8 @@ export default function NewStackModal({
                             />
                             <button
                               type="button"
+                              title={t('common.delete')}
+                              aria-label={t('common.delete')}
                               onClick={() =>
                                 updateService(activeServiceIdx, {
                                   env: activeService.env.filter((_, i) => i !== ei),
@@ -1296,33 +1580,39 @@ export default function NewStackModal({
                           <label className="mb-1 block text-xs text-slate-400">
                             {t('newStack.dependsOn')}
                           </label>
-                          <div className="flex flex-wrap gap-2 pt-1">
-                            {wizardServices
-                              .filter((_, i) => i !== activeServiceIdx)
-                              .map((other) => {
-                                const checked = activeService.dependsOn.includes(other.name);
-                                return (
-                                  <label
-                                    key={other.name}
-                                    className="flex items-center gap-1 text-xs text-slate-300"
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) => {
-                                        const next = e.target.checked
-                                          ? [...activeService.dependsOn, other.name]
-                                          : activeService.dependsOn.filter(
-                                              (d) => d !== other.name
-                                            );
-                                        updateService(activeServiceIdx, { dependsOn: next });
-                                      }}
-                                    />
-                                    {other.name}
-                                  </label>
-                                );
-                              })}
-                          </div>
+                          {activeService.hasComplexDependsOn ? (
+                            <p className="pt-1 text-[11px] text-sky-300/80">
+                              {t('editStack.complexDependsOnHint')}
+                            </p>
+                          ) : (
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              {wizardServices
+                                .filter((_, i) => i !== activeServiceIdx)
+                                .map((other) => {
+                                  const checked = activeService.dependsOn.includes(other.name);
+                                  return (
+                                    <label
+                                      key={other.name}
+                                      className="flex items-center gap-1 text-xs text-slate-300"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          const next = e.target.checked
+                                            ? [...activeService.dependsOn, other.name]
+                                            : activeService.dependsOn.filter(
+                                                (d) => d !== other.name
+                                              );
+                                          updateService(activeServiceIdx, { dependsOn: next });
+                                        }}
+                                      />
+                                      {other.name}
+                                    </label>
+                                  );
+                                })}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1336,20 +1626,25 @@ export default function NewStackModal({
                       </span>
                       <button
                         type="button"
+                        title={isEdit ? t('editStack.applyToYaml') : t('newStack.editAsYaml')}
                         onClick={() => {
-                          setComposeYaml(generatedYaml);
-                          setMode('yaml');
+                          if (isEdit && onApplyToEditor) {
+                            onApplyToEditor(generatedYaml, envContent);
+                          } else {
+                            setComposeYaml(generatedYaml);
+                            setMode('yaml');
+                          }
                         }}
                         className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:underline"
                       >
-                        {t('newStack.editAsYaml')}
+                        {isEdit ? t('editStack.applyToYaml') : t('newStack.editAsYaml')}
                         <ArrowRight className="h-3 w-3" />
                       </button>
                     </div>
                     <pre className="max-h-56 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-emerald-300 lg:max-h-none">
                       {generatedYaml}
                     </pre>
-                    {envContent && (
+                    {(isEdit || envContent) && (
                       <div className="mt-2">
                         <label className="mb-1 block text-[11px] text-slate-400">
                           {t('newStack.associatedEnv')}
@@ -1357,10 +1652,14 @@ export default function NewStackModal({
                         <textarea
                           value={envContent}
                           onChange={(e) => setEnvContent(e.target.value)}
+                          placeholder="KEY=value"
                           rows={3}
                           spellCheck={false}
                           className="w-full rounded-lg border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-200"
                         />
+                        <p className="mt-1 text-[10px] text-slate-400">
+                          {t('stacks.composeEnvTip')}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -1385,6 +1684,7 @@ export default function NewStackModal({
                 <button
                   type="button"
                   disabled={busy || !dockerRunInput.trim()}
+                  title={t('newStack.convertBtn')}
                   onClick={handleConvertRun}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-xs font-medium text-white hover:bg-amber-500 disabled:opacity-50"
                 >
@@ -1395,8 +1695,8 @@ export default function NewStackModal({
             </div>
           )}
 
-          {/* Auto-create Nginx Proxy Host */}
-          {mode !== 'docker-run' && (
+          {/* Auto-create Nginx Proxy Host (create mode only) */}
+          {!isEdit && mode !== 'docker-run' && (
             <div className="space-y-3 rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-xs font-semibold text-sky-200">
@@ -1549,6 +1849,7 @@ export default function NewStackModal({
         <div className="pb-safe flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
           <button
             type="button"
+            title={t('common.cancel')}
             onClick={onClose}
             className="rounded-lg border border-slate-700 px-3.5 py-2 text-xs text-slate-300 hover:bg-slate-800"
           >
@@ -1560,6 +1861,7 @@ export default function NewStackModal({
               <button
                 type="button"
                 disabled={busy}
+                title={t('newStack.saveOnly')}
                 onClick={() => handleSubmit(false)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
               >
@@ -1568,10 +1870,17 @@ export default function NewStackModal({
               <button
                 type="button"
                 disabled={busy}
+                title={isEdit ? t('editStack.saveAndDeploy') : t('newStack.createAndDeploy')}
                 onClick={() => handleSubmit(true)}
                 className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
-                {busy ? t('newStack.deploying') : t('newStack.createAndDeploy')}
+                {busy
+                  ? isEdit
+                    ? t('editStack.saving')
+                    : t('newStack.deploying')
+                  : isEdit
+                    ? t('editStack.saveAndDeploy')
+                    : t('newStack.createAndDeploy')}
               </button>
             </div>
           )}
@@ -1599,6 +1908,7 @@ function ModeCard({
   return (
     <button
       type="button"
+      title={`${title} — ${subtitle}`}
       onClick={onClick}
       className={`flex flex-col items-start rounded-lg border p-2.5 text-left transition ${
         active

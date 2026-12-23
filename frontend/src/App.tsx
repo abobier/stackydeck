@@ -81,6 +81,7 @@ function LangToggle() {
     >
       <button
         type="button"
+        title={t('tooltip.langEn')}
         onClick={() => setLocale('en')}
         className={`rounded px-1.5 py-0.5 transition ${
           locale === 'en' ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
@@ -90,6 +91,7 @@ function LangToggle() {
       </button>
       <button
         type="button"
+        title={t('tooltip.langFr')}
         onClick={() => setLocale('fr')}
         className={`rounded px-1.5 py-0.5 transition ${
           locale === 'fr' ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
@@ -433,6 +435,7 @@ export default function App() {
           <button
             type="submit"
             disabled={submitting}
+            title={auth.initialized ? t('shell.auth.signIn') : t('shell.auth.initialize')}
             className="mt-5 w-full rounded-lg bg-sky-600 py-2.5 text-sm font-medium text-white hover:bg-sky-500 disabled:opacity-50"
           >
             {auth.initialized ? t('shell.auth.signIn') : t('shell.auth.initialize')}
@@ -473,6 +476,8 @@ export default function App() {
             {isAdmin && currentVersion && (
               <div className="inline-flex items-center gap-1">
                 <button
+                  type="button"
+                  title={t('tooltip.openUpdates')}
                   onClick={() => setShowUpdateModal(true)}
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
                     updateInfo?.update_available
@@ -523,6 +528,8 @@ export default function App() {
           {primaryNavItems.map((item) => (
             <button
               key={item.id}
+              type="button"
+              title={item.label}
               onClick={() => setPage(item.id)}
               className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
                 page === item.id
@@ -543,6 +550,8 @@ export default function App() {
                 {adminNavItems.map((item) => (
                   <button
                     key={item.id}
+                    type="button"
+                    title={item.label}
                     onClick={() => setPage(item.id)}
                     className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
                       page === item.id
@@ -596,6 +605,8 @@ export default function App() {
             {isAdmin && currentVersion ? (
               <div className="flex min-w-0 items-center gap-1">
                 <button
+                  type="button"
+                  title={t('tooltip.openUpdates')}
                   onClick={() => setShowUpdateModal(true)}
                   className={`inline-flex items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
                     updateInfo?.update_available
@@ -649,6 +660,7 @@ export default function App() {
                 <button
                   type="button"
                   disabled={isUpdating}
+                  title={t('shell.update.applyNow')}
                   onClick={handleApplyUpdate}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
                 >
@@ -664,6 +676,7 @@ export default function App() {
                     href={updateInfo.release_url}
                     target="_blank"
                     rel="noreferrer"
+                    title={t('tooltip.openRelease')}
                     className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-500/20"
                   >
                     {t('shell.update.viewRelease')}
@@ -672,6 +685,7 @@ export default function App() {
                 )}
                 <button
                   type="button"
+                  title={t('tooltip.openUpdates')}
                   onClick={() => setShowUpdateModal(true)}
                   className="rounded-lg border border-sky-400/30 bg-sky-500/15 px-2.5 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
                 >
@@ -679,6 +693,7 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  title={t('common.close')}
                   onClick={() => setUpdateDismissed(true)}
                   className="rounded p-1 text-sky-300/70 hover:bg-sky-500/20 hover:text-white"
                   aria-label={t('common.close')}
@@ -696,6 +711,7 @@ export default function App() {
               </div>
               <button
                 type="button"
+                title={t('tooltip.changePassword')}
                 onClick={openPwdModal}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
               >
@@ -738,6 +754,7 @@ export default function App() {
           <button
             key={item.id}
             type="button"
+            title={item.label}
             onClick={() => setPage(item.id)}
             className={`flex min-h-[56px] flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium transition ${
               page === item.id ? 'text-sky-300' : 'text-slate-400 active:text-slate-200'
@@ -770,6 +787,8 @@ export default function App() {
               <button
                 type="button"
                 disabled={pwdBusy}
+                title={t('common.close')}
+                aria-label={t('common.close')}
                 onClick={() => setShowPwdModal(false)}
                 className="text-slate-400 hover:text-white disabled:opacity-40"
               >
@@ -805,6 +824,7 @@ export default function App() {
               <button
                 type="button"
                 disabled={pwdBusy}
+                title={t('common.close')}
                 onClick={() => setShowPwdModal(false)}
                 className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
               >
@@ -813,6 +833,7 @@ export default function App() {
               <button
                 type="submit"
                 disabled={pwdBusy}
+                title={t('shell.auth.changePassword')}
                 className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 {t('common.update')}
@@ -834,6 +855,8 @@ export default function App() {
               <button
                 type="button"
                 disabled={isUpdating}
+                title={t('common.close')}
+                aria-label={t('common.close')}
                 onClick={() => setShowUpdateModal(false)}
                 className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -893,6 +916,7 @@ export default function App() {
                   ) : (
                     <button
                       type="button"
+                      title={t('shell.update.applyNow')}
                       onClick={handleApplyUpdate}
                       className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
                     >
@@ -918,6 +942,7 @@ export default function App() {
                       </code>
                       <button
                         type="button"
+                        title={t('tooltip.copyCmd')}
                         onClick={handleCopyUpdateCmd}
                         className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
                       >
@@ -943,6 +968,7 @@ export default function App() {
               <button
                 type="button"
                 disabled={checkingUpdate || isUpdating}
+                title={t('shell.update.checkNow')}
                 onClick={() => checkUpdate(true)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
               >
@@ -955,6 +981,7 @@ export default function App() {
                     href={updateInfo.release_url}
                     target="_blank"
                     rel="noreferrer"
+                    title={t('tooltip.openRelease')}
                     className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
                   >
                     {t('shell.update.viewRelease')}
@@ -964,6 +991,7 @@ export default function App() {
                 <button
                   type="button"
                   disabled={isUpdating}
+                  title={t('common.close')}
                   onClick={() => setShowUpdateModal(false)}
                   className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 disabled:cursor-not-allowed disabled:opacity-40"
                 >

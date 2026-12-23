@@ -9,6 +9,7 @@ import {
   Trash2,
   Plus,
   Layers,
+  Sparkles,
   Terminal,
   FileCode2,
   KeyRound,
@@ -16,7 +17,11 @@ import {
 import { apiRequest, wsUrl } from '../api';
 import { useI18n } from '../i18n';
 import type { StackDetail, StackSummary } from '../types';
-import NewStackModal, { type NewStackMode } from '../components/NewStackModal';
+import NewStackModal, {
+  type EditStackInitial,
+  type NewStackMode,
+  type ParsedWizardCompose,
+} from '../components/NewStackModal';
 
 export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const { t } = useI18n();
@@ -31,6 +36,8 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [newModalMode, setNewModalMode] = useState<NewStackMode | null>(null);
+  const [editWizardData, setEditWizardData] = useState<EditStackInitial | null>(null);
+  const [parsingWizard, setParsingWizard] = useState(false);
 
   const logsEndRef = useRef<HTMLDivElement>(null);
 
@@ -38,6 +45,24 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     try {
       const list = await apiRequest<StackSummary[]>('/api/stacks');
       setStacks(list);
+      setDetail((prev) => {
+        if (!prev) return prev;
+        const match = list.find((item) => item.name === prev.name);
+        if (!match) return prev;
+        if (
+          match.status === prev.status &&
+          match.running_containers === prev.running_containers &&
+          match.total_containers === prev.total_containers
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          status: match.status,
+          running_containers: match.running_containers,
+          total_containers: match.total_containers,
+        };
+      });
       if (!selectedName && list.length > 0) {
         setSelectedName(list[0].name);
       }
@@ -59,6 +84,13 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
 
   useEffect(() => {
     loadStacks();
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadStacks();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, []);
 
   useEffect(() => {
@@ -83,6 +115,28 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   useEffect(() => {
     logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [logs]);
+
+  const handleOpenEditWizard = async () => {
+    if (!detail) return;
+    setParsingWizard(true);
+    setFeedback(null);
+    try {
+      const parsed = await apiRequest<ParsedWizardCompose>('/api/stacks/parse-wizard', {
+        method: 'POST',
+        body: JSON.stringify({ compose_yaml: composeYaml }),
+      });
+      setEditWizardData({
+        name: detail.name,
+        composeYaml,
+        envContent,
+        parsed,
+      });
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setParsingWizard(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!selectedName) return;
@@ -165,6 +219,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           <button
             type="button"
             disabled={busy}
+            title={t('stacks.tooltip.refresh')}
             onClick={() => {
               loadStacks();
               if (selectedName) loadDetail(selectedName);
@@ -176,6 +231,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           </button>
           <button
             type="button"
+            title={t('stacks.tooltip.newStack')}
             onClick={() => setNewModalMode('wizard')}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
           >
@@ -210,27 +266,41 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
             </p>
           ) : (
             <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 lg:flex-col lg:gap-1 lg:overflow-x-visible lg:pb-0">
-              {stacks.map((s) => (
-                <button
-                  key={s.name}
-                  onClick={() => setSelectedName(s.name)}
-                  className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition lg:w-full lg:shrink lg:py-2.5 ${
-                    selectedName === s.name
-                      ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
-                      : 'text-slate-300 hover:bg-slate-800/80'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 truncate">
-                    <Layers className="h-4 w-4 shrink-0 text-slate-400" />
-                    <span className="truncate font-medium">{s.name}</span>
-                  </div>
-                  <StatusPill
-                    status={s.status}
-                    running={s.running_containers}
-                    total={s.total_containers}
-                  />
-                </button>
-              ))}
+              {stacks.map((s) => {
+                const statusLabel = getStackStatusLabel(s.status, t);
+                const dotColor =
+                  s.status === 'running'
+                    ? 'bg-emerald-400'
+                    : s.status === 'partial'
+                      ? 'bg-amber-400'
+                      : s.status === 'stopped'
+                        ? 'bg-rose-400'
+                        : 'bg-slate-500';
+                return (
+                  <button
+                    key={s.name}
+                    type="button"
+                    title={`${s.name} — ${statusLabel} (${s.running_containers}/${s.total_containers})`}
+                    onClick={() => setSelectedName(s.name)}
+                    className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition lg:w-full lg:shrink lg:py-2.5 ${
+                      selectedName === s.name
+                        ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
+                        : 'text-slate-300 hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
+                      <Layers className="h-4 w-4 shrink-0 text-slate-400" />
+                      <span className="truncate font-medium">{s.name}</span>
+                    </div>
+                    <StatusPill
+                      status={s.status}
+                      running={s.running_containers}
+                      total={s.total_containers}
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -242,7 +312,14 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           <div className="rounded-xl border border-slate-800 bg-slate-900/70">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 p-4">
               <div>
-                <h2 className="text-lg font-semibold text-white">{detail.name}</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold text-white">{detail.name}</h2>
+                  <StatusPill
+                    status={detail.status}
+                    running={detail.running_containers}
+                    total={detail.total_containers}
+                  />
+                </div>
                 <p className="text-xs text-slate-400">
                   /opt/stacks/{detail.name}/{detail.compose_file}
                 </p>
@@ -250,6 +327,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
               <div className="flex flex-wrap gap-2">
                 <button
                   disabled={busy}
+                  title={t('stacks.tooltip.up')}
                   onClick={() => handleAction('up')}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
@@ -258,6 +336,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 </button>
                 <button
                   disabled={busy}
+                  title={t('stacks.tooltip.update')}
                   onClick={() => handleAction('update')}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
                 >
@@ -266,6 +345,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 </button>
                 <button
                   disabled={busy}
+                  title={t('stacks.tooltip.restart')}
                   onClick={() => handleAction('restart')}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
@@ -274,6 +354,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 </button>
                 <button
                   disabled={busy}
+                  title={t('stacks.tooltip.down')}
                   onClick={() => handleAction('down')}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600/20 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-600/30 disabled:opacity-50"
                 >
@@ -282,6 +363,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 </button>
                 <button
                   disabled={busy}
+                  title={t('stacks.tooltip.save')}
                   onClick={handleSave}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
@@ -290,6 +372,8 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 </button>
                 <button
                   disabled={busy}
+                  title={t('stacks.tooltip.delete')}
+                  aria-label={t('stacks.tooltip.delete')}
                   onClick={handleDelete}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600/20 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-600/30 disabled:opacity-50"
                 >
@@ -298,41 +382,67 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
               </div>
             </div>
 
-            <div className="flex gap-1 border-b border-slate-800 px-4 pt-2">
-              <TabBtn
-                active={activeTab === 'compose'}
-                onClick={() => setActiveTab('compose')}
-                icon={<FileCode2 className="h-3.5 w-3.5" />}
-                label={detail.compose_file}
-              />
-              <TabBtn
-                active={activeTab === 'env'}
-                onClick={() => setActiveTab('env')}
-                icon={<KeyRound className="h-3.5 w-3.5" />}
-                label=".env"
-              />
-              <TabBtn
-                active={activeTab === 'logs'}
-                onClick={() => setActiveTab('logs')}
-                icon={<Terminal className="h-3.5 w-3.5" />}
-                label={t('stacks.tab.logs')}
-              />
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 pt-2">
+              <div className="flex gap-1">
+                <TabBtn
+                  active={activeTab === 'compose'}
+                  onClick={() => setActiveTab('compose')}
+                  icon={<FileCode2 className="h-3.5 w-3.5" />}
+                  label={detail.compose_file}
+                  title={t('stacks.tooltip.tabCompose')}
+                />
+                <TabBtn
+                  active={activeTab === 'env'}
+                  onClick={() => setActiveTab('env')}
+                  icon={<KeyRound className="h-3.5 w-3.5" />}
+                  label=".env"
+                  title={t('stacks.tooltip.tabEnv')}
+                />
+                <TabBtn
+                  active={activeTab === 'logs'}
+                  onClick={() => setActiveTab('logs')}
+                  icon={<Terminal className="h-3.5 w-3.5" />}
+                  label={t('stacks.tab.logs')}
+                  title={t('stacks.tooltip.tabLogs')}
+                />
+              </div>
+              <button
+                type="button"
+                disabled={busy || parsingWizard}
+                title={t('stacks.tooltip.editWizard')}
+                onClick={handleOpenEditWizard}
+                className="mb-1.5 inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {parsingWizard ? t('stacks.openingWizard') : t('stacks.editWithWizard')}
+              </button>
             </div>
 
             <div className="p-4">
               {activeTab === 'compose' && (
-                <textarea
-                  value={composeYaml}
-                  onChange={(e) => setComposeYaml(e.target.value)}
-                  spellCheck={false}
-                  rows={20}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-sky-500 focus:outline-none"
-                />
+                <div className="space-y-2">
+                  <textarea
+                    value={composeYaml}
+                    onChange={(e) => setComposeYaml(e.target.value)}
+                    spellCheck={false}
+                    rows={20}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-sky-500 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-400">{t('stacks.composeEnvTip')}</p>
+                </div>
               )}
               {activeTab === 'env' && (
                 <div className="space-y-2.5">
-                  <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
-                    {t('stacks.globalEnvHint')}
+                  <div className="space-y-1.5 rounded-lg border border-sky-500/25 bg-sky-500/10 px-3.5 py-2.5 text-[11px] text-sky-100">
+                    <div className="flex items-center gap-1.5 font-semibold text-sky-300">
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                      <span>{t('stacks.envGuide.title')}</span>
+                    </div>
+                    <ul className="list-disc space-y-1 pl-4 text-sky-100/90">
+                      <li>{t('stacks.envGuide.define')}</li>
+                      <li>{t('stacks.envGuide.use')}</li>
+                      <li>{t('stacks.envGuide.global')}</li>
+                    </ul>
                   </div>
                   <textarea
                     value={envContent}
@@ -357,6 +467,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
             <p className="text-sm text-slate-400">{t('stacks.emptyStateTitle')}</p>
             <button
               type="button"
+              title={t('stacks.tooltip.newStack')}
               onClick={() => setNewModalMode('wizard')}
               className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
             >
@@ -395,8 +506,46 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           }}
         />
       )}
+
+      {editWizardData && (
+        <NewStackModal
+          editStack={editWizardData}
+          baseDomain={baseDomain}
+          onClose={() => setEditWizardData(null)}
+          onApplyToEditor={(nextYaml, nextEnv) => {
+            setComposeYaml(nextYaml);
+            setEnvContent(nextEnv);
+            setActiveTab('compose');
+            setEditWizardData(null);
+          }}
+          onSaved={async (savedName, deployed, output) => {
+            setEditWizardData(null);
+            await loadStacks();
+            await loadDetail(savedName);
+            const parts = [
+              deployed
+                ? t('stacks.savedAndDeployed', { name: savedName })
+                : t('stacks.saved'),
+            ];
+            if (output) {
+              parts.push(output);
+            }
+            setFeedback({
+              type: 'ok',
+              text: parts.join('\n'),
+            });
+          }}
+        />
+      )}
     </div>
   );
+}
+
+function getStackStatusLabel(status: string, t: (key: any) => string): string {
+  if (status === 'running') return t('stacks.status.running');
+  if (status === 'partial') return t('stacks.status.partial');
+  if (status === 'stopped') return t('stacks.status.stopped');
+  return t('stacks.status.inactive');
 }
 
 function StatusPill({
@@ -408,15 +557,26 @@ function StatusPill({
   running: number;
   total: number;
 }) {
+  const { t } = useI18n();
+  const label = getStackStatusLabel(status, t);
   const styles =
     status === 'running'
       ? 'bg-emerald-500/15 text-emerald-400'
       : status === 'partial'
         ? 'bg-amber-500/15 text-amber-400'
-        : 'bg-slate-800 text-slate-400';
+        : status === 'stopped'
+          ? 'bg-rose-500/15 text-rose-400'
+          : 'bg-slate-800 text-slate-400';
   return (
-    <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${styles}`}>
-      {running}/{total}
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${styles}`}
+    >
+      <span>{label}</span>
+      {total > 0 && (
+        <span className="font-mono text-[10px] opacity-85">
+          {running}/{total}
+        </span>
+      )}
     </span>
   );
 }
@@ -426,15 +586,19 @@ function TabBtn({
   onClick,
   icon,
   label,
+  title,
 }: {
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;
   label: string;
+  title?: string;
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
+      title={title}
       className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium transition ${
         active
           ? 'border-sky-400 text-sky-300'

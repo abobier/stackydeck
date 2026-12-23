@@ -75,6 +75,55 @@ pub struct ConvertRunPayload {
     pub command: String,
 }
 
+#[derive(Deserialize)]
+pub struct ParseWizardPayload {
+    pub compose_yaml: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct WizardPortDto {
+    pub host: String,
+    pub container: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct WizardVolumeDto {
+    pub source: String,
+    pub target: String,
+    pub readonly: bool,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct WizardEnvDto {
+    pub key: String,
+    pub value: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct WizardServiceDto {
+    pub name: String,
+    pub container_name: String,
+    pub image: String,
+    pub restart: String,
+    pub attach_proxy_net: bool,
+    pub extra_networks: Vec<String>,
+    pub ports: Vec<WizardPortDto>,
+    pub volumes: Vec<WizardVolumeDto>,
+    pub env: Vec<WizardEnvDto>,
+    pub command: String,
+    pub depends_on: Vec<String>,
+    pub has_complex_depends_on: bool,
+    pub extra_yaml: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ParsedWizardCompose {
+    pub services: Vec<WizardServiceDto>,
+    pub extra_networks_yaml: String,
+    pub extra_top_level_yaml: String,
+    pub warnings: Vec<String>,
+}
+
 fn stack_name_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap())
@@ -621,6 +670,483 @@ pub async fn convert_run_endpoint(Json(payload): Json<ConvertRunPayload>) -> Res
     }
 }
 
+fn yaml_value_to_string(val: &serde_yaml::Value) -> String {
+    match val {
+        serde_yaml::Value::String(s) => s.clone(),
+        serde_yaml::Value::Number(n) => n.to_string(),
+        serde_yaml::Value::Bool(b) => b.to_string(),
+        serde_yaml::Value::Null => String::new(),
+        other => serde_yaml::to_string(other)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default(),
+    }
+}
+
+fn serialize_yaml_mapping(map: &serde_yaml::Mapping) -> String {
+    if map.is_empty() {
+        return String::new();
+    }
+    let raw = serde_yaml::to_string(&serde_yaml::Value::Mapping(map.clone())).unwrap_or_default();
+    let stripped = raw.strip_prefix("---\n").unwrap_or(&raw);
+    stripped.trim_end().to_string()
+}
+
+fn is_empty_yaml_value(val: &serde_yaml::Value) -> bool {
+    match val {
+        serde_yaml::Value::Null => true,
+        serde_yaml::Value::Mapping(m) => m.is_empty(),
+        _ => false,
+    }
+}
+
+fn parse_compose_for_wizard(compose_yaml: &str) -> Result<ParsedWizardCompose, String> {
+    let doc: serde_yaml::Value =
+        serde_yaml::from_str(compose_yaml).map_err(|e| format!("Invalid YAML: {e}"))?;
+
+    let mut warnings: Vec<String> = Vec::new();
+    let default_empty_service = || WizardServiceDto {
+        name: "app".to_string(),
+        container_name: String::new(),
+        image: String::new(),
+        restart: "unless-stopped".to_string(),
+        attach_proxy_net: false,
+        extra_networks: Vec::new(),
+        ports: Vec::new(),
+        volumes: Vec::new(),
+        env: Vec::new(),
+        command: String::new(),
+        depends_on: Vec::new(),
+        has_complex_depends_on: false,
+        extra_yaml: String::new(),
+    };
+
+    if doc.is_null() {
+        warnings.push("Empty Compose file: initialized with a blank 'app' service.".to_string());
+        return Ok(ParsedWizardCompose {
+            services: vec![default_empty_service()],
+            extra_networks_yaml: String::new(),
+            extra_top_level_yaml: String::new(),
+            warnings,
+        });
+    }
+
+    let Some(root_map) = doc.as_mapping() else {
+        return Err("Invalid YAML: top-level document must be a mapping.".to_string());
+    };
+
+    let mut extra_networks_map = serde_yaml::Mapping::new();
+    if let Some(serde_yaml::Value::Mapping(nets)) =
+        root_map.get(serde_yaml::Value::String("networks".to_string()))
+    {
+        for (k, v) in nets {
+            let key_str = yaml_value_to_string(k);
+            if key_str != "stackydeck-net" {
+                extra_networks_map.insert(k.clone(), v.clone());
+            }
+        }
+    }
+
+    let mut extra_top_level_map = serde_yaml::Mapping::new();
+    for (k, v) in root_map {
+        let key_str = yaml_value_to_string(k);
+        if key_str != "services" && key_str != "networks" {
+            extra_top_level_map.insert(k.clone(), v.clone());
+        }
+    }
+
+    let mut services: Vec<WizardServiceDto> = Vec::new();
+    let services_val = root_map.get(serde_yaml::Value::String("services".to_string()));
+    if let Some(serde_yaml::Value::Mapping(svc_map)) = services_val {
+        for (svc_key, svc_val) in svc_map {
+            let svc_name = yaml_value_to_string(svc_key);
+            let Some(props) = svc_val.as_mapping() else {
+                warnings.push(format!(
+                    "Service '{svc_name}' is not a mapping and was initialized blank."
+                ));
+                let mut blank = default_empty_service();
+                blank.name = svc_name;
+                services.push(blank);
+                continue;
+            };
+
+            let mut container_name = String::new();
+            let mut image = String::new();
+            let mut restart = "no".to_string();
+            let mut attach_proxy_net = false;
+            let mut extra_networks: Vec<String> = Vec::new();
+            let mut ports: Vec<WizardPortDto> = Vec::new();
+            let mut volumes: Vec<WizardVolumeDto> = Vec::new();
+            let mut env: Vec<WizardEnvDto> = Vec::new();
+            let mut command = String::new();
+            let mut depends_on: Vec<String> = Vec::new();
+            let mut has_complex_depends_on = false;
+            let mut extra_map = serde_yaml::Mapping::new();
+
+            for (k, v) in props {
+                let key = yaml_value_to_string(k);
+                match key.as_str() {
+                    "container_name" => {
+                        container_name = yaml_value_to_string(v).trim().to_string();
+                    }
+                    "image" => {
+                        image = yaml_value_to_string(v).trim().to_string();
+                    }
+                    "restart" => {
+                        let raw_restart = yaml_value_to_string(v).trim().to_string();
+                        if matches!(
+                            raw_restart.as_str(),
+                            "unless-stopped" | "always" | "on-failure" | "no"
+                        ) {
+                            restart = raw_restart;
+                        } else if !raw_restart.is_empty() {
+                            warnings.push(format!(
+                                "Service '{svc_name}': unknown restart policy '{raw_restart}', preserved in advanced YAML."
+                            ));
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    }
+                    "command" => match v {
+                        serde_yaml::Value::String(s) => {
+                            command = s.trim().to_string();
+                        }
+                        serde_yaml::Value::Sequence(seq) => {
+                            let parts: Vec<String> =
+                                seq.iter().map(yaml_value_to_string).collect();
+                            command = shell_words::join(parts);
+                        }
+                        serde_yaml::Value::Null => {}
+                        other => {
+                            command = yaml_value_to_string(other);
+                        }
+                    },
+                    "ports" => {
+                        if let serde_yaml::Value::Sequence(seq) = v {
+                            for item in seq {
+                                match item {
+                                    serde_yaml::Value::String(s) => {
+                                        let trimmed = s.trim();
+                                        if trimmed.is_empty() {
+                                            continue;
+                                        }
+                                        if let Some((host, container)) = trimmed.rsplit_once(':') {
+                                            ports.push(WizardPortDto {
+                                                host: host.trim().to_string(),
+                                                container: container.trim().to_string(),
+                                            });
+                                        } else {
+                                            ports.push(WizardPortDto {
+                                                host: String::new(),
+                                                container: trimmed.to_string(),
+                                            });
+                                        }
+                                    }
+                                    serde_yaml::Value::Number(n) => {
+                                        ports.push(WizardPortDto {
+                                            host: String::new(),
+                                            container: n.to_string(),
+                                        });
+                                    }
+                                    serde_yaml::Value::Mapping(m) => {
+                                        let target = m
+                                            .get(serde_yaml::Value::String("target".to_string()))
+                                            .map(yaml_value_to_string)
+                                            .unwrap_or_default();
+                                        let published = m
+                                            .get(serde_yaml::Value::String("published".to_string()))
+                                            .map(yaml_value_to_string)
+                                            .unwrap_or_default();
+                                        let host_ip = m
+                                            .get(serde_yaml::Value::String("host_ip".to_string()))
+                                            .map(yaml_value_to_string)
+                                            .unwrap_or_default();
+                                        let protocol = m
+                                            .get(serde_yaml::Value::String("protocol".to_string()))
+                                            .map(yaml_value_to_string)
+                                            .unwrap_or_default();
+                                        let host = if !host_ip.is_empty() && !published.is_empty() {
+                                            format!("{host_ip}:{published}")
+                                        } else {
+                                            published
+                                        };
+                                        let container = if !protocol.is_empty()
+                                            && protocol != "tcp"
+                                            && !target.is_empty()
+                                        {
+                                            format!("{target}/{protocol}")
+                                        } else {
+                                            target
+                                        };
+                                        if m.contains_key(serde_yaml::Value::String(
+                                            "mode".to_string(),
+                                        )) || m.contains_key(serde_yaml::Value::String(
+                                            "app_protocol".to_string(),
+                                        )) {
+                                            warnings.push(format!(
+                                                "Service '{svc_name}': long port syntax options were simplified to '{host}:{container}'."
+                                            ));
+                                        }
+                                        ports.push(WizardPortDto { host, container });
+                                    }
+                                    _ => {
+                                        warnings.push(format!(
+                                            "Service '{svc_name}': unsupported port entry skipped."
+                                        ));
+                                    }
+                                }
+                            }
+                        } else {
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    }
+                    "volumes" => {
+                        if let serde_yaml::Value::Sequence(seq) = v {
+                            for item in seq {
+                                match item {
+                                    serde_yaml::Value::String(s) => {
+                                        let trimmed = s.trim();
+                                        if trimmed.is_empty() {
+                                            continue;
+                                        }
+                                        let parts: Vec<&str> = trimmed.split(':').collect();
+                                        match parts.as_slice() {
+                                            [target] => volumes.push(WizardVolumeDto {
+                                                source: String::new(),
+                                                target: target.trim().to_string(),
+                                                readonly: false,
+                                            }),
+                                            [a, b] => {
+                                                let b_trim = b.trim();
+                                                if b_trim == "ro" || b_trim == "rw" {
+                                                    volumes.push(WizardVolumeDto {
+                                                        source: String::new(),
+                                                        target: a.trim().to_string(),
+                                                        readonly: b_trim == "ro",
+                                                    });
+                                                } else {
+                                                    volumes.push(WizardVolumeDto {
+                                                        source: a.trim().to_string(),
+                                                        target: b_trim.to_string(),
+                                                        readonly: false,
+                                                    });
+                                                }
+                                            }
+                                            [source, target, opts] => {
+                                                let ro =
+                                                    opts.split(',').any(|o| o.trim() == "ro");
+                                                let other_opts: Vec<&str> = opts
+                                                    .split(',')
+                                                    .map(str::trim)
+                                                    .filter(|o| {
+                                                        !o.is_empty() && *o != "ro" && *o != "rw"
+                                                    })
+                                                    .collect();
+                                                if !other_opts.is_empty() {
+                                                    warnings.push(format!(
+                                                        "Service '{svc_name}': volume option(s) '{}' on '{}' were simplified.",
+                                                        other_opts.join(","),
+                                                        target.trim()
+                                                    ));
+                                                }
+                                                volumes.push(WizardVolumeDto {
+                                                    source: source.trim().to_string(),
+                                                    target: target.trim().to_string(),
+                                                    readonly: ro,
+                                                });
+                                            }
+                                            _ => {
+                                                warnings.push(format!(
+                                                    "Service '{svc_name}': complex volume '{trimmed}' was simplified."
+                                                ));
+                                                volumes.push(WizardVolumeDto {
+                                                    source: String::new(),
+                                                    target: trimmed.to_string(),
+                                                    readonly: false,
+                                                });
+                                            }
+                                        }
+                                    }
+                                    serde_yaml::Value::Mapping(m) => {
+                                        let source = m
+                                            .get(serde_yaml::Value::String("source".to_string()))
+                                            .map(yaml_value_to_string)
+                                            .unwrap_or_default();
+                                        let target = m
+                                            .get(serde_yaml::Value::String("target".to_string()))
+                                            .map(yaml_value_to_string)
+                                            .unwrap_or_default();
+                                        let readonly = m
+                                            .get(serde_yaml::Value::String("read_only".to_string()))
+                                            .and_then(|val| val.as_bool())
+                                            .unwrap_or(false);
+                                        if m.get(serde_yaml::Value::String("type".to_string()))
+                                            .and_then(|val| val.as_str())
+                                            == Some("tmpfs")
+                                        {
+                                            warnings.push(format!(
+                                                "Service '{svc_name}': tmpfs volume '{target}' was simplified."
+                                            ));
+                                        }
+                                        volumes.push(WizardVolumeDto {
+                                            source,
+                                            target,
+                                            readonly,
+                                        });
+                                    }
+                                    _ => {
+                                        warnings.push(format!(
+                                            "Service '{svc_name}': unsupported volume entry skipped."
+                                        ));
+                                    }
+                                }
+                            }
+                        } else {
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    }
+                    "environment" => match v {
+                        serde_yaml::Value::Sequence(seq) => {
+                            for item in seq {
+                                let raw_env = yaml_value_to_string(item);
+                                if let Some((ek, ev)) = raw_env.split_once('=') {
+                                    env.push(WizardEnvDto {
+                                        key: ek.trim().to_string(),
+                                        value: ev.to_string(),
+                                    });
+                                } else if !raw_env.trim().is_empty() {
+                                    env.push(WizardEnvDto {
+                                        key: raw_env.trim().to_string(),
+                                        value: String::new(),
+                                    });
+                                }
+                            }
+                        }
+                        serde_yaml::Value::Mapping(map) => {
+                            for (ek, ev) in map {
+                                env.push(WizardEnvDto {
+                                    key: yaml_value_to_string(ek).trim().to_string(),
+                                    value: yaml_value_to_string(ev),
+                                });
+                            }
+                        }
+                        serde_yaml::Value::Null => {}
+                        _ => {
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    },
+                    "depends_on" => match v {
+                        serde_yaml::Value::Sequence(seq) => {
+                            for item in seq {
+                                let dep = yaml_value_to_string(item).trim().to_string();
+                                if !dep.is_empty() && !depends_on.contains(&dep) {
+                                    depends_on.push(dep);
+                                }
+                            }
+                        }
+                        serde_yaml::Value::Mapping(map) => {
+                            let is_complex = map.values().any(|val| !is_empty_yaml_value(val));
+                            if is_complex {
+                                has_complex_depends_on = true;
+                                extra_map.insert(k.clone(), v.clone());
+                            } else {
+                                for dk in map.keys() {
+                                    let dep = yaml_value_to_string(dk).trim().to_string();
+                                    if !dep.is_empty() && !depends_on.contains(&dep) {
+                                        depends_on.push(dep);
+                                    }
+                                }
+                            }
+                        }
+                        serde_yaml::Value::Null => {}
+                        _ => {
+                            has_complex_depends_on = true;
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    },
+                    "networks" => match v {
+                        serde_yaml::Value::Sequence(seq) => {
+                            for item in seq {
+                                let net = yaml_value_to_string(item).trim().to_string();
+                                if net == "stackydeck-net" {
+                                    attach_proxy_net = true;
+                                } else if !net.is_empty()
+                                    && net != "default"
+                                    && !extra_networks.contains(&net)
+                                {
+                                    extra_networks.push(net);
+                                }
+                            }
+                        }
+                        serde_yaml::Value::Mapping(map) => {
+                            for (nk, nv) in map {
+                                let net = yaml_value_to_string(nk).trim().to_string();
+                                if !is_empty_yaml_value(nv) {
+                                    warnings.push(format!(
+                                        "Service '{svc_name}': custom network options on '{net}' were simplified."
+                                    ));
+                                }
+                                if net == "stackydeck-net" {
+                                    attach_proxy_net = true;
+                                } else if !net.is_empty()
+                                    && net != "default"
+                                    && !extra_networks.contains(&net)
+                                {
+                                    extra_networks.push(net);
+                                }
+                            }
+                        }
+                        serde_yaml::Value::Null => {}
+                        _ => {
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    },
+                    _ => {
+                        extra_map.insert(k.clone(), v.clone());
+                    }
+                }
+            }
+
+            services.push(WizardServiceDto {
+                name: svc_name,
+                container_name,
+                image,
+                restart,
+                attach_proxy_net,
+                extra_networks,
+                ports,
+                volumes,
+                env,
+                command,
+                depends_on,
+                has_complex_depends_on,
+                extra_yaml: serialize_yaml_mapping(&extra_map),
+            });
+        }
+    }
+
+    if services.is_empty() {
+        warnings.push("No services found in Compose file: initialized with a blank 'app' service.".to_string());
+        services.push(default_empty_service());
+    }
+
+    Ok(ParsedWizardCompose {
+        services,
+        extra_networks_yaml: serialize_yaml_mapping(&extra_networks_map),
+        extra_top_level_yaml: serialize_yaml_mapping(&extra_top_level_map),
+        warnings,
+    })
+}
+
+pub async fn parse_wizard_endpoint(Json(payload): Json<ParseWizardPayload>) -> Response {
+    match parse_compose_for_wizard(&payload.compose_yaml) {
+        Ok(res) => Json(res).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
 async fn run_compose_cmd(
     state: &AppState,
     dir: &PathBuf,
@@ -809,5 +1335,109 @@ services:
             extract_default_proxy_target(yaml_expose, "demo"),
             ("app".to_string(), 8080)
         );
+    }
+
+    #[test]
+    fn parses_compose_for_wizard_and_preserves_advanced_fields() {
+        let yaml = r#"
+services:
+  web:
+    container_name: my-web
+    image: nginx:alpine
+    restart: always
+    command: ["nginx", "-g", "daemon off;"]
+    ports:
+      - "127.0.0.1:8080:80"
+      - target: 8443
+        published: 9443
+        protocol: udp
+    volumes:
+      - ./html:/usr/share/nginx/html:ro
+      - type: volume
+        source: cache_vol
+        target: /var/cache/nginx
+        read_only: false
+    environment:
+      TZ: Europe/Brussels
+      DEBUG: true
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - default
+      - stackydeck-net
+      - backend-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost"]
+    logging:
+      driver: json-file
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=app
+    depends_on:
+      - cache
+  cache:
+    image: redis:7-alpine
+volumes:
+  cache_vol:
+networks:
+  stackydeck-net:
+    external: true
+  backend-net:
+    driver: bridge
+"#;
+        let parsed = parse_compose_for_wizard(yaml).expect("should parse valid compose");
+        assert_eq!(parsed.services.len(), 3);
+
+        let web = &parsed.services[0];
+        assert_eq!(web.name, "web");
+        assert_eq!(web.container_name, "my-web");
+        assert_eq!(web.image, "nginx:alpine");
+        assert_eq!(web.restart, "always");
+        assert!(web.command.contains("nginx"));
+        assert!(web.attach_proxy_net);
+        assert_eq!(web.extra_networks, vec!["backend-net".to_string()]);
+        assert_eq!(web.ports.len(), 2);
+        assert_eq!(web.ports[0].host, "127.0.0.1:8080");
+        assert_eq!(web.ports[0].container, "80");
+        assert_eq!(web.ports[1].host, "9443");
+        assert_eq!(web.ports[1].container, "8443/udp");
+        assert_eq!(web.volumes.len(), 2);
+        assert_eq!(web.volumes[0].source, "./html");
+        assert_eq!(web.volumes[0].target, "/usr/share/nginx/html");
+        assert!(web.volumes[0].readonly);
+        assert_eq!(web.volumes[1].source, "cache_vol");
+        assert!(!web.volumes[1].readonly);
+        assert!(web.env.iter().any(|e| e.key == "TZ" && e.value == "Europe/Brussels"));
+        assert!(web.env.iter().any(|e| e.key == "DEBUG" && e.value == "true"));
+        assert!(web.has_complex_depends_on);
+        assert!(web.depends_on.is_empty());
+        assert!(web.extra_yaml.contains("healthcheck:"));
+        assert!(web.extra_yaml.contains("logging:"));
+        assert!(web.extra_yaml.contains("depends_on:"));
+        assert!(web.extra_yaml.contains("service_healthy"));
+
+        let db = &parsed.services[1];
+        assert!(!db.has_complex_depends_on);
+        assert_eq!(db.depends_on, vec!["cache".to_string()]);
+        assert_eq!(db.env[0].key, "POSTGRES_DB");
+        assert_eq!(db.env[0].value, "app");
+
+        let cache = &parsed.services[2];
+        assert_eq!(cache.restart, "no");
+
+        assert!(parsed.extra_networks_yaml.contains("backend-net:"));
+        assert!(!parsed.extra_networks_yaml.contains("stackydeck-net:"));
+        assert!(parsed.extra_top_level_yaml.contains("volumes:"));
+        assert!(parsed.extra_top_level_yaml.contains("cache_vol:"));
+    }
+
+    #[test]
+    fn rejects_invalid_yaml_in_wizard_parser() {
+        let bad = "services:\n  web:\n    image: [unclosed";
+        let err = parse_compose_for_wizard(bad).unwrap_err();
+        assert!(err.starts_with("Invalid YAML:"));
     }
 }

@@ -296,6 +296,8 @@ export default function Dashboard() {
           {ranges.map((r) => (
             <button
               key={r.minutes}
+              type="button"
+              title={t('dashboard.tooltip.range', { range: r.label })}
               onClick={() => setMinutes(r.minutes)}
               className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                 minutes === r.minutes
@@ -715,6 +717,7 @@ export default function Dashboard() {
             <button
               type="button"
               onClick={() => setMountHintDismissed(true)}
+              title={t('common.close')}
               aria-label={t('common.close')}
               className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
             >

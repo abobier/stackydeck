@@ -527,6 +527,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
           {canManage && (
             <button
               type="button"
+              title={t('apps.tooltip.addApp')}
               onClick={openCreateModal}
               className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
             >
@@ -548,6 +549,8 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
           <span>{feedback.text}</span>
           <button
             type="button"
+            title={t('common.close')}
+            aria-label={t('common.close')}
             onClick={() => setFeedback(null)}
             className="opacity-70 hover:opacity-100"
           >
@@ -572,6 +575,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
           <div className="flex flex-wrap items-center gap-1">
             <button
               type="button"
+              title={t('apps.tooltip.filterCategory', { category: t('apps.allCategories') })}
               onClick={() => setCategory('__all__')}
               className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 category === '__all__'
@@ -585,6 +589,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
               <button
                 key={cat}
                 type="button"
+                title={t('apps.tooltip.filterCategory', { category: cat })}
                 onClick={() => setCategory(cat)}
                 className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                   category === cat
@@ -601,6 +606,9 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
         {canManage && hiddenCount > 0 && (
           <button
             type="button"
+            title={
+              showHidden ? t('apps.hideHidden') : t('apps.showHidden', { count: hiddenCount })
+            }
             onClick={() => setShowHidden((v) => !v)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
           >
@@ -624,6 +632,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
           {canManage && (
             <button
               type="button"
+              title={t('apps.tooltip.addApp')}
               onClick={openCreateModal}
               className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
             >
@@ -744,6 +753,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                   href={tile.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  title={t('apps.tooltip.openApp', { name: tile.display_name, url: tile.url })}
                   className="block rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/50"
                 >
                   {cardInner}
@@ -793,6 +803,8 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
               </h3>
               <button
                 type="button"
+                title={t('common.close')}
+                aria-label={t('common.close')}
                 onClick={() => setForm(null)}
                 className="text-slate-400 hover:text-white"
               >
@@ -927,6 +939,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                     href="https://dashboardicons.com"
                     target="_blank"
                     rel="noreferrer"
+                    title="https://dashboardicons.com"
                     className="inline-flex items-center gap-1 text-[10px] text-sky-400 hover:underline"
                   >
                     dashboardicons.com
@@ -1012,6 +1025,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                   />
                   <button
                     type="button"
+                    title={t('apps.modal.uploadImage')}
                     onClick={() => fileInputRef.current?.click()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs text-slate-200 hover:bg-slate-700"
                   >
@@ -1021,6 +1035,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                   {faviconCandidate && (
                     <button
                       type="button"
+                      title={t('apps.modal.useFavicon')}
                       onClick={() => setForm({ ...form, icon_url: faviconCandidate })}
                       className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-2 text-xs text-sky-300 hover:bg-sky-500/20"
                     >
@@ -1030,6 +1045,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                   {form.icon_url && (
                     <button
                       type="button"
+                      title={t('apps.modal.clearImage')}
                       onClick={() => setForm({ ...form, icon_url: '' })}
                       className="rounded-lg border border-slate-700 px-2.5 py-2 text-xs text-slate-400 hover:text-white"
                     >
@@ -1046,6 +1062,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                   </label>
                   <button
                     type="button"
+                    title={t('apps.modal.autoIcon')}
                     onClick={() => setForm({ ...form, icon_url: '', icon_name: '' })}
                     className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
                       !form.icon_url && !form.icon_name
@@ -1085,6 +1102,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                     <button
                       key={opt.id}
                       type="button"
+                      title={t('apps.tooltip.accentColor', { color: opt.id })}
                       onClick={() => setForm({ ...form, accent: opt.id })}
                       aria-label={opt.id}
                       className={`h-7 w-7 rounded-full transition ${opt.swatch} ${
@@ -1116,6 +1134,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                   <button
                     type="button"
                     disabled={saving}
+                    title={form.is_custom ? t('apps.modal.deleteTile') : t('apps.modal.resetDefaults')}
                     onClick={handleDeleteOrReset}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50 ${
                       form.is_custom
@@ -1140,6 +1159,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
               <div className="flex gap-2">
                 <button
                   type="button"
+                  title={t('common.cancel')}
                   onClick={() => setForm(null)}
                   className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
                 >
@@ -1148,6 +1168,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                 <button
                   type="submit"
                   disabled={saving}
+                  title={t('common.save')}
                   className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                 >
                   {t('common.save')}
