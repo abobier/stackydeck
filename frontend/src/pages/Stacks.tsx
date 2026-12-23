@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Play,
   Square,
   RotateCw,
@@ -19,6 +21,27 @@ import { useI18n } from '../i18n';
 import type { StackDetail, StackSummary } from '../types';
 import NewStackModal, { type NewStackMode } from '../components/NewStackModal';
 
+function extractServiceNames(yaml: string): string[] {
+  const names: string[] = [];
+  let inServices = false;
+  for (const rawLine of yaml.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (/^services:\s*$/.test(rawLine)) {
+      inServices = true;
+      continue;
+    }
+    if (inServices) {
+      if (!/^\s/.test(rawLine)) {
+        break;
+      }
+      const match = rawLine.match(/^  ([a-zA-Z0-9_.-]+):\s*(?:#.*)?$/);
+      if (match) names.push(match[1]);
+    }
+  }
+  return names;
+}
+
 export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const { t } = useI18n();
   const [stacks, setStacks] = useState<StackSummary[]>([]);
@@ -27,6 +50,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const [composeYaml, setComposeYaml] = useState('');
   const [envContent, setEnvContent] = useState('');
   const [activeTab, setActiveTab] = useState<'compose' | 'env' | 'logs'>('compose');
+  const [yamlExpanded, setYamlExpanded] = useState(false);
   const [logs, setLogs] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -65,6 +89,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   useEffect(() => {
     if (selectedName) {
       setLogs('');
+      setYamlExpanded(false);
       loadDetail(selectedName);
     } else {
       setDetail(null);
@@ -312,15 +337,63 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
             </div>
 
             <div className="p-4">
-              {activeTab === 'compose' && (
-                <textarea
-                  value={composeYaml}
-                  onChange={(e) => setComposeYaml(e.target.value)}
-                  spellCheck={false}
-                  rows={20}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-sky-500 focus:outline-none"
-                />
-              )}
+              {activeTab === 'compose' && (() => {
+                const lineCount = composeYaml ? composeYaml.split(/\r?\n/).length : 0;
+                const services = extractServiceNames(composeYaml);
+                return yamlExpanded ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-mono text-slate-400">
+                        {detail.compose_file} •{' '}
+                        {t('stacks.yaml.minimizedHint', { lines: lineCount })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setYamlExpanded(false)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                        {t('stacks.yaml.hideFull')}
+                      </button>
+                    </div>
+                    <textarea
+                      value={composeYaml}
+                      onChange={(e) => setComposeYaml(e.target.value)}
+                      spellCheck={false}
+                      rows={20}
+                      className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-sky-500 focus:outline-none"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 px-4 py-3">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                      <FileCode2 className="h-4 w-4 shrink-0 text-sky-400" />
+                      <span className="font-mono font-medium text-slate-200">
+                        {detail.compose_file}
+                      </span>
+                      <span className="text-slate-500">
+                        • {t('stacks.yaml.minimizedHint', { lines: lineCount })}
+                      </span>
+                      {services.map((svc) => (
+                        <span
+                          key={svc}
+                          className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-emerald-300"
+                        >
+                          {svc}
+                        </span>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setYamlExpanded(true)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      {t('stacks.yaml.showFull')}
+                    </button>
+                  </div>
+                );
+              })()}
               {activeTab === 'env' && (
                 <textarea
                   value={envContent}

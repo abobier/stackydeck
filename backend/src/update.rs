@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-const CACHE_TTL_SECS: i64 = 15 * 60; // 15 minutes for successful checks
-const ERROR_CACHE_TTL_SECS: i64 = 5 * 60; // 5 minutes cooldown on errors
+const CACHE_TTL_SECS: i64 = 60; // 60s cache (matches GitHub max-age=60; auto checks use ETag / 304)
+const ERROR_CACHE_TTL_SECS: i64 = 60; // 60s cooldown on errors
 const UPDATER_CONTAINER_NAME: &str = "vpsdeck-updater";
 const DEFAULT_IMAGE: &str = "ghcr.io/abobier/vpsdeck:latest";
 const DEFAULT_WORK_DIR: &str = "/opt/vpsdeck";
@@ -32,8 +32,8 @@ static HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 fn shared_http_client() -> Result<&'static reqwest::Client, String> {
     match HTTP_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(10))
             .pool_max_idle_per_host(0) // Release idle TLS/socket buffers immediately
             .user_agent("vpsdeck")
             .build()
@@ -42,6 +42,14 @@ fn shared_http_client() -> Result<&'static reqwest::Client, String> {
         Ok(c) => Ok(c),
         Err(e) => Err(e.clone()),
     }
+}
+
+fn no_store_json(info: UpdateInfo) -> Response {
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(info),
+    )
+        .into_response()
 }
 
 fn is_cache_fresh(info: &UpdateInfo, now: i64) -> bool {
@@ -140,7 +148,7 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 pub async fn check_update(
     State(state): State<AppState>,
     Query(query): Query<UpdateQuery>,
-) -> impl IntoResponse {
+) -> Response {
     let force = query.force.unwrap_or(false);
     let now = Utc::now().timestamp();
 
@@ -148,7 +156,7 @@ pub async fn check_update(
     if !force {
         if let Some(cached) = state.update_cache.read().await.clone() {
             if is_cache_fresh(&cached, now) {
-                return Json(cached);
+                return no_store_json(cached);
             }
         }
     }
@@ -164,7 +172,7 @@ pub async fn check_update(
     if !force {
         if let Some(cached) = previous.clone() {
             if is_cache_fresh(&cached, now) {
-                return Json(cached);
+                return no_store_json(cached);
             }
         }
     }
@@ -176,6 +184,7 @@ pub async fn check_update(
     let client = match shared_http_client() {
         Ok(c) => c,
         Err(msg) => {
+            tracing::warn!("Update check HTTP client init failed: {msg}");
             let err_info = UpdateInfo {
                 current_version: current,
                 latest_version: None,
@@ -188,7 +197,7 @@ pub async fn check_update(
                 etag: None,
             };
             *state.update_cache.write().await = Some(err_info.clone());
-            return Json(err_info);
+            return no_store_json(err_info);
         }
     };
 
@@ -196,13 +205,22 @@ pub async fn check_update(
         .get(&url)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", format!("vpsdeck/{current}"));
-    if let Some(etag) = previous.as_ref().and_then(|p| p.etag.as_deref()) {
-        req = req.header("If-None-Match", etag);
+    // Bypass ETag on manual refresh (?force=true) so the user always gets a fresh live check
+    if !force {
+        if let Some(etag) = previous.as_ref().and_then(|p| p.etag.as_deref()) {
+            req = req.header("If-None-Match", etag);
+        }
     }
 
     let info = match req.send().await {
         Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
             if let Some(mut prev) = previous {
+                prev.current_version = current.clone();
+                prev.update_available = prev
+                    .latest_version
+                    .as_deref()
+                    .map(|l| is_newer_version(&current, l))
+                    .unwrap_or(false);
                 prev.checked_at = now;
                 prev.error = None;
                 prev
@@ -264,50 +282,60 @@ pub async fn check_update(
                         etag,
                     }
                 }
-                Err(e) => UpdateInfo {
-                    current_version: current,
-                    latest_version: None,
-                    update_available: false,
-                    release_url: None,
-                    release_name: None,
-                    published_at: None,
-                    checked_at: now,
-                    error: Some(format!("Failed to parse GitHub release: {e}")),
-                    etag: None,
-                },
+                Err(e) => {
+                    tracing::warn!("Update check JSON parse failed: {e}");
+                    UpdateInfo {
+                        current_version: current,
+                        latest_version: None,
+                        update_available: false,
+                        release_url: None,
+                        release_name: None,
+                        published_at: None,
+                        checked_at: now,
+                        error: Some(format!("Failed to parse GitHub release: {e}")),
+                        etag: None,
+                    }
+                }
             }
         }
-        Ok(resp) => UpdateInfo {
-            current_version: current,
-            latest_version: None,
-            update_available: false,
-            release_url: None,
-            release_name: None,
-            published_at: None,
-            checked_at: now,
-            error: Some(format!("GitHub API returned HTTP {}", resp.status())),
-            etag: None,
-        },
-        Err(e) => UpdateInfo {
-            current_version: current,
-            latest_version: None,
-            update_available: false,
-            release_url: None,
-            release_name: None,
-            published_at: None,
-            checked_at: now,
-            error: Some(format!("Update check failed: {e}")),
-            etag: None,
-        },
+        Ok(resp) => {
+            let status = resp.status();
+            tracing::warn!("Update check GitHub API returned HTTP {status}");
+            UpdateInfo {
+                current_version: current,
+                latest_version: None,
+                update_available: false,
+                release_url: None,
+                release_name: None,
+                published_at: None,
+                checked_at: now,
+                error: Some(format!("GitHub API returned HTTP {status}")),
+                etag: None,
+            }
+        }
+        Err(e) => {
+            tracing::warn!("Update check request failed: {e}");
+            UpdateInfo {
+                current_version: current,
+                latest_version: None,
+                update_available: false,
+                release_url: None,
+                release_name: None,
+                published_at: None,
+                checked_at: now,
+                error: Some(format!("Update check failed: {e}")),
+                etag: None,
+            }
+        }
     };
 
-    // Cache both successes (15 min) and errors (5 min cooldown) to avoid wasting CPU/RAM
+    // Cache both successes and errors (60s cooldown) to avoid wasting CPU/RAM
     {
         let mut guard = state.update_cache.write().await;
         *guard = Some(info.clone());
     }
 
-    Json(info)
+    no_store_json(info)
 }
 
 pub async fn apply_update(State(state): State<AppState>) -> Response {
@@ -620,5 +648,10 @@ mod tests {
         };
         assert!(is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS - 1));
         assert!(!is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS));
+    }
+
+    #[test]
+    fn builds_shared_http_client() {
+        assert!(shared_http_client().is_ok());
     }
 }

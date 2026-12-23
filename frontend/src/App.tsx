@@ -128,14 +128,31 @@ export default function App() {
     setCheckingUpdate(true);
     try {
       const info = await apiRequest<UpdateInfo>(
-        `/api/system/update${force ? '?force=true' : ''}`
+        `/api/system/update${force ? '?force=true' : ''}`,
+        { cache: 'no-store' }
       );
       setUpdateInfo(info);
-      if (force && info.update_available) {
-        setUpdateDismissed(false);
+      if (force) {
+        if (info.update_available) {
+          setUpdateDismissed(false);
+        } else if (info.error) {
+          setShowUpdateModal(true);
+        }
       }
-    } catch {
-      // keep silent in background
+    } catch (err: any) {
+      if (force) {
+        setUpdateInfo((prev) => ({
+          current_version: prev?.current_version ?? auth?.version ?? '0.0.0',
+          latest_version: prev?.latest_version ?? null,
+          update_available: prev?.update_available ?? false,
+          release_url: prev?.release_url ?? null,
+          release_name: prev?.release_name ?? null,
+          published_at: prev?.published_at ?? null,
+          checked_at: Math.floor(Date.now() / 1000),
+          error: err?.message || 'Update check failed.',
+        }));
+        setShowUpdateModal(true);
+      }
     } finally {
       setCheckingUpdate(false);
     }
@@ -221,7 +238,7 @@ export default function App() {
 
     checkUpdate(false);
 
-    const CHECK_INTERVAL_MS = 15 * 60 * 1000;
+    const CHECK_INTERVAL_MS = 5 * 60 * 1000;
     const interval = window.setInterval(() => {
       if (!document.hidden) {
         checkUpdate(false);
@@ -380,6 +397,8 @@ export default function App() {
     { id: 'proxy', label: t('shell.nav.proxy'), icon: <Globe className="h-4 w-4" /> },
   ];
 
+  const currentVersion = updateInfo?.current_version ?? auth.version;
+
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 md:h-screen md:flex-row md:overflow-hidden">
       {/* Sidebar */}
@@ -393,20 +412,32 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 md:hidden">
-            {updateInfo && (
-              <button
-                onClick={() => setShowUpdateModal(true)}
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                  updateInfo.update_available
-                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                    : 'bg-slate-800 text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {updateInfo.update_available && <ArrowUpCircle className="h-3 w-3" />}
-                {updateInfo.update_available && updateInfo.latest_version
-                  ? `v${updateInfo.latest_version}`
-                  : `v${updateInfo.current_version}`}
-              </button>
+            {currentVersion && (
+              <div className="inline-flex items-center gap-1">
+                <button
+                  onClick={() => setShowUpdateModal(true)}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
+                    updateInfo?.update_available
+                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                      : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3" />}
+                  {updateInfo?.update_available && updateInfo.latest_version
+                    ? `v${updateInfo.latest_version}`
+                    : `v${currentVersion}`}
+                </button>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => checkUpdate(true)}
+                  title={t('shell.update.checkNow')}
+                  aria-label={t('shell.update.checkNow')}
+                  className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             )}
             <LangToggle />
             <button
@@ -464,22 +495,34 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center justify-between gap-2">
-            {updateInfo ? (
-              <button
-                onClick={() => setShowUpdateModal(true)}
-                className={`inline-flex items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
-                  updateInfo.update_available
-                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
-                    : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                {updateInfo.update_available && <ArrowUpCircle className="h-3 w-3 shrink-0" />}
-                <span className="truncate">
-                  {updateInfo.update_available && updateInfo.latest_version
-                    ? t('shell.update.available', { version: `v${updateInfo.latest_version}` })
-                    : `v${updateInfo.current_version}`}
-                </span>
-              </button>
+            {currentVersion ? (
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  onClick={() => setShowUpdateModal(true)}
+                  className={`inline-flex items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                    updateInfo?.update_available
+                      ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
+                      : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                  }`}
+                >
+                  {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3 shrink-0" />}
+                  <span className="truncate">
+                    {updateInfo?.update_available && updateInfo.latest_version
+                      ? t('shell.update.available', { version: `v${updateInfo.latest_version}` })
+                      : `v${currentVersion}`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={checkingUpdate}
+                  onClick={() => checkUpdate(true)}
+                  title={t('shell.update.checkNow')}
+                  aria-label={t('shell.update.checkNow')}
+                  className="shrink-0 rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-sky-300 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${checkingUpdate ? 'animate-spin' : ''}`} />
+                </button>
+              </div>
             ) : (
               <span />
             )}
@@ -556,13 +599,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {page === 'dashboard' && (
-            <Dashboard
-              version={updateInfo?.current_version ?? auth.version}
-              updateInfo={updateInfo}
-              onOpenUpdateModal={() => setShowUpdateModal(true)}
-            />
-          )}
+          {page === 'dashboard' && <Dashboard />}
           {page === 'stacks' && <Stacks baseDomain={auth.base_domain ?? undefined} />}
           {page === 'containers' && <Containers />}
           {page === 'proxy' && (

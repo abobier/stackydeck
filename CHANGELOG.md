@@ -2,6 +2,12 @@
 
 All notable changes to VpsDeck are documented in this file.
 
+## [v0.2.5]
+- **Sidebar manual update check**: removes the redundant version badge from the Dashboard header and adds a compact manual refresh icon next to the version pill in the sidebar footer (and mobile header).
+- **Hardened update checker**: adds `Cache-Control: no-store`, bypasses `If-None-Match` on forced manual checks, refreshes `current_version` / `update_available` on `304 Not Modified`, adds warning logs, uses a 60s cache TTL matching GitHub's `max-age=60` (still using `ETag` / `304` on automatic checks), and surfaces manual check errors in the update modal instead of failing silently.
+- **Dashboard container separation**: splits active running containers into **Active user containers** and **VpsDeck system containers (protected)** with shield badges.
+- **Minimized Compose YAML by default**: displays a compact summary bar (file name, line count, service pills) in Compose Stacks by default with a **Show full YAML / Minimize YAML** toggle.
+
 ## [v0.2.4]
 - **Fixed sidebar footer visibility**: pins the desktop sidebar to the viewport height (`100vh`) while scrolling only the main content pane, so the username, version badge, language toggle, and password/logout buttons always stay visible.
 - **Automated GitHub Release changelogs**: adds `CHANGELOG.md` and updates the release workflow to automatically populate GitHub Release descriptions with the changelog summary, Docker image tags, and full compare link.

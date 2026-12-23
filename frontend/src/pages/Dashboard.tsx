@@ -8,6 +8,7 @@ import {
   Server,
   Box,
   Clock,
+  Shield,
 } from 'lucide-react';
 import {
   Area,
@@ -20,17 +21,9 @@ import {
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
 import { useI18n } from '../i18n';
-import type { ContainerInfo, MetricsPoint, MetricsSnapshot, UpdateInfo } from '../types';
+import type { ContainerInfo, MetricsPoint, MetricsSnapshot } from '../types';
 
-export default function Dashboard({
-  version,
-  updateInfo,
-  onOpenUpdateModal,
-}: {
-  version?: string;
-  updateInfo?: UpdateInfo | null;
-  onOpenUpdateModal?: () => void;
-}) {
+export default function Dashboard() {
   const { locale, t } = useI18n();
   const [live, setLive] = useState<MetricsSnapshot | null>(null);
   const [history, setHistory] = useState<MetricsPoint[]>([]);
@@ -133,7 +126,10 @@ export default function Dashboard({
     };
   });
 
-  const runningCount = containers.filter((c) => c.state === 'running').length;
+  const runningContainers = containers.filter((c) => c.state === 'running');
+  const runningCount = runningContainers.length;
+  const runningUser = runningContainers.filter((c) => !c.is_system);
+  const runningSystem = runningContainers.filter((c) => c.is_system);
 
   return (
     <div className="space-y-6">
@@ -152,22 +148,6 @@ export default function Dashboard({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 {t('dashboard.online')}
               </span>
-              {version && (
-                <button
-                  type="button"
-                  onClick={onOpenUpdateModal}
-                  className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition ${
-                    updateInfo?.update_available && updateInfo.latest_version
-                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                      : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-sky-500/50 hover:text-sky-300'
-                  }`}
-                  title={t('shell.update.modalTitle')}
-                >
-                  {updateInfo?.update_available && updateInfo.latest_version
-                    ? `VpsDeck v${version} → v${updateInfo.latest_version}`
-                    : `VpsDeck v${version}`}
-                </button>
-              )}
             </div>
             <p className="text-xs text-slate-400">
               {live
@@ -402,13 +382,13 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* Active containers snapshot */}
+      {/* Active user containers snapshot */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
         <h4 className="mb-3 text-sm font-medium text-slate-300">
-          {t('dashboard.activeContainers.title')}
+          {t('dashboard.activeContainers.userTitle')} ({runningUser.length})
         </h4>
-        {containers.filter((c) => c.state === 'running').length === 0 ? (
-          <p className="text-sm text-slate-500">{t('dashboard.activeContainers.empty')}</p>
+        {runningUser.length === 0 ? (
+          <p className="text-sm text-slate-500">{t('dashboard.activeContainers.userEmpty')}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
@@ -422,30 +402,78 @@ export default function Dashboard({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
-                {containers
-                  .filter((c) => c.state === 'running')
-                  .map((c) => (
-                    <tr key={c.id} className="text-slate-200">
-                      <td className="py-2.5 pr-4 font-medium">{c.name}</td>
-                      <td className="py-2.5 pr-4 text-xs text-slate-400">
-                        {c.stack ?? '—'}
-                      </td>
-                      <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
-                        {c.stats ? `${c.stats.cpu_percent} %` : '—'}
-                      </td>
-                      <td className="py-2.5 pr-4 font-mono text-xs text-violet-300">
-                        {c.stats
-                          ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
-                          : '—'}
-                      </td>
-                      <td className="py-2.5 text-xs text-emerald-400">{c.status}</td>
-                    </tr>
-                  ))}
+                {runningUser.map((c) => (
+                  <tr key={c.id} className="text-slate-200">
+                    <td className="py-2.5 pr-4 font-medium">{c.name}</td>
+                    <td className="py-2.5 pr-4 text-xs text-slate-400">
+                      {c.stack ?? '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
+                      {c.stats ? `${c.stats.cpu_percent} %` : '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-violet-300">
+                      {c.stats
+                        ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 text-xs text-emerald-400">{c.status}</td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {/* Protected VpsDeck system containers snapshot */}
+      {runningSystem.length > 0 && (
+        <div className="rounded-xl border border-amber-500/20 bg-slate-900/60 p-4">
+          <h4 className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-amber-300">
+            <Shield className="h-4 w-4" />
+            {t('dashboard.activeContainers.systemTitle')} ({runningSystem.length})
+          </h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                <tr>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colContainer')}</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colStack')}</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colCpu')}</th>
+                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colRam')}</th>
+                  <th className="py-2">{t('dashboard.activeContainers.colStatus')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {runningSystem.map((c) => (
+                  <tr key={c.id} className="text-slate-200">
+                    <td className="py-2.5 pr-4">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium">{c.name}</span>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                          <Shield className="h-2.5 w-2.5" />
+                          {t('containers.protected')}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 pr-4 text-xs text-slate-400">
+                      {c.stack ?? '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
+                      {c.stats ? `${c.stats.cpu_percent} %` : '—'}
+                    </td>
+                    <td className="py-2.5 pr-4 font-mono text-xs text-violet-300">
+                      {c.stats
+                        ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
+                        : '—'}
+                    </td>
+                    <td className="py-2.5 text-xs text-emerald-400">{c.status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
