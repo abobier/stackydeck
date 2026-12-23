@@ -214,12 +214,12 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
               {t('stacks.emptyListSuffix')}
             </p>
           ) : (
-            <div className="space-y-1">
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 lg:flex-col lg:gap-1 lg:overflow-x-visible lg:pb-0">
               {stacks.map((s) => (
                 <button
                   key={s.name}
                   onClick={() => setSelectedName(s.name)}
-                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                  className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition lg:w-full lg:shrink lg:py-2.5 ${
                     selectedName === s.name
                       ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
                       : 'text-slate-300 hover:bg-slate-800/80'
@@ -405,7 +405,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 />
               )}
               {activeTab === 'logs' && (
-                <div className="h-[460px] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap">
+                <div className="h-[55dvh] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap sm:h-[460px]">
                   {logs || t('stacks.waitingLogs')}
                   <div ref={logsEndRef} />
                 </div>

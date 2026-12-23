@@ -134,7 +134,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-6">
       {/* Host banner */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 sm:gap-4 sm:p-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
             <Server className="h-5 w-5" />
@@ -160,7 +160,7 @@ export default function Dashboard() {
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-4 text-xs text-slate-300">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 sm:gap-3">
           <div className="flex items-center gap-1.5 rounded-lg bg-slate-800/80 px-3 py-1.5">
             <Clock className="h-3.5 w-3.5 text-sky-400" />
             <span>
@@ -190,7 +190,7 @@ export default function Dashboard() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <MetricCard
           title={t('dashboard.kpi.cpu')}
           icon={<Cpu className="h-4 w-4 text-sky-400" />}
@@ -233,21 +233,21 @@ export default function Dashboard() {
           percent={diskPct}
           barColor={diskPct > 85 ? 'bg-rose-500' : 'bg-amber-500'}
         />
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="flex items-center justify-between text-sm text-slate-400">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4">
+          <div className="flex items-center justify-between text-xs text-slate-400 sm:text-sm">
             <span>{t('dashboard.kpi.network')}</span>
             <Network className="h-4 w-4 text-emerald-400" />
           </div>
-          <div className="mt-3 space-y-1.5">
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-400">{t('dashboard.kpi.rx')}</span>
-              <span className="font-mono text-base font-semibold text-emerald-400">
+          <div className="mt-2.5 space-y-1 sm:mt-3 sm:space-y-1.5">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[11px] text-slate-400 sm:text-xs">{t('dashboard.kpi.rx')}</span>
+              <span className="font-mono text-sm font-semibold text-emerald-400 sm:text-base">
                 {live ? formatBps(live.net_rx_bps, locale) : '-'}
               </span>
             </div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-xs text-slate-400">{t('dashboard.kpi.tx')}</span>
-              <span className="font-mono text-base font-semibold text-cyan-400">
+            <div className="flex items-baseline justify-between gap-1">
+              <span className="text-[11px] text-slate-400 sm:text-xs">{t('dashboard.kpi.tx')}</span>
+              <span className="font-mono text-sm font-semibold text-cyan-400 sm:text-base">
                 {live ? formatBps(live.net_tx_bps, locale) : '-'}
               </span>
             </div>
@@ -256,11 +256,11 @@ export default function Dashboard() {
       </div>
 
       {/* Range selector */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">
           {t('dashboard.history.title')}
         </h3>
-        <div className="flex gap-1 rounded-lg border border-slate-800 bg-slate-900 p-1">
+        <div className="flex gap-1 overflow-x-auto rounded-lg border border-slate-800 bg-slate-900 p-1 no-scrollbar">
           {ranges.map((r) => (
             <button
               key={r.minutes}
@@ -283,7 +283,7 @@ export default function Dashboard() {
           <h4 className="mb-3 text-sm font-medium text-slate-300">
             {t('dashboard.chart.cpuRam')}
           </h4>
-          <div className="h-60 w-full">
+          <div className="h-48 w-full sm:h-60">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData}>
                 <defs>
@@ -334,7 +334,7 @@ export default function Dashboard() {
           <h4 className="mb-3 text-sm font-medium text-slate-300">
             {t('dashboard.chart.network')}
           </h4>
-          <div className="h-60 w-full">
+          <div className="h-48 w-full sm:h-60">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartData}>
                 <defs>
@@ -390,38 +390,66 @@ export default function Dashboard() {
         {runningUser.length === 0 ? (
           <p className="text-sm text-slate-500">{t('dashboard.activeContainers.userEmpty')}</p>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-                <tr>
-                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colContainer')}</th>
-                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colStack')}</th>
-                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colCpu')}</th>
-                  <th className="py-2 pr-4">{t('dashboard.activeContainers.colRam')}</th>
-                  <th className="py-2">{t('dashboard.activeContainers.colStatus')}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {runningUser.map((c) => (
-                  <tr key={c.id} className="text-slate-200">
-                    <td className="py-2.5 pr-4 font-medium">{c.name}</td>
-                    <td className="py-2.5 pr-4 text-xs text-slate-400">
-                      {c.stack ?? '—'}
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
-                      {c.stats ? `${c.stats.cpu_percent} %` : '—'}
-                    </td>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-violet-300">
+          <>
+            <div className="space-y-2 md:hidden">
+              {runningUser.map((c) => (
+                <div
+                  key={c.id}
+                  className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-white">{c.name}</div>
+                      <div className="text-[11px] text-slate-400">{c.stack ?? '—'}</div>
+                    </div>
+                    <span className="shrink-0 text-[11px] text-emerald-400">{c.status}</span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-3 font-mono text-[11px]">
+                    <span className="text-sky-300">
+                      {c.stats ? `${c.stats.cpu_percent} % CPU` : '— CPU'}
+                    </span>
+                    <span className="text-violet-300">
                       {c.stats
                         ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
-                        : '—'}
-                    </td>
-                    <td className="py-2.5 text-xs text-emerald-400">{c.status}</td>
+                        : '— RAM'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                  <tr>
+                    <th className="py-2 pr-4">{t('dashboard.activeContainers.colContainer')}</th>
+                    <th className="py-2 pr-4">{t('dashboard.activeContainers.colStack')}</th>
+                    <th className="py-2 pr-4">{t('dashboard.activeContainers.colCpu')}</th>
+                    <th className="py-2 pr-4">{t('dashboard.activeContainers.colRam')}</th>
+                    <th className="py-2">{t('dashboard.activeContainers.colStatus')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {runningUser.map((c) => (
+                    <tr key={c.id} className="text-slate-200">
+                      <td className="py-2.5 pr-4 font-medium">{c.name}</td>
+                      <td className="py-2.5 pr-4 text-xs text-slate-400">
+                        {c.stack ?? '—'}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-sky-300">
+                        {c.stats ? `${c.stats.cpu_percent} %` : '—'}
+                      </td>
+                      <td className="py-2.5 pr-4 font-mono text-xs text-violet-300">
+                        {c.stats
+                          ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
+                          : '—'}
+                      </td>
+                      <td className="py-2.5 text-xs text-emerald-400">{c.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
@@ -432,7 +460,39 @@ export default function Dashboard() {
             <Shield className="h-4 w-4" />
             {t('dashboard.activeContainers.systemTitle')} ({runningSystem.length})
           </h4>
-          <div className="overflow-x-auto">
+          <div className="space-y-2 md:hidden">
+            {runningSystem.map((c) => (
+              <div
+                key={c.id}
+                className="rounded-lg border border-amber-500/15 bg-slate-950/60 p-3 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate font-medium text-white">{c.name}</span>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                        <Shield className="h-2.5 w-2.5" />
+                        {t('containers.protected')}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400">{c.stack ?? '—'}</div>
+                  </div>
+                  <span className="shrink-0 text-[11px] text-emerald-400">{c.status}</span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-3 font-mono text-[11px]">
+                  <span className="text-sky-300">
+                    {c.stats ? `${c.stats.cpu_percent} % CPU` : '— CPU'}
+                  </span>
+                  <span className="text-violet-300">
+                    {c.stats
+                      ? `${formatBytes(c.stats.mem_used_bytes, locale)} (${c.stats.mem_percent}%)`
+                      : '— RAM'}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <tr>
@@ -494,12 +554,12 @@ function MetricCard({
   barColor: string;
 }) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-      <div className="flex items-center justify-between text-sm text-slate-400">
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4">
+      <div className="flex items-center justify-between text-xs text-slate-400 sm:text-sm">
         <span>{title}</span>
         {icon}
       </div>
-      <div className="mt-2 font-mono text-2xl font-bold text-white">{value}</div>
+      <div className="mt-2 font-mono text-xl font-bold text-white sm:text-2xl">{value}</div>
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
         <div
           className={`h-full rounded-full transition-all duration-500 ${barColor}`}

@@ -542,7 +542,7 @@ export default function Proxy({
                       type="button"
                       disabled={busy}
                       onClick={() => openAssistant(c)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                      className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 sm:w-auto sm:py-1.5"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       {t('proxy.unproxied.configure')}
@@ -555,11 +555,117 @@ export default function Proxy({
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/70">
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70">
         {hosts.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
         ) : (
-          <table className="w-full text-left text-sm">
+          <>
+            {/* Mobile & tablet cards */}
+            <div className="divide-y divide-slate-800/70 lg:hidden">
+              {hosts.map((h) => {
+                const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
+                return (
+                  <div key={h.id} className="space-y-2.5 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex min-w-0 flex-wrap gap-1.5">
+                        {h.domains.map((d) => (
+                          <a
+                            key={d}
+                            href={`${proto}://${d}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-sky-300 hover:bg-slate-700"
+                          >
+                            <Globe className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{d}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                          </a>
+                        ))}
+                        {h.is_protected && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                            <Shield className="h-2.5 w-2.5" />
+                            {t('proxy.protectedBadge')}
+                          </span>
+                        )}
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${
+                          h.enabled
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-slate-800 text-slate-500'
+                        }`}
+                      >
+                        {h.enabled ? t('proxy.enabled') : t('proxy.disabled')}
+                      </span>
+                    </div>
+
+                    <div className="font-mono text-[11px] text-slate-300">
+                      {h.scheme}://{h.forward_host}:{h.forward_port}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {h.ssl_enabled && h.cert_exists ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-400">
+                            <Lock className="h-3 w-3" />
+                            Let&apos;s Encrypt {h.force_ssl ? t('proxy.forceHttps') : ''}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
+                            <LockOpen className="h-3 w-3" />
+                            {t('proxy.httpOnly')}
+                          </span>
+                        )}
+                        {h.websockets && (
+                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                            WS
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex gap-1.5">
+                        <button
+                          onClick={() => {
+                            setSslTarget(h);
+                            setSslEmail(h.ssl_email || '');
+                            setSslForce(true);
+                          }}
+                          title={t('proxy.tooltipSsl')}
+                          className="rounded-md bg-emerald-600/20 p-2 text-emerald-400 hover:bg-emerald-600/30"
+                        >
+                          <Lock className="h-4 w-4" />
+                        </button>
+                        <button
+                          onClick={() => openEdit(h)}
+                          title={t('proxy.tooltipEdit')}
+                          className="rounded-md bg-slate-800 p-2 text-slate-200 hover:bg-slate-700"
+                        >
+                          <Pencil className="h-4 w-4" />
+                        </button>
+                        <button
+                          disabled={h.is_protected}
+                          onClick={h.is_protected ? undefined : () => handleDelete(h)}
+                          title={
+                            h.is_protected ? t('proxy.protectedDelete') : t('proxy.tooltipDelete')
+                          }
+                          className={`rounded-md bg-rose-600/20 p-2 text-rose-400 ${
+                            h.is_protected
+                              ? 'cursor-not-allowed opacity-35'
+                              : 'hover:bg-rose-600/30'
+                          }`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden overflow-x-auto lg:block">
+              <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
                 <th className="px-4 py-3">{t('proxy.colDomains')}</th>
@@ -670,17 +776,19 @@ export default function Proxy({
                   </tr>
                 );
               })}
-            </tbody>
-          </table>
+              </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* Create / Edit Proxy Host Modal */}
       {showForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={submitForm}
-            className="w-full max-w-xl rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5"
           >
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-base font-semibold text-white">
@@ -709,8 +817,8 @@ export default function Proxy({
                 />
               </div>
 
-              <div className="grid grid-cols-12 gap-2">
-                <div className="col-span-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                <div className="sm:col-span-3">
                   <label className="mb-1 block text-xs text-slate-400">
                     {t('proxy.modal.scheme')}
                   </label>
@@ -725,7 +833,7 @@ export default function Proxy({
                     <option value="https">https</option>
                   </select>
                 </div>
-                <div className="col-span-6">
+                <div className="sm:col-span-6">
                   <label className="mb-1 block text-xs text-slate-400">
                     {t('proxy.modal.targetHost')}
                   </label>
@@ -745,7 +853,7 @@ export default function Proxy({
                     ))}
                   </datalist>
                 </div>
-                <div className="col-span-3">
+                <div className="sm:col-span-3">
                   <label className="mb-1 block text-xs text-slate-400">
                     {t('proxy.modal.port')}
                   </label>
@@ -761,7 +869,7 @@ export default function Proxy({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-xs text-slate-400">
                     {t('proxy.modal.maxBodySize')}
@@ -830,10 +938,10 @@ export default function Proxy({
 
       {/* SSL Issuance Modal */}
       {sslTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={handleIssueSsl}
-            className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5"
           >
             <div className="mb-3 flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-base font-semibold text-white">
@@ -899,10 +1007,10 @@ export default function Proxy({
 
       {/* Automatic Proxy & SSL Assistant Modal */}
       {assistantTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={handleAssistantSubmit}
-            className="w-full max-w-lg rounded-xl border border-emerald-500/30 bg-slate-900 p-5 shadow-2xl"
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-emerald-500/30 bg-slate-900 p-4 shadow-2xl sm:p-5"
           >
             <div className="mb-3 flex items-center justify-between">
               <div>

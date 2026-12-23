@@ -2,6 +2,15 @@
 
 All notable changes to VpsDeck are documented in this file.
 
+## [v0.3.0]
+- **Smartphone & tablet responsive UI**:
+  - **Mobile bottom navigation bar** (`< md`) with sticky top header and safe-area inset support (`viewport-fit=cover` / `pb-safe`), keeping desktop/tablet sidebar pinned (`md:w-56 lg:w-60 md:h-screen`).
+  - **Responsive Dashboard**: 2×2 KPI card grid on smartphones & tablets, compact charts (`h-48 sm:h-60`), and dedicated mobile card layouts for active user and protected VpsDeck system containers.
+  - **Responsive Containers**: touch-friendly card list on `< lg` with larger action buttons, plus full-screen mobile **Logs** and **Interactive Terminal (`xterm.js`)** modals that automatically re-fit on `visualViewport` resize (virtual keyboard open/close).
+  - **Responsive Compose Stacks & Wizard**: horizontal scrollable stack pill strip on `< lg`, full-viewport mobile creation wizard with wrapping form rows, and mobile-friendly live logs height.
+  - **Responsive Nginx Proxy & SSL**: touch-friendly Proxy Host card list on `< lg`, full-width mobile Assistant button, and scrollable modals on small screens.
+- **PWA home-screen install support**: adds `manifest.webmanifest`, `theme-color`, and Apple mobile web app meta tags so VpsDeck can be installed cleanly on smartphones and tablets.
+
 ## [v0.2.5]
 - **Sidebar manual update check**: removes the redundant version badge from the Dashboard header and adds a compact manual refresh icon next to the version pill in the sidebar footer (and mobile header).
 - **Hardened update checker**: adds `Cache-Control: no-store`, bypasses `If-None-Match` on forced manual checks, refreshes `current_version` / `update_available` on `304 Not Modified`, adds warning logs, uses a 60s cache TTL matching GitHub's `max-age=60` (still using `ETag` / `304` on automatic checks), and surfaces manual check errors in the update modal instead of failing silently.

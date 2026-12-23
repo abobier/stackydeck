@@ -194,19 +194,145 @@ export default function Containers() {
       );
     });
 
+  const renderMobileCards = (list: ContainerInfo[], isProtected: boolean) => (
+    <div className="space-y-2.5 lg:hidden">
+      {list.map((c) => {
+        const running = c.state === 'running';
+        return (
+          <div
+            key={c.id}
+            className={`rounded-xl border p-3.5 text-xs ${
+              isProtected
+                ? 'border-amber-500/20 bg-slate-900/60'
+                : 'border-slate-800 bg-slate-900/70'
+            }`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate text-sm font-medium text-white">{c.name}</span>
+                  {isProtected && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                      <Shield className="h-2.5 w-2.5" />
+                      {t('containers.protected')}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
+                  {c.image}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {c.short_id} {c.stack ? `• stack: ${c.stack}` : ''}
+                </div>
+              </div>
+              <span
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  running ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    running ? 'bg-emerald-400' : 'bg-slate-500'
+                  }`}
+                />
+                {c.state}
+              </span>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
+              <div className="flex flex-wrap gap-3 font-mono text-[11px]">
+                {c.stats ? (
+                  <>
+                    <span className="text-sky-300">{c.stats.cpu_percent} % CPU</span>
+                    <span className="text-violet-300">
+                      {formatBytes(c.stats.mem_used_bytes, locale)} ({c.stats.mem_percent}%)
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-slate-500">{c.status}</span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {!isProtected && (
+                  <>
+                    {!running ? (
+                      <IconBtn
+                        title={t('containers.action.start')}
+                        onClick={() => act(c.id, 'start')}
+                        color="text-emerald-400"
+                        touch
+                      >
+                        <Play className="h-4 w-4" />
+                      </IconBtn>
+                    ) : (
+                      <>
+                        <IconBtn
+                          title={t('containers.action.terminal')}
+                          onClick={() => setExecTarget(c)}
+                          color="text-sky-400"
+                          touch
+                        >
+                          <TerminalIcon className="h-4 w-4" />
+                        </IconBtn>
+                        <IconBtn
+                          title={t('containers.action.stop')}
+                          onClick={() => act(c.id, 'stop')}
+                          color="text-amber-400"
+                          touch
+                        >
+                          <Square className="h-4 w-4" />
+                        </IconBtn>
+                      </>
+                    )}
+                    <IconBtn
+                      title={t('containers.action.restart')}
+                      onClick={() => act(c.id, 'restart')}
+                      color="text-slate-200"
+                      touch
+                    >
+                      <RotateCw className="h-4 w-4" />
+                    </IconBtn>
+                  </>
+                )}
+                <IconBtn
+                  title={t('containers.action.logs')}
+                  onClick={() => setLogsTarget(c)}
+                  color="text-violet-300"
+                  touch
+                >
+                  <FileText className="h-4 w-4" />
+                </IconBtn>
+                {!isProtected && (
+                  <IconBtn
+                    title={t('containers.action.delete')}
+                    onClick={() => act(c.id, 'delete')}
+                    color="text-rose-400"
+                    touch
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </IconBtn>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <input
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder={t('containers.filterPlaceholder')}
-          className="w-full max-w-sm rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+          className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-sm"
         />
         <button
           onClick={() => loadContainers(true)}
           disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           {t('containers.refreshWithStats')}
@@ -224,7 +350,14 @@ export default function Containers() {
         <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
           {t('containers.section.user')} ({userContainers.length})
         </h3>
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/70">
+        {userContainers.length > 0 ? (
+          renderMobileCards(userContainers, false)
+        ) : (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-6 text-center text-xs text-slate-500 lg:hidden">
+            {t('containers.section.userEmpty')}
+          </div>
+        )}
+        <div className="hidden overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/70 lg:block">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
@@ -261,7 +394,8 @@ export default function Containers() {
             </h3>
             <span className="text-[11px] text-slate-400">{t('containers.section.systemNote')}</span>
           </div>
-          <div className="overflow-x-auto rounded-xl border border-amber-500/20 bg-slate-900/60">
+          {renderMobileCards(systemContainers, true)}
+          <div className="hidden overflow-x-auto rounded-xl border border-amber-500/20 bg-slate-900/60 lg:block">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <tr>
@@ -291,18 +425,22 @@ function IconBtn({
   title,
   onClick,
   color,
+  touch = false,
   children,
 }: {
   title: string;
   onClick: () => void;
   color: string;
+  touch?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <button
       title={title}
       onClick={onClick}
-      className={`rounded-md bg-slate-800 p-1.5 transition hover:bg-slate-700 ${color}`}
+      className={`rounded-md bg-slate-800 transition hover:bg-slate-700 ${
+        touch ? 'p-2.5' : 'p-1.5'
+      } ${color}`}
     >
       {children}
     </button>
@@ -327,17 +465,17 @@ function LogsModal({ container, onClose }: { container: ContainerInfo; onClose: 
   }, [logs]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="flex h-[80vh] w-full max-w-5xl flex-col rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <span className="font-mono text-sm font-semibold text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 sm:p-4">
+      <div className="flex h-[100dvh] w-full flex-col rounded-none border-0 border-slate-700 bg-slate-900 shadow-2xl sm:h-[82vh] sm:max-w-5xl sm:rounded-xl sm:border">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+          <span className="truncate font-mono text-sm font-semibold text-white">
             {t('containers.logsTitle', { name: container.name })}
           </span>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="shrink-0 p-1 text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-auto bg-black p-4 font-mono text-xs text-slate-200 whitespace-pre-wrap">
+        <div className="pb-safe flex-1 overflow-auto bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap sm:p-4">
           {logs || t('containers.logsConnecting')}
           <div ref={endRef} />
         </div>
@@ -356,7 +494,7 @@ function TerminalModal({ container, onClose }: { container: ContainerInfo; onClo
     if (!termContainerRef.current) return;
     const term = new Terminal({
       cursorBlink: true,
-      fontSize: 13,
+      fontSize: window.innerWidth < 640 ? 12 : 13,
       fontFamily: 'JetBrains Mono, Fira Code, monospace',
       theme: {
         background: '#020617',
@@ -394,9 +532,12 @@ function TerminalModal({ container, onClose }: { container: ContainerInfo; onClo
       }
     });
 
+    const vv = window.visualViewport;
     window.addEventListener('resize', sendResize);
+    vv?.addEventListener('resize', sendResize);
     return () => {
       window.removeEventListener('resize', sendResize);
+      vv?.removeEventListener('resize', sendResize);
       dataDisposable.dispose();
       ws.close();
       term.dispose();
@@ -404,20 +545,20 @@ function TerminalModal({ container, onClose }: { container: ContainerInfo; onClo
   }, [container.id]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="flex h-[80vh] w-full max-w-5xl flex-col rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <TerminalIcon className="h-4 w-4 text-sky-400" />
-            <span className="font-mono text-sm font-semibold text-white">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 sm:p-4">
+      <div className="flex h-[100dvh] w-full flex-col rounded-none border-0 border-slate-700 bg-slate-900 shadow-2xl sm:h-[82vh] sm:max-w-5xl sm:rounded-xl sm:border">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <TerminalIcon className="h-4 w-4 shrink-0 text-sky-400" />
+            <span className="truncate font-mono text-sm font-semibold text-white">
               {t('containers.terminalTitle', { name: container.name })}
             </span>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-white">
+          <button onClick={onClose} className="shrink-0 p-1 text-slate-400 hover:text-white">
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div ref={termContainerRef} className="flex-1 overflow-hidden bg-slate-950 p-2" />
+        <div ref={termContainerRef} className="pb-safe flex-1 overflow-hidden bg-slate-950 p-2" />
       </div>
     </div>
   );

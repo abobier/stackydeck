@@ -9,7 +9,7 @@
 Application tout-en-un légère (~30 Mo de RAM) écrite en **Rust (`axum` + `bollard` + `sysinfo` + SQLite)** avec interface **React + Vite + Tailwind** embarquée dans le binaire, déployée proprement avec Docker Compose, Nginx et Certbot.
 
 ## Fonctionnalités
-- **Interface multilingue (EN / FR)** — Anglais par défaut (détection automatique du français si le navigateur est en `fr`), avec un sélecteur **EN / FR** sur l'écran de connexion et dans la barre latérale.
+- **Interface multilingue (EN / FR) & Compatible Mobile/Tablette (PWA)** — Anglais par défaut (détection automatique du français si le navigateur est en `fr`), barre de navigation basse dédiée sur smartphone, vues cartes tactiles, terminal plein écran sur mobile et support d'installation sur l'écran d'accueil (`manifest.webmanifest`).
 - **Dashboard serveur & historique** — CPU, RAM, Swap, disque NVMe et réseau RX/TX en temps réel (WebSocket), graphiques historiques (15 min → 7 j) stockés dans SQLite, et consommation CPU/RAM par conteneur.
 - **Stacks Docker Compose** (`/opt/stacks`) — 3 modes de création avec création automatique d'un **hôte Nginx Proxy** :
   1. **Assistant guidé (défaut)** — création visuelle multi-services avec modèles rapides (*App Web simple*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), connexion `vpsdeck-net`, ports, volumes, variables d'environnement, `depends_on` et aperçu YAML en direct.

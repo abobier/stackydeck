@@ -9,7 +9,7 @@
 Lightweight (~30 MB RAM) self-hosted VPS management platform built with **Rust (`axum` + `bollard` + `sysinfo` + SQLite)** and an embedded **React + Vite + Tailwind** interface, deployed cleanly with Docker Compose, Nginx, and Certbot.
 
 ## Features
-- **Multilingual UI (EN / FR)** — Defaults to English (auto-detects French browser locale) with an instant **EN / FR** toggle in the login screen and sidebar.
+- **Multilingual UI (EN / FR) & Mobile/Tablet Ready (PWA)** — Defaults to English (auto-detects French browser locale) with an instant **EN / FR** toggle, dedicated mobile bottom navigation, touch-friendly card views, full-screen mobile terminal, and `manifest.webmanifest` home-screen install support.
 - **Server Dashboard & History** — Real-time CPU, RAM, Swap, NVMe disk, and Network RX/TX via WebSocket, historical charts (15m → 7d) stored in SQLite, and per-container CPU/RAM usage.
 - **Docker Compose Stacks** (`/opt/stacks`) — 3 creation modes with automatic **Nginx Proxy Host** creation:
   1. **Guided Wizard (default)** — visual multi-service builder with quick presets (*Simple Web App*, *Uptime Kuma*, *n8n*, *PostgreSQL 16*, *WordPress + MariaDB*), `vpsdeck-net` attachment, ports, volumes, env vars, `depends_on`, and live YAML preview.

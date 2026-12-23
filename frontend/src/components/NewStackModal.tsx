@@ -500,10 +500,10 @@ export default function NewStackModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="flex max-h-[92vh] w-full max-w-4xl flex-col rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 sm:p-4">
+      <div className="flex h-[100dvh] w-full flex-col rounded-none border-0 border-slate-700 bg-slate-900 shadow-2xl sm:h-auto sm:max-h-[92vh] sm:max-w-4xl sm:rounded-xl sm:border">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-4">
           <div>
             <h3 className="text-base font-semibold text-white">{t('newStack.title')}</h3>
             <p className="text-xs text-slate-400">{t('newStack.subtitle')}</p>
@@ -552,7 +552,7 @@ export default function NewStackModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
           {error && (
             <div className="whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
               {error}
@@ -784,7 +784,7 @@ export default function NewStackModal({
                       </div>
                       <div className="space-y-1.5">
                         {activeService.ports.map((p, pi) => (
-                          <div key={pi} className="flex items-center gap-1.5">
+                          <div key={pi} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
                             <input
                               value={p.host}
                               onChange={(e) => {
@@ -793,7 +793,7 @@ export default function NewStackModal({
                                 updateService(activeServiceIdx, { ports: next });
                               }}
                               placeholder="127.0.0.1:8080"
-                              className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
+                              className="min-w-0 flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
                             />
                             <span className="text-slate-500">:</span>
                             <input
@@ -804,7 +804,7 @@ export default function NewStackModal({
                                 updateService(activeServiceIdx, { ports: next });
                               }}
                               placeholder="80"
-                              className="w-24 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
+                              className="w-20 shrink-0 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white sm:w-24"
                             />
                             <button
                               type="button"
@@ -845,7 +845,7 @@ export default function NewStackModal({
                       </div>
                       <div className="space-y-1.5">
                         {activeService.volumes.map((v, vi) => (
-                          <div key={vi} className="flex items-center gap-1.5">
+                          <div key={vi} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
                             <input
                               value={v.source}
                               onChange={(e) => {
@@ -854,7 +854,7 @@ export default function NewStackModal({
                                 updateService(activeServiceIdx, { volumes: next });
                               }}
                               placeholder="./data"
-                              className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
+                              className="min-w-[100px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
                             />
                             <span className="text-slate-500">:</span>
                             <input
@@ -865,7 +865,7 @@ export default function NewStackModal({
                                 updateService(activeServiceIdx, { volumes: next });
                               }}
                               placeholder="/app/data"
-                              className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
+                              className="min-w-[100px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
                             />
                             <label className="flex items-center gap-1 text-[11px] text-slate-400">
                               <input
@@ -915,7 +915,7 @@ export default function NewStackModal({
                       </div>
                       <div className="space-y-1.5">
                         {activeService.env.map((ev, ei) => (
-                          <div key={ei} className="flex items-center gap-1.5">
+                          <div key={ei} className="flex flex-wrap items-center gap-1.5 sm:flex-nowrap">
                             <input
                               value={ev.key}
                               onChange={(e) => {
@@ -924,7 +924,7 @@ export default function NewStackModal({
                                 updateService(activeServiceIdx, { env: next });
                               }}
                               placeholder={t('newStack.envKeyPlaceholder')}
-                              className="w-36 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
+                              className="w-28 shrink-0 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white sm:w-36"
                             />
                             <span className="text-slate-500">=</span>
                             <input
@@ -935,7 +935,7 @@ export default function NewStackModal({
                                 updateService(activeServiceIdx, { env: next });
                               }}
                               placeholder={t('newStack.envValuePlaceholder')}
-                              className="flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
+                              className="min-w-[100px] flex-1 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-xs text-white"
                             />
                             <button
                               type="button"
@@ -1023,7 +1023,7 @@ export default function NewStackModal({
                         <ArrowRight className="h-3 w-3" />
                       </button>
                     </div>
-                    <pre className="flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-emerald-300">
+                    <pre className="max-h-56 flex-1 overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] leading-relaxed text-emerald-300 lg:max-h-none">
                       {generatedYaml}
                     </pre>
                     {envContent && (
@@ -1155,7 +1155,7 @@ export default function NewStackModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-slate-800 px-5 py-3.5">
+        <div className="pb-safe flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
           <button
             type="button"
             onClick={onClose}
@@ -1226,7 +1226,7 @@ function ModeCard({
           </span>
         )}
       </div>
-      <span className="mt-0.5 text-[11px] text-slate-400">{subtitle}</span>
+      <span className="mt-0.5 hidden text-[11px] text-slate-400 sm:block">{subtitle}</span>
     </button>
   );
 }
