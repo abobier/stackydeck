@@ -381,9 +381,9 @@ export default function App() {
   ];
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 md:flex-row">
+    <div className="flex min-h-screen flex-col bg-slate-950 md:h-screen md:flex-row md:overflow-hidden">
       {/* Sidebar */}
-      <aside className="flex w-full flex-col border-b border-slate-800 bg-slate-900/60 md:w-60 md:border-b-0 md:border-r">
+      <aside className="flex w-full shrink-0 flex-col border-b border-slate-800 bg-slate-900/60 md:h-screen md:w-60 md:border-b-0 md:border-r">
         <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-5 py-4">
           <div className="flex items-center gap-2.5">
             <img src="/favicon.svg" alt="VpsDeck" className="h-8 w-8 rounded-lg" />
@@ -426,7 +426,7 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex flex-1 flex-row gap-1 overflow-x-auto p-3 md:flex-col">
+        <nav className="flex flex-1 flex-row gap-1 overflow-x-auto p-3 md:flex-col md:overflow-y-auto">
           {navItems.map((item) => (
             <button
               key={item.id}
@@ -443,7 +443,7 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="hidden flex-col gap-2.5 border-t border-slate-800 px-4 py-3 text-xs text-slate-400 md:flex">
+        <div className="hidden shrink-0 flex-col gap-2.5 border-t border-slate-800 px-4 py-3 text-xs text-slate-400 md:flex">
           <div className="flex items-center justify-between">
             <span className="truncate font-medium text-slate-300">{auth.username}</span>
             <div className="flex gap-1.5">
@@ -489,7 +489,7 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto p-4 md:p-6">
+      <main className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6">
         <div className="mx-auto max-w-7xl space-y-4">
           {updateInfo?.update_available && updateInfo.latest_version && !updateDismissed && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-200">

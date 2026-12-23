@@ -77,10 +77,56 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" \
-              --title "${GITHUB_REF_NAME}" \
-              --generate-notes
-          else
-            echo "Release ${GITHUB_REF_NAME} already exists."
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
+          NOTES_FILE="$(mktemp)"
+
+          # Extract matching section from CHANGELOG.md (exact heading match, no regex pitfalls)
+          CHANGELOG_SECTION=""
+          if [ -f CHANGELOG.md ]; then
+            CHANGELOG_SECTION="$(awk -v tag="$TAG" -v ver="$VERSION" '
+              {
+                line = $0
+                sub(/[[:space:]]+$/, "", line)
+                if (in_section && line ~ /^## /) { exit }
+                if (in_section) { print; next }
+                if (line == "## [" tag "]" || line == "## " tag || line == "## [" ver "]" || line == "## " ver || index(line, "## [" tag "] ") == 1 || index(line, "## " tag " ") == 1) {
+                  in_section = 1
+                }
+              }
+            ' CHANGELOG.md)"
           fi
+
+          {
+            echo "## What's Changed"
+            echo ""
+            if [ -n "$(printf '%s' "$CHANGELOG_SECTION" | tr -d '[:space:]')" ]; then
+              printf '%s\n' "$CHANGELOG_SECTION"
+            elif [ -n "$PREV_TAG" ]; then
+              git log "${PREV_TAG}..${TAG}" --no-merges --pretty=format:"- %s (\`%h\`)"
+              echo ""
+            else
+              git log "${TAG}" --no-merges -n 20 --pretty=format:"- %s (\`%h\`)"
+              echo ""
+            fi
+            echo ""
+            echo "### Docker Image"
+            echo "- \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION}\`"
+            echo "- \`ghcr.io/${GITHUB_REPOSITORY}:latest\`"
+            if [ -n "$PREV_TAG" ]; then
+              echo ""
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
+            fi
+          } > "$NOTES_FILE"
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "$TAG" \
+              --notes-file "$NOTES_FILE"
+          else
+            gh release edit "$TAG" \
+              --title "$TAG" \
+              --notes-file "$NOTES_FILE"
+          fi
+          rm -f "$NOTES_FILE"
