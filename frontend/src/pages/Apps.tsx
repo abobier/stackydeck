@@ -15,7 +15,6 @@ import {
   HardDrive,
   Home,
   Layers,
-  LayoutGrid,
   Lock,
   Mail,
   MessageSquare,
@@ -27,12 +26,20 @@ import {
   Search,
   Server,
   Shield,
+  Sparkles,
   Terminal,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import {
+  buildAutoIconUrls,
+  dashboardIconUrl,
+  loadDashboardIconsCatalog,
+  searchDashboardIcons,
+  type DashboardIconEntry,
+} from '../dashboardIcons';
 import { useI18n } from '../i18n';
 import type { AppTile, ProxyHost } from '../types';
 
@@ -112,36 +119,41 @@ function getAccentStyle(accent: string) {
 
 function TileIcon({
   iconUrl,
+  autoUrls = [],
   iconName,
   accent,
   name,
   size = 'h-12 w-12',
 }: {
   iconUrl: string;
+  autoUrls?: string[];
   iconName: string;
   accent: string;
   name: string;
   size?: string;
 }) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const candidates = iconUrl ? [iconUrl] : !iconName ? autoUrls : [];
+  const candidateKey = candidates.join('|');
+  const [candidateIdx, setCandidateIdx] = useState(0);
 
   useEffect(() => {
-    setImgFailed(false);
-  }, [iconUrl]);
+    setCandidateIdx(0);
+  }, [candidateKey]);
 
   const accentStyle = getAccentStyle(accent);
   const iconEntry = ICON_OPTIONS.find((i) => i.id === iconName);
+  const activeUrl = candidates[candidateIdx];
 
-  if (iconUrl && !imgFailed) {
+  if (activeUrl) {
     return (
       <div
         className={`flex ${size} shrink-0 items-center justify-center overflow-hidden rounded-xl bg-slate-950 p-1.5 ring-1 ring-slate-700/70`}
       >
         <img
-          src={iconUrl}
+          src={activeUrl}
           alt={name}
           loading="lazy"
-          onError={() => setImgFailed(true)}
+          onError={() => setCandidateIdx((idx) => idx + 1)}
           className="h-full w-full rounded-lg object-contain"
         />
       </div>
@@ -231,7 +243,23 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
   const [form, setForm] = useState<EditFormState | null>(null);
   const [saving, setSaving] = useState(false);
   const [modalErr, setModalErr] = useState<string | null>(null);
+  const [iconCatalog, setIconCatalog] = useState<DashboardIconEntry[]>([]);
+  const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [iconSearch, setIconSearch] = useState('');
+  const [iconSearchTouched, setIconSearchTouched] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    loadDashboardIconsCatalog().then((entries) => {
+      if (!active) return;
+      setIconCatalog(entries);
+      setCatalogLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadData = async () => {
     setLoading(true);
@@ -283,6 +311,8 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
 
   const openCreateModal = () => {
     setModalErr(null);
+    setIconSearch('');
+    setIconSearchTouched(false);
     setForm({
       tile_key: null,
       default_name: '',
@@ -295,7 +325,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
       proxy_host_id: '',
       url: '',
       icon_url: '',
-      icon_name: 'app',
+      icon_name: '',
       accent: 'violet',
       sort_order: 0,
       hidden: false,
@@ -304,6 +334,8 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
 
   const openEditModal = (tile: AppTile) => {
     setModalErr(null);
+    setIconSearch(tile.display_name || tile.default_name);
+    setIconSearchTouched(false);
     setForm({
       tile_key: tile.tile_key,
       default_name: tile.default_name,
@@ -316,7 +348,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
       proxy_host_id: tile.proxy_host_id != null ? String(tile.proxy_host_id) : '',
       url: tile.custom_url,
       icon_url: tile.icon_url,
-      icon_name: tile.icon_name || 'app',
+      icon_name: tile.icon_name || '',
       accent: tile.accent || 'sky',
       sort_order: tile.sort_order ?? 0,
       hidden: tile.hidden,
@@ -477,7 +509,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
-            <LayoutGrid className="h-5 w-5 text-sky-400" />
+            <AppWindow className="h-5 w-5 text-sky-400" />
             {t('apps.title')}
           </h2>
           <p className="text-xs text-slate-400">{t('apps.subtitle')}</p>
@@ -618,6 +650,10 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                 <div className="flex items-start justify-between gap-3">
                   <TileIcon
                     iconUrl={tile.icon_url}
+                    autoUrls={buildAutoIconUrls(
+                      [tile.display_name, tile.stack_name, tile.domain?.split('.')[0]],
+                      iconCatalog
+                    )}
                     iconName={tile.icon_name}
                     accent={tile.accent}
                     name={tile.display_name}
@@ -774,6 +810,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
             <div className="flex items-center gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
               <TileIcon
                 iconUrl={form.icon_url}
+                autoUrls={buildAutoIconUrls([form.display_name, form.default_name], iconCatalog)}
                 iconName={form.icon_name}
                 accent={form.accent}
                 name={form.display_name || form.default_name || 'App'}
@@ -880,6 +917,81 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
                 <p className="mt-1 text-[11px] text-slate-400">{t('apps.modal.urlHelp')}</p>
               </div>
 
+              <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3 sm:col-span-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-200">
+                    <Sparkles className="h-3.5 w-3.5 text-sky-400" />
+                    {t('apps.modal.catalogTitle')}
+                  </label>
+                  <a
+                    href="https://dashboardicons.com"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[10px] text-sky-400 hover:underline"
+                  >
+                    dashboardicons.com
+                    <ExternalLink className="h-2.5 w-2.5" />
+                  </a>
+                </div>
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    value={
+                      iconSearchTouched
+                        ? iconSearch
+                        : iconSearch || form.display_name || form.default_name
+                    }
+                    onChange={(e) => {
+                      setIconSearchTouched(true);
+                      setIconSearch(e.target.value);
+                    }}
+                    placeholder={t('apps.modal.catalogSearch')}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                {!catalogLoaded ? (
+                  <p className="text-[11px] text-slate-500">{t('apps.modal.catalogLoading')}</p>
+                ) : (() => {
+                  const effectiveQuery = iconSearchTouched
+                    ? iconSearch
+                    : iconSearch || form.display_name || form.default_name;
+                  const matches = searchDashboardIcons(iconCatalog, effectiveQuery, 16);
+                  if (matches.length === 0) {
+                    return (
+                      <p className="text-[11px] text-slate-500">{t('apps.modal.catalogEmpty')}</p>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-6 gap-1.5 sm:grid-cols-8">
+                      {matches.map((entry) => {
+                        const url = dashboardIconUrl(entry.preferredSlug);
+                        const selected = form.icon_url === url;
+                        return (
+                          <button
+                            key={entry.slug}
+                            type="button"
+                            onClick={() => setForm({ ...form, icon_url: url, icon_name: '' })}
+                            title={entry.slug}
+                            className={`flex h-10 items-center justify-center rounded-lg border bg-slate-900 p-1.5 transition ${
+                              selected
+                                ? 'border-sky-400 bg-sky-500/20 ring-1 ring-sky-400/50'
+                                : 'border-slate-800 hover:border-slate-600'
+                            }`}
+                          >
+                            <img
+                              src={url}
+                              alt={entry.slug}
+                              loading="lazy"
+                              className="h-full w-full object-contain"
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+
               <div className="space-y-2 sm:col-span-2">
                 <label className="block text-xs text-slate-300">
                   {t('apps.modal.iconUrlLabel')}
@@ -928,9 +1040,23 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
               </div>
 
               <div className="sm:col-span-2">
-                <label className="mb-1.5 block text-xs text-slate-300">
-                  {t('apps.modal.iconPickerLabel')}
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="text-xs text-slate-300">
+                    {t('apps.modal.iconPickerLabel')}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, icon_url: '', icon_name: '' })}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition ${
+                      !form.icon_url && !form.icon_name
+                        ? 'border-sky-400 bg-sky-500/20 text-sky-300'
+                        : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    {t('apps.modal.autoIcon')}
+                  </button>
+                </div>
                 <div className="grid grid-cols-8 gap-1.5">
                   {ICON_OPTIONS.map(({ id, label, Icon }) => (
                     <button

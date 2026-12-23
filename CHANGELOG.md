@@ -2,6 +2,11 @@
 
 All notable changes to VpsDeck are documented in this file.
 
+## [v0.4.1]
+- **Dashboard Icons integration (`homarr-labs/dashboard-icons`)**: automatically resolves app tile icons by name/stack/domain via jsDelivr CDN (`metadata.json` + optimized `.webp`, dark-background `-light` variants when available, zero VPS RAM/CPU/disk overhead), with a live catalog search picker and **Auto (by name)** toggle in the Apps customization modal.
+- **Sidebar grouping & new Apps icon**: separates **Dashboard** and **Apps** from the **Administration** section (Stacks Compose, Containers, Nginx Proxy & SSL) in the left sidebar and replaces `LayoutGrid` with `AppWindow`.
+- **Auto-detected exposed Compose ports for proxy setup**: parses `ports:` (short and long syntax) and `expose:` from YAML, Guided Wizard, and `docker run` conversion to pre-fill the default Nginx proxy port, displaying a dropdown selector (with custom port option) when multiple ports are detected.
+
 ## [v0.4.0]
 - **Multi-user accounts & Role-Based Access Control (RBAC)**: adds `admin` and `user` roles backed by SQLite (with idempotent migration defaulting existing accounts to `admin`) and strict server-side middleware enforcement (`require_auth` vs `require_admin`). Administrators have full access including user/role creation, password resets, account deletion (with last-admin and self-delete protection), and VpsDeck updates. Standard users can view the Dashboard, launch apps from the Applications page (read-only), and change their own password in Settings (no access to stacks, containers management, proxy, global settings, users, or VpsDeck updates).
 - **Inline per-user password change in Settings**: moves password change out of the global modal/sidebar buttons directly into Settings under **My Account & Password**, available to every signed-in user for their own account.

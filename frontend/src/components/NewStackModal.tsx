@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ClipboardPaste,
   FileCode2,
@@ -315,6 +315,268 @@ function generateComposeYaml(services: WizardService[], stackName: string): stri
   return lines.join('\n') + '\n';
 }
 
+interface DetectedPortOption {
+  key: string;
+  service: string;
+  targetHost: string;
+  port: number;
+  hostPort?: string;
+  source: 'ports' | 'expose';
+  onProxyNet: boolean;
+}
+
+function unquoteYaml(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function parsePortSpec(raw: string): { port: number; hostPort?: string } | null {
+  const noComment = raw.split('#')[0].trim();
+  const unquoted = unquoteYaml(noComment);
+  if (!unquoted) return null;
+  const withoutProto = unquoted.split('/')[0].trim();
+  const segments = withoutProto.split(':');
+  const containerPart = segments[segments.length - 1]?.trim() ?? '';
+  const containerStart = containerPart.split('-')[0].trim();
+  if (!/^\d+$/.test(containerStart)) return null;
+  const port = Number(containerStart);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+
+  let hostPort: string | undefined;
+  if (segments.length >= 2) {
+    const candidate = segments[segments.length - 2]?.trim() ?? '';
+    if (/^\d+(-\d+)?$/.test(candidate)) {
+      hostPort = candidate;
+    }
+  }
+  return { port, hostPort };
+}
+
+function finalizePortOptions(raw: DetectedPortOption[]): DetectedPortOption[] {
+  const dedup = new Map<string, DetectedPortOption>();
+  for (const opt of raw) {
+    const k = `${opt.targetHost.toLowerCase()}:${opt.port}`;
+    const existing = dedup.get(k);
+    if (!existing) {
+      dedup.set(k, { ...opt, key: k });
+    } else {
+      if (existing.source === 'expose' && opt.source === 'ports') {
+        dedup.set(k, {
+          ...opt,
+          key: k,
+          onProxyNet: existing.onProxyNet || opt.onProxyNet,
+        });
+      } else {
+        existing.onProxyNet = existing.onProxyNet || opt.onProxyNet;
+        if (!existing.hostPort && opt.hostPort) {
+          existing.hostPort = opt.hostPort;
+        }
+      }
+    }
+  }
+
+  return Array.from(dedup.values()).sort((a, b) => {
+    if (a.onProxyNet !== b.onProxyNet) return a.onProxyNet ? -1 : 1;
+    if (a.source !== b.source) return a.source === 'ports' ? -1 : 1;
+    return 0;
+  });
+}
+
+function extractComposePortOptions(yamlText: string): DetectedPortOption[] {
+  interface ParsedSvc {
+    name: string;
+    containerName?: string;
+    onProxyNet: boolean;
+    ports: { port: number; hostPort?: string; source: 'ports' | 'expose' }[];
+  }
+
+  const services: ParsedSvc[] = [];
+  const lines = yamlText.split(/\r?\n/);
+
+  let servicesIndent: number | null = null;
+  let serviceIndent: number | null = null;
+  let currentSvc: ParsedSvc | null = null;
+  let currentSection: 'ports' | 'expose' | 'networks' | null = null;
+  let sectionIndent = 0;
+  let pendingLongPort: { target?: number; published?: string } | null = null;
+
+  const flushLongPort = () => {
+    if (currentSvc && pendingLongPort?.target && pendingLongPort.target >= 1 && pendingLongPort.target <= 65535) {
+      currentSvc.ports.push({
+        port: pendingLongPort.target,
+        hostPort: pendingLongPort.published,
+        source: 'ports',
+      });
+    }
+    pendingLongPort = null;
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const indent = rawLine.search(/\S/);
+    if (indent < 0) continue;
+
+    if (servicesIndent === null) {
+      if (indent === 0 && /^services\s*:/.test(trimmed)) {
+        servicesIndent = 0;
+      }
+      continue;
+    }
+
+    // Left top-level services block
+    if (indent <= servicesIndent) {
+      flushLongPort();
+      break;
+    }
+
+    // Service name line
+    if (serviceIndent === null || indent === serviceIndent) {
+      const m = trimmed.match(/^([a-zA-Z0-9][a-zA-Z0-9_.-]*)\s*:\s*$/);
+      if (m) {
+        flushLongPort();
+        serviceIndent = indent;
+        currentSvc = { name: m[1], onProxyNet: false, ports: [] };
+        services.push(currentSvc);
+        currentSection = null;
+        continue;
+      }
+    }
+
+    if (!currentSvc || serviceIndent === null || indent <= serviceIndent) continue;
+
+    // Inside a service section (ports / expose / networks)
+    if (currentSection && indent > sectionIndent) {
+      if (currentSection === 'networks') {
+        if (/(?:^-\s*['"]?vpsdeck-net['"]?\s*$|^['"]?vpsdeck-net['"]?\s*:)/.test(trimmed)) {
+          currentSvc.onProxyNet = true;
+        }
+        continue;
+      }
+
+      if (trimmed.startsWith('-')) {
+        flushLongPort();
+        const item = trimmed.slice(1).trim();
+        if (currentSection === 'ports') {
+          const targetMatch = item.match(/^target\s*:\s*['"]?(\d+)['"]?/);
+          const pubMatch = item.match(/^published\s*:\s*['"]?(\d+(?:-\d+)?)['"]?/);
+          if (targetMatch) {
+            pendingLongPort = { target: Number(targetMatch[1]) };
+          } else if (pubMatch) {
+            pendingLongPort = { published: pubMatch[1] };
+          } else {
+            const parsed = parsePortSpec(item);
+            if (parsed) {
+              currentSvc.ports.push({ ...parsed, source: 'ports' });
+            }
+          }
+        } else {
+          const parsed = parsePortSpec(item);
+          if (parsed) {
+            currentSvc.ports.push({ port: parsed.port, source: 'expose' });
+          }
+        }
+      } else if (currentSection === 'ports' && pendingLongPort) {
+        const targetMatch = trimmed.match(/^target\s*:\s*['"]?(\d+)['"]?/);
+        const pubMatch = trimmed.match(/^published\s*:\s*['"]?(\d+(?:-\d+)?)['"]?/);
+        if (targetMatch) {
+          pendingLongPort.target = Number(targetMatch[1]);
+        } else if (pubMatch) {
+          pendingLongPort.published = pubMatch[1];
+        }
+      }
+      continue;
+    }
+
+    // Leaving current section
+    if (currentSection && indent <= sectionIndent) {
+      flushLongPort();
+      currentSection = null;
+    }
+
+    // Direct property of service
+    const cnMatch = trimmed.match(/^container_name\s*:\s*(.+)$/);
+    if (cnMatch) {
+      currentSvc.containerName = unquoteYaml(cnMatch[1].split('#')[0]);
+      continue;
+    }
+
+    if (/^ports\s*:\s*$/.test(trimmed)) {
+      currentSection = 'ports';
+      sectionIndent = indent;
+      continue;
+    }
+    if (/^expose\s*:\s*$/.test(trimmed)) {
+      currentSection = 'expose';
+      sectionIndent = indent;
+      continue;
+    }
+    if (/^networks\s*:\s*(.*)$/.test(trimmed)) {
+      const rest = trimmed.replace(/^networks\s*:\s*/, '');
+      if (rest.includes('vpsdeck-net')) {
+        currentSvc.onProxyNet = true;
+      } else if (!rest) {
+        currentSection = 'networks';
+        sectionIndent = indent;
+      }
+    }
+  }
+
+  flushLongPort();
+
+  const out: DetectedPortOption[] = [];
+  for (const svc of services) {
+    const targetHost = svc.containerName || svc.name;
+    for (const p of svc.ports) {
+      out.push({
+        key: `${targetHost.toLowerCase()}:${p.port}`,
+        service: svc.name,
+        targetHost,
+        port: p.port,
+        hostPort: p.hostPort,
+        source: p.source,
+        onProxyNet: svc.onProxyNet,
+      });
+    }
+  }
+  return finalizePortOptions(out);
+}
+
+function extractWizardPortOptions(
+  services: WizardService[],
+  stackName: string
+): DetectedPortOption[] {
+  const out: DetectedPortOption[] = [];
+  for (const svc of services) {
+    const svcName = (svc.name.trim() || 'app').replace(/[^a-zA-Z0-9_-]/g, '-');
+    const targetHost = getProxyContainerName(services, svc, stackName) || svcName;
+    for (const p of svc.ports) {
+      const containerVal = p.container.trim();
+      if (!containerVal) continue;
+      const parsed = parsePortSpec(containerVal);
+      if (!parsed) continue;
+      const hostRaw = p.host.trim();
+      const hostPort = hostRaw ? hostRaw.split(':').pop()?.trim() : undefined;
+      out.push({
+        key: `${targetHost.toLowerCase()}:${parsed.port}`,
+        service: svcName,
+        targetHost,
+        port: parsed.port,
+        hostPort: hostPort && /^\d+(-\d+)?$/.test(hostPort) ? hostPort : undefined,
+        source: 'ports',
+        onProxyNet: svc.attachProxyNet,
+      });
+    }
+  }
+  return finalizePortOptions(out);
+}
+
 interface NewStackModalProps {
   initialMode?: NewStackMode;
   baseDomain?: string;
@@ -344,7 +606,11 @@ export default function NewStackModal({
   const [proxyDomain, setProxyDomain] = useState('');
   const [domainTouched, setDomainTouched] = useState(false);
   const [proxyPort, setProxyPort] = useState('80');
+  const [portTouched, setPortTouched] = useState(false);
+  const [customPortMode, setCustomPortMode] = useState(false);
+  const [selectedPortKey, setSelectedPortKey] = useState('');
   const [proxyTarget, setProxyTarget] = useState('');
+  const [targetTouched, setTargetTouched] = useState(false);
   const [proxyWebsockets, setProxyWebsockets] = useState(true);
 
   // Wizard state
@@ -365,11 +631,55 @@ export default function NewStackModal({
     [wizardServices, stackName]
   );
 
+  const detectedPorts = useMemo(() => {
+    if (mode === 'wizard') {
+      const wiz = extractWizardPortOptions(wizardServices, stackName);
+      return wiz.length > 0 ? wiz : extractComposePortOptions(generatedYaml);
+    }
+    if (mode === 'yaml') {
+      return extractComposePortOptions(composeYaml);
+    }
+    return [] as DetectedPortOption[];
+  }, [mode, wizardServices, stackName, generatedYaml, composeYaml]);
+
+  useEffect(() => {
+    if (detectedPorts.length === 0) {
+      setSelectedPortKey('');
+      setCustomPortMode(false);
+      return;
+    }
+
+    if (detectedPorts.length === 1) {
+      setCustomPortMode(false);
+      setSelectedPortKey(detectedPorts[0].key);
+      if (!portTouched) {
+        setProxyPort(String(detectedPorts[0].port));
+      }
+      return;
+    }
+
+    if (!customPortMode) {
+      const existing = detectedPorts.find((p) => p.key === selectedPortKey);
+      if (!existing || !portTouched) {
+        const first = detectedPorts[0];
+        setSelectedPortKey(first.key);
+        if (!portTouched) {
+          setProxyPort(String(first.port));
+        }
+      }
+    }
+  }, [detectedPorts, portTouched, customPortMode, selectedPortKey]);
+
   const suggestedProxyTarget = useMemo(() => {
+    if (mode === 'yaml') {
+      const chosen = detectedPorts.find((p) => p.key === selectedPortKey) ?? detectedPorts[0];
+      if (chosen) return chosen.targetHost;
+      return '';
+    }
     const primary = wizardServices.find((s) => s.attachProxyNet) ?? wizardServices[0];
     if (!primary) return '';
     return getProxyContainerName(wizardServices, primary, stackName) || primary.name || '';
-  }, [wizardServices, stackName]);
+  }, [mode, detectedPorts, selectedPortKey, wizardServices, stackName]);
 
   const activeService = wizardServices[activeServiceIdx] ?? wizardServices[0];
 
@@ -396,6 +706,10 @@ export default function NewStackModal({
     if (preset.defaultPort) {
       setProxyPort(String(preset.defaultPort));
     }
+    setPortTouched(false);
+    setTargetTouched(false);
+    setCustomPortMode(false);
+    setSelectedPortKey('');
     if (typeof preset.enableProxy === 'boolean') {
       setCreateProxy(preset.enableProxy);
     }
@@ -416,7 +730,13 @@ export default function NewStackModal({
   const handlePasteYaml = async () => {
     try {
       const text = await navigator.clipboard.readText();
-      if (text) setComposeYaml(text);
+      if (text) {
+        setComposeYaml(text);
+        setPortTouched(false);
+        setTargetTouched(false);
+        setCustomPortMode(false);
+        setSelectedPortKey('');
+      }
     } catch {
       setError(t('newStack.clipboardError'));
     }
@@ -437,6 +757,10 @@ export default function NewStackModal({
       });
       handleStackNameChange(res.suggested_name);
       setComposeYaml(res.compose_yaml);
+      setPortTouched(false);
+      setTargetTouched(false);
+      setCustomPortMode(false);
+      setSelectedPortKey('');
       setConvertWarnings(res.warnings);
       setMode('yaml');
     } catch (e: any) {
@@ -458,8 +782,7 @@ export default function NewStackModal({
       return;
     }
 
-    const resolvedTarget =
-      proxyTarget.trim() || (mode === 'wizard' ? suggestedProxyTarget : '');
+    const resolvedTarget = proxyTarget.trim() || suggestedProxyTarget;
     const parsedPort = Number(proxyPort);
 
     setBusy(true);
@@ -1093,7 +1416,7 @@ export default function NewStackModal({
               {createProxy && (
                 <div className="space-y-2.5">
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                    <div className="sm:col-span-6">
+                    <div className={detectedPorts.length > 1 ? 'sm:col-span-5' : 'sm:col-span-6'}>
                       <label className="mb-1 block text-[11px] text-slate-400">
                         {t('newStack.proxy.domain')}
                       </label>
@@ -1111,32 +1434,100 @@ export default function NewStackModal({
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
                       />
                     </div>
-                    <div className="sm:col-span-4">
+                    <div className={detectedPorts.length > 1 ? 'sm:col-span-3' : 'sm:col-span-4'}>
                       <label className="mb-1 block text-[11px] text-slate-400">
                         {t('newStack.proxy.targetHost')}
                       </label>
                       <input
                         value={proxyTarget}
-                        onChange={(e) => setProxyTarget(e.target.value)}
+                        onChange={(e) => {
+                          setTargetTouched(true);
+                          setProxyTarget(e.target.value);
+                        }}
                         placeholder={suggestedProxyTarget || sanitizeSlug(stackName) || 'app'}
                         className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
                       />
                     </div>
-                    <div className="sm:col-span-2">
+                    <div className={detectedPorts.length > 1 ? 'sm:col-span-4' : 'sm:col-span-2'}>
                       <label className="mb-1 block text-[11px] text-slate-400">
                         {t('newStack.proxy.port')}
                       </label>
-                      <input
-                        type="number"
-                        min={1}
-                        max={65535}
-                        value={proxyPort}
-                        onChange={(e) => setProxyPort(e.target.value)}
-                        placeholder="80"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
-                      />
+                      {detectedPorts.length > 1 ? (
+                        <div className="space-y-1.5">
+                          <select
+                            value={customPortMode ? '__custom__' : selectedPortKey || detectedPorts[0].key}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === '__custom__') {
+                                setCustomPortMode(true);
+                                setPortTouched(true);
+                                return;
+                              }
+                              const opt = detectedPorts.find((p) => p.key === val);
+                              if (!opt) return;
+                              setCustomPortMode(false);
+                              setSelectedPortKey(opt.key);
+                              setPortTouched(true);
+                              setProxyPort(String(opt.port));
+                              if (!targetTouched) {
+                                setProxyTarget(opt.targetHost);
+                              }
+                            }}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                          >
+                            {detectedPorts.map((opt) => {
+                              const hostInfo =
+                                opt.hostPort && opt.hostPort !== String(opt.port)
+                                  ? ` · host ${opt.hostPort}`
+                                  : '';
+                              return (
+                                <option key={opt.key} value={opt.key}>
+                                  {opt.port} ({opt.targetHost}{hostInfo})
+                                </option>
+                              );
+                            })}
+                            <option value="__custom__">{t('newStack.proxy.customPort')}</option>
+                          </select>
+                          {customPortMode && (
+                            <input
+                              type="number"
+                              min={1}
+                              max={65535}
+                              value={proxyPort}
+                              onChange={(e) => {
+                                setPortTouched(true);
+                                setProxyPort(e.target.value);
+                              }}
+                              placeholder="80"
+                              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                            />
+                          )}
+                        </div>
+                      ) : (
+                        <input
+                          type="number"
+                          min={1}
+                          max={65535}
+                          value={proxyPort}
+                          onChange={(e) => {
+                            setPortTouched(true);
+                            setProxyPort(e.target.value);
+                          }}
+                          placeholder="80"
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                        />
+                      )}
                     </div>
                   </div>
+                  {detectedPorts.length > 0 && (
+                    <div className="text-[10px] text-sky-300/80">
+                      {detectedPorts.length > 1
+                        ? t('newStack.proxy.detectedPortsCount', { count: detectedPorts.length })
+                        : t('newStack.proxy.detectedPortSingle', {
+                            port: `${detectedPorts[0].port} (${detectedPorts[0].targetHost})`,
+                          })}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                     <label className="flex items-center gap-1.5">
                       <input

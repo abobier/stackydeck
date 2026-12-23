@@ -7,8 +7,8 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  AppWindow,
   LayoutDashboard,
-  LayoutGrid,
   Layers,
   Box,
   Globe,
@@ -397,18 +397,18 @@ export default function App() {
     );
   }
 
-  const navItems: { id: Page; label: string; icon: React.ReactNode }[] = isAdmin
+  const primaryNavItems: { id: Page; label: string; icon: React.ReactNode }[] = [
+    { id: 'dashboard', label: t('shell.nav.dashboard'), icon: <LayoutDashboard className="h-4 w-4" /> },
+    { id: 'apps', label: t('shell.nav.apps'), icon: <AppWindow className="h-4 w-4" /> },
+  ];
+  const adminNavItems: { id: Page; label: string; icon: React.ReactNode }[] = isAdmin
     ? [
-        { id: 'dashboard', label: t('shell.nav.dashboard'), icon: <LayoutDashboard className="h-4 w-4" /> },
-        { id: 'apps', label: t('shell.nav.apps'), icon: <LayoutGrid className="h-4 w-4" /> },
         { id: 'stacks', label: t('shell.nav.stacks'), icon: <Layers className="h-4 w-4" /> },
         { id: 'containers', label: t('shell.nav.containers'), icon: <Box className="h-4 w-4" /> },
         { id: 'proxy', label: t('shell.nav.proxy'), icon: <Globe className="h-4 w-4" /> },
       ]
-    : [
-        { id: 'dashboard', label: t('shell.nav.dashboard'), icon: <LayoutDashboard className="h-4 w-4" /> },
-        { id: 'apps', label: t('shell.nav.apps'), icon: <LayoutGrid className="h-4 w-4" /> },
-      ];
+    : [];
+  const navItems = [...primaryNavItems, ...adminNavItems];
 
   const currentVersion = updateInfo?.current_version ?? auth.version;
 
@@ -475,7 +475,7 @@ export default function App() {
         </div>
 
         <nav className="hidden flex-1 flex-col gap-1 overflow-y-auto p-3 md:flex">
-          {navItems.map((item) => (
+          {primaryNavItems.map((item) => (
             <button
               key={item.id}
               onClick={() => setPage(item.id)}
@@ -489,6 +489,29 @@ export default function App() {
               {item.label}
             </button>
           ))}
+          {adminNavItems.length > 0 && (
+            <div className="my-2 border-t border-slate-800/90 pt-3">
+              <div className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                {t('shell.nav.sectionAdmin')}
+              </div>
+              <div className="flex flex-col gap-1">
+                {adminNavItems.map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => setPage(item.id)}
+                    className={`flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition ${
+                      page === item.id
+                        ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
+                        : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                    }`}
+                  >
+                    {item.icon}
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </nav>
 
         <div className="hidden shrink-0 flex-col gap-2.5 border-t border-slate-800 px-4 py-3 text-xs text-slate-400 md:flex">
