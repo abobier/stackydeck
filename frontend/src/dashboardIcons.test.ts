@@ -50,10 +50,13 @@ describe('dashboardIcons helpers', () => {
     ]);
     expect(buildAutoIconUrls(['unknown-app'], SAMPLE_CATALOG)).toEqual([]);
 
-    // Offline fallback before catalog loads
+    // Offline fallback before catalog loads (only includes first-part slug when length >= 3)
     expect(buildAutoIconUrls(['My Nextcloud'])).toEqual([
       dashboardIconUrl('my-nextcloud'),
-      dashboardIconUrl('my'),
+    ]);
+    expect(buildAutoIconUrls(['Home Assistant'])).toEqual([
+      dashboardIconUrl('home-assistant'),
+      dashboardIconUrl('home'),
     ]);
   });
 

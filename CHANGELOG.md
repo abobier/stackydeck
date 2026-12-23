@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.5.1]
+- **Test fix**: fixes the offline fallback assertion in `dashboardIcons.test.ts` to match `collectCandidateSlugs`'s minimum length rule (`firstPart.length >= 3`), superseding the unbuilt `v0.5.0` tag.
+- **Includes all `v0.5.0` features**:
+  - **Light, Dark, and Automatic theme modes**: zero-FOUC selector (`Light`, `Dark`, `Auto`) on login/setup, mobile header, desktop sidebar footer, and **Settings → My Account & Password**, with CSS custom-property slate tokens, light-mode contrast overrides, and theme-aware Recharts charts.
+  - **Automated test suite (Rust + Vitest)**: 44+ Rust unit & full-router HTTP integration tests and 6 Vitest frontend test suites run automatically during CI / Docker builds with zero runtime image bloat.
+  - **Compose Stack wizard UID/GID defaults & optional host user**: pre-populates `TZ=${TZ}`, `PUID=${PUID}`, and `PGID=${PGID}` in new services and all presets, and adds an optional **Run as host user (`user: "${UID}:${GID}"`)** checkbox (unchecked by default) with `POST /api/stacks/parse-wizard` round-trip support.
+  - **Clickable StackyDeck branding**: clicking the StackyDeck logo or title in the header/sidebar returns to the Dashboard.
+
 ## [v0.5.0]
 - **Light, Dark, and Automatic theme modes**: adds a zero-FOUC theme selector (`Light`, `Dark`, `Auto` following the OS `prefers-color-scheme`) in the login/setup screen, mobile header, desktop sidebar footer, and **Settings → My Account & Password**, backed by CSS custom-property slate tokens, light-mode contrast overrides, and theme-aware Recharts charts.
 - **Automated test suite (Rust + Vitest)**: adds 44+ Rust unit and full-router HTTP integration tests (auth lifecycle, RBAC boundaries, Compose stacks & system protection, storage mode & `global.env`, Nginx proxy hosts, Apps launcher XSS validation) and 6 Vitest frontend test suites (i18n parity & placeholders, formatting helpers, Dashboard Icons resolution, Compose wizard generation & port extraction, 100% tooltip coverage scanner, and theme helpers), all executed in CI / Docker builds with zero runtime image bloat.
