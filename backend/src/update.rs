@@ -14,9 +14,11 @@ use chrono::Utc;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::Duration;
 
-const CACHE_TTL_SECS: i64 = 6 * 3600; // 6 hours
+const CACHE_TTL_SECS: i64 = 15 * 60; // 15 minutes for successful checks
+const ERROR_CACHE_TTL_SECS: i64 = 5 * 60; // 5 minutes cooldown on errors
 const UPDATER_CONTAINER_NAME: &str = "vpsdeck-updater";
 const DEFAULT_IMAGE: &str = "ghcr.io/abobier/vpsdeck:latest";
 const DEFAULT_WORK_DIR: &str = "/opt/vpsdeck";
@@ -24,6 +26,32 @@ const DEFAULT_PROJECT: &str = "vpsdeck";
 const DEFAULT_SERVICE: &str = "vpsdeck";
 
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static CHECK_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+
+fn shared_http_client() -> Result<&'static reqwest::Client, String> {
+    match HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(3))
+            .timeout(Duration::from_secs(5))
+            .pool_max_idle_per_host(0) // Release idle TLS/socket buffers immediately
+            .user_agent("vpsdeck")
+            .build()
+            .map_err(|e| format!("HTTP client error: {e}"))
+    }) {
+        Ok(c) => Ok(c),
+        Err(e) => Err(e.clone()),
+    }
+}
+
+fn is_cache_fresh(info: &UpdateInfo, now: i64) -> bool {
+    let ttl = if info.error.is_some() {
+        ERROR_CACHE_TTL_SECS
+    } else {
+        CACHE_TTL_SECS
+    };
+    now.saturating_sub(info.checked_at) < ttl
+}
 
 struct UpdateGuard {
     disarm: bool,
@@ -75,6 +103,8 @@ pub struct UpdateInfo {
     pub published_at: Option<String>,
     pub checked_at: i64,
     pub error: Option<String>,
+    #[serde(skip)]
+    pub etag: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -114,9 +144,26 @@ pub async fn check_update(
     let force = query.force.unwrap_or(false);
     let now = Utc::now().timestamp();
 
+    // Fast path: return cached result with zero allocations/network I/O
     if !force {
         if let Some(cached) = state.update_cache.read().await.clone() {
-            if now - cached.checked_at < CACHE_TTL_SECS {
+            if is_cache_fresh(&cached, now) {
+                return Json(cached);
+            }
+        }
+    }
+
+    // Single-flight lock so concurrent Dashboard loads share a single GitHub request
+    let _check_guard = CHECK_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+
+    let now = Utc::now().timestamp();
+    let previous = state.update_cache.read().await.clone();
+    if !force {
+        if let Some(cached) = previous.clone() {
+            if is_cache_fresh(&cached, now) {
                 return Json(cached);
             }
         }
@@ -126,14 +173,10 @@ pub async fn check_update(
     let repo = state.config.github_repo.clone();
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .user_agent(format!("vpsdeck/{current}"))
-        .build()
-    {
+    let client = match shared_http_client() {
         Ok(c) => c,
-        Err(e) => {
-            return Json(UpdateInfo {
+        Err(msg) => {
+            let err_info = UpdateInfo {
                 current_version: current,
                 latest_version: None,
                 update_available: false,
@@ -141,47 +184,49 @@ pub async fn check_update(
                 release_name: None,
                 published_at: None,
                 checked_at: now,
-                error: Some(format!("HTTP client error: {e}")),
-            });
+                error: Some(msg),
+                etag: None,
+            };
+            *state.update_cache.write().await = Some(err_info.clone());
+            return Json(err_info);
         }
     };
 
-    let info = match client
+    let mut req = client
         .get(&url)
         .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-    {
-        Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => UpdateInfo {
-            current_version: current,
-            latest_version: None,
-            update_available: false,
-            release_url: None,
-            release_name: None,
-            published_at: None,
-            checked_at: now,
-            error: None,
-        },
-        Ok(resp) if resp.status().is_success() => match resp.json::<GitHubRelease>().await {
-            Ok(rel) => {
-                let clean_latest = rel
-                    .tag_name
-                    .trim()
-                    .trim_start_matches(|c| c == 'v' || c == 'V')
-                    .to_string();
-                let available = is_newer_version(&current, &rel.tag_name);
+        .header("User-Agent", format!("vpsdeck/{current}"));
+    if let Some(etag) = previous.as_ref().and_then(|p| p.etag.as_deref()) {
+        req = req.header("If-None-Match", etag);
+    }
+
+    let info = match req.send().await {
+        Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
+            if let Some(mut prev) = previous {
+                prev.checked_at = now;
+                prev.error = None;
+                prev
+            } else {
                 UpdateInfo {
                     current_version: current,
-                    latest_version: Some(clean_latest),
-                    update_available: available,
-                    release_url: Some(rel.html_url),
-                    release_name: rel.name,
-                    published_at: rel.published_at,
+                    latest_version: None,
+                    update_available: false,
+                    release_url: None,
+                    release_name: None,
+                    published_at: None,
                     checked_at: now,
                     error: None,
+                    etag: None,
                 }
             }
-            Err(e) => UpdateInfo {
+        }
+        Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {
+            let etag = resp
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            UpdateInfo {
                 current_version: current,
                 latest_version: None,
                 update_available: false,
@@ -189,9 +234,49 @@ pub async fn check_update(
                 release_name: None,
                 published_at: None,
                 checked_at: now,
-                error: Some(format!("Failed to parse GitHub release: {e}")),
-            },
-        },
+                error: None,
+                etag,
+            }
+        }
+        Ok(resp) if resp.status().is_success() => {
+            let etag = resp
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string);
+            match resp.json::<GitHubRelease>().await {
+                Ok(rel) => {
+                    let clean_latest = rel
+                        .tag_name
+                        .trim()
+                        .trim_start_matches(|c| c == 'v' || c == 'V')
+                        .to_string();
+                    let available = is_newer_version(&current, &rel.tag_name);
+                    UpdateInfo {
+                        current_version: current,
+                        latest_version: Some(clean_latest),
+                        update_available: available,
+                        release_url: Some(rel.html_url),
+                        release_name: rel.name,
+                        published_at: rel.published_at,
+                        checked_at: now,
+                        error: None,
+                        etag,
+                    }
+                }
+                Err(e) => UpdateInfo {
+                    current_version: current,
+                    latest_version: None,
+                    update_available: false,
+                    release_url: None,
+                    release_name: None,
+                    published_at: None,
+                    checked_at: now,
+                    error: Some(format!("Failed to parse GitHub release: {e}")),
+                    etag: None,
+                },
+            }
+        }
         Ok(resp) => UpdateInfo {
             current_version: current,
             latest_version: None,
@@ -201,6 +286,7 @@ pub async fn check_update(
             published_at: None,
             checked_at: now,
             error: Some(format!("GitHub API returned HTTP {}", resp.status())),
+            etag: None,
         },
         Err(e) => UpdateInfo {
             current_version: current,
@@ -211,11 +297,12 @@ pub async fn check_update(
             published_at: None,
             checked_at: now,
             error: Some(format!("Update check failed: {e}")),
+            etag: None,
         },
     };
 
-    // Only cache non-error results (or cache errors briefly? Keep caching successful / 404 responses)
-    if info.error.is_none() {
+    // Cache both successes (15 min) and errors (5 min cooldown) to avoid wasting CPU/RAM
+    {
         let mut guard = state.update_cache.write().await;
         *guard = Some(info.clone());
     }
@@ -509,5 +596,29 @@ mod tests {
         assert!(validate_updater_param("vpsdeck"));
         assert!(!validate_updater_param(""));
         assert!(!validate_updater_param("/opt/vpsdeck\nrm -rf /"));
+    }
+
+    #[test]
+    fn enforces_success_and_error_cache_ttls() {
+        let ok_info = UpdateInfo {
+            current_version: "0.2.2".to_string(),
+            latest_version: Some("0.2.3".to_string()),
+            update_available: true,
+            release_url: None,
+            release_name: None,
+            published_at: None,
+            checked_at: 1_000,
+            error: None,
+            etag: Some("\"abc\"".to_string()),
+        };
+        assert!(is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS - 1));
+        assert!(!is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS));
+
+        let err_info = UpdateInfo {
+            error: Some("timeout".to_string()),
+            ..ok_info
+        };
+        assert!(is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS - 1));
+        assert!(!is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS));
     }
 }

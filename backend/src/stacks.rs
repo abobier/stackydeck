@@ -443,6 +443,7 @@ pub async fn create_stack(
                     custom_nginx: Some(String::new()),
                     enabled: Some(true),
                     ssl_email: state.config.admin_email.clone(),
+                    attach_container: None,
                 };
                 match crate::proxy::create_host_internal(&state, proxy_payload).await {
                     Ok(host) => proxy_host_created = Some(host),

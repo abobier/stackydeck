@@ -29,6 +29,7 @@ pub struct ProxyHost {
     pub enabled: bool,
     pub ssl_email: String,
     pub cert_exists: bool,
+    pub is_protected: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -45,6 +46,7 @@ pub struct ProxyHostPayload {
     pub custom_nginx: Option<String>,
     pub enabled: Option<bool>,
     pub ssl_email: Option<String>,
+    pub attach_container: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +89,15 @@ pub fn derive_base_domain(admin_domain: Option<&str>) -> Option<String> {
         }
     }
     Some(raw)
+}
+
+pub fn is_vpsdeck_proxy_host(forward_host: &str, forward_port: u16) -> bool {
+    let h = forward_host.trim().to_lowercase();
+    forward_port == 3001
+        && (h == "vpsdeck"
+            || h == "127.0.0.1"
+            || h == "localhost"
+            || h == "host.docker.internal")
 }
 
 pub fn domain_exists(state: &AppState, domain: &str) -> bool {
@@ -215,12 +226,15 @@ fn load_host_by_id(state: &AppState, id: i64) -> Result<Option<ProxyHost>, Strin
             let primary = domains.first().cloned().unwrap_or_default();
             let cert_exists = !primary.is_empty()
                 && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            let forward_host: String = row.get(3)?;
+            let forward_port = row.get::<_, i64>(4)? as u16;
+            let is_protected = is_vpsdeck_proxy_host(&forward_host, forward_port);
             Ok(ProxyHost {
                 id: row.get(0)?,
                 domains,
                 scheme: row.get(2)?,
-                forward_host: row.get(3)?,
-                forward_port: row.get::<_, i64>(4)? as u16,
+                forward_host,
+                forward_port,
                 ssl_enabled: row.get::<_, i64>(5)? != 0,
                 force_ssl: row.get::<_, i64>(6)? != 0,
                 websockets: row.get::<_, i64>(7)? != 0,
@@ -229,6 +243,7 @@ fn load_host_by_id(state: &AppState, id: i64) -> Result<Option<ProxyHost>, Strin
                 enabled: row.get::<_, i64>(10)? != 0,
                 ssl_email: row.get(11)?,
                 cert_exists,
+                is_protected,
                 created_at: row.get(12)?,
                 updated_at: row.get(13)?,
             })
@@ -258,12 +273,15 @@ fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
             let primary = domains.first().cloned().unwrap_or_default();
             let cert_exists = !primary.is_empty()
                 && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            let forward_host: String = row.get(3)?;
+            let forward_port = row.get::<_, i64>(4)? as u16;
+            let is_protected = is_vpsdeck_proxy_host(&forward_host, forward_port);
             Ok(ProxyHost {
                 id: row.get(0)?,
                 domains,
                 scheme: row.get(2)?,
-                forward_host: row.get(3)?,
-                forward_port: row.get::<_, i64>(4)? as u16,
+                forward_host,
+                forward_port,
                 ssl_enabled: row.get::<_, i64>(5)? != 0,
                 force_ssl: row.get::<_, i64>(6)? != 0,
                 websockets: row.get::<_, i64>(7)? != 0,
@@ -272,6 +290,7 @@ fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
                 enabled: row.get::<_, i64>(10)? != 0,
                 ssl_email: row.get(11)?,
                 cert_exists,
+                is_protected,
                 created_at: row.get(12)?,
                 updated_at: row.get(13)?,
             })
@@ -478,11 +497,43 @@ pub async fn list_hosts(State(state): State<AppState>) -> Response {
     }
 }
 
+async fn attach_container_to_proxy_net(state: &AppState, container: &str) -> Result<(), String> {
+    let Some(docker) = state.docker.as_ref() else {
+        return Ok(());
+    };
+    let opts = bollard::network::ConnectNetworkOptions {
+        container,
+        endpoint_config: Default::default(),
+    };
+    match docker.connect_network("vpsdeck-net", opts).await {
+        Ok(_) => Ok(()),
+        Err(e) => {
+            let msg = e.to_string().to_lowercase();
+            if msg.contains("already exists in network") {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Failed to attach container '{container}' to vpsdeck-net: {e}"
+                ))
+            }
+        }
+    }
+}
+
 pub async fn create_host_internal(
     state: &AppState,
     payload: ProxyHostPayload,
 ) -> Result<ProxyHost, String> {
     let domains = validate_payload(&payload)?;
+
+    if let Some(container) = payload
+        .attach_container
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        attach_container_to_proxy_net(state, container).await?;
+    }
 
     let now = Utc::now().timestamp();
     let domains_csv = domains.join(",");
@@ -574,13 +625,16 @@ pub async fn update_host(
             .into_response();
     };
 
+    let forward_host = payload.forward_host.trim().to_string();
+    let forward_port = payload.forward_port;
+    let is_protected = is_vpsdeck_proxy_host(&forward_host, forward_port);
     let now = Utc::now().timestamp();
     let updated = ProxyHost {
         id,
         domains: domains.clone(),
         scheme: payload.scheme.unwrap_or(existing.scheme.clone()),
-        forward_host: payload.forward_host.trim().to_string(),
-        forward_port: payload.forward_port,
+        forward_host,
+        forward_port,
         ssl_enabled: existing.ssl_enabled,
         force_ssl: payload.force_ssl.unwrap_or(existing.force_ssl),
         websockets: payload.websockets.unwrap_or(existing.websockets),
@@ -600,6 +654,7 @@ pub async fn update_host(
             .to_string(),
         cert_exists: !domains.is_empty()
             && cert_path(&state.config.letsencrypt_dir, &domains[0]).exists(),
+        is_protected,
         created_at: existing.created_at,
         updated_at: now,
     };
@@ -639,6 +694,18 @@ pub async fn update_host(
 }
 
 pub async fn delete_host(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    if let Ok(Some(host)) = load_host_by_id(&state, id) {
+        if host.is_protected {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "The default VpsDeck proxy host (port 3001) is protected and cannot be deleted."
+                })),
+            )
+                .into_response();
+        }
+    }
+
     let path = conf_path(&state.config.nginx_conf_dir, id);
     let _ = fs::remove_file(&path);
     {
@@ -846,6 +913,7 @@ mod tests {
             enabled: true,
             ssl_email: "admin@example.be".into(),
             cert_exists: true,
+            is_protected: false,
             created_at: 0,
             updated_at: 0,
         };
@@ -873,5 +941,16 @@ mod tests {
         );
         assert_eq!(derive_base_domain(Some("  ")), None);
         assert_eq!(derive_base_domain(None), None);
+    }
+
+    #[test]
+    fn detects_protected_vpsdeck_proxy_host() {
+        assert!(is_vpsdeck_proxy_host("vpsdeck", 3001));
+        assert!(is_vpsdeck_proxy_host("VpsDeck", 3001));
+        assert!(is_vpsdeck_proxy_host("127.0.0.1", 3001));
+        assert!(is_vpsdeck_proxy_host("localhost", 3001));
+        assert!(is_vpsdeck_proxy_host("host.docker.internal", 3001));
+        assert!(!is_vpsdeck_proxy_host("vpsdeck", 8080));
+        assert!(!is_vpsdeck_proxy_host("uptime-kuma", 3001));
     }
 }

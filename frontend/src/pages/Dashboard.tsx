@@ -20,9 +20,17 @@ import {
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
 import { useI18n } from '../i18n';
-import type { ContainerInfo, MetricsPoint, MetricsSnapshot } from '../types';
+import type { ContainerInfo, MetricsPoint, MetricsSnapshot, UpdateInfo } from '../types';
 
-export default function Dashboard() {
+export default function Dashboard({
+  version,
+  updateInfo,
+  onOpenUpdateModal,
+}: {
+  version?: string;
+  updateInfo?: UpdateInfo | null;
+  onOpenUpdateModal?: () => void;
+}) {
   const { locale, t } = useI18n();
   const [live, setLive] = useState<MetricsSnapshot | null>(null);
   const [history, setHistory] = useState<MetricsPoint[]>([]);
@@ -144,6 +152,22 @@ export default function Dashboard() {
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 {t('dashboard.online')}
               </span>
+              {version && (
+                <button
+                  type="button"
+                  onClick={onOpenUpdateModal}
+                  className={`inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[11px] font-medium transition ${
+                    updateInfo?.update_available && updateInfo.latest_version
+                      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:border-sky-500/50 hover:text-sky-300'
+                  }`}
+                  title={t('shell.update.modalTitle')}
+                >
+                  {updateInfo?.update_available && updateInfo.latest_version
+                    ? `VpsDeck v${version} → v${updateInfo.latest_version}`
+                    : `VpsDeck v${version}`}
+                </button>
+              )}
             </div>
             <p className="text-xs text-slate-400">
               {live

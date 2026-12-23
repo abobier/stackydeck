@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronUp,
   Globe,
   Lock,
   LockOpen,
+  Network,
   Plus,
   RefreshCw,
+  Shield,
   ShieldCheck,
+  Sparkles,
   Pencil,
   Trash2,
   X,
@@ -39,7 +44,110 @@ const EMPTY_FORM: HostForm = {
   enabled: true,
 };
 
-export default function Proxy() {
+function sanitizeSlug(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '');
+}
+
+const DB_KEYWORDS = [
+  'postgres',
+  'mariadb',
+  'mysql',
+  'redis',
+  'valkey',
+  'memcached',
+  'mongo',
+  'clickhouse',
+  'rabbitmq',
+  'elasticsearch',
+];
+
+function isLikelyDatabaseContainer(c: ContainerInfo): boolean {
+  const hay = `${c.image} ${c.name}`.toLowerCase();
+  return DB_KEYWORDS.some((kw) => hay.includes(kw));
+}
+
+function detectContainerPorts(c: ContainerInfo): { ports: number[]; recommended: number } {
+  const uniquePorts = Array.from(
+    new Set(
+      c.ports
+        .filter((p) => (p.proto || 'tcp').toLowerCase() === 'tcp' && p.private_port > 0)
+        .map((p) => p.private_port)
+    )
+  ).sort((a, b) => a - b);
+
+  const img = c.image.toLowerCase();
+  if (img.includes('uptime-kuma')) return { ports: uniquePorts, recommended: 3001 };
+  if (img.includes('n8n')) return { ports: uniquePorts, recommended: 5678 };
+  if (img.includes('grafana')) return { ports: uniquePorts, recommended: 3000 };
+  if (img.includes('portainer')) return { ports: uniquePorts, recommended: 9000 };
+  if (img.includes('gitea')) return { ports: uniquePorts, recommended: 3000 };
+
+  if (uniquePorts.length > 0) {
+    const preferred =
+      uniquePorts.find((p) => p === 80 || p === 8080 || p === 3000 || p === 3001) ??
+      uniquePorts[0];
+    return { ports: uniquePorts, recommended: preferred };
+  }
+  return { ports: [], recommended: 80 };
+}
+
+function isContainerLinkedToProxy(
+  c: ContainerInfo,
+  hosts: ProxyHost[],
+  allContainers: ContainerInfo[]
+): boolean {
+  const cName = c.name.toLowerCase();
+  const cService = c.service?.toLowerCase();
+  const cStack = c.stack?.toLowerCase();
+  const stackSize = cStack
+    ? allContainers.filter((other) => other.stack?.toLowerCase() === cStack).length
+    : 0;
+  const publicPorts = new Set(
+    c.ports.map((p) => p.public_port).filter((p): p is number => typeof p === 'number' && p > 0)
+  );
+
+  return hosts.some((h) => {
+    const target = h.forward_host.trim().toLowerCase();
+    if (target === cName) return true;
+    if (cService && target === cService) return true;
+    if (cStack && stackSize === 1 && target === cStack) return true;
+    if (
+      (target === 'host.docker.internal' || target === '127.0.0.1' || target === 'localhost') &&
+      publicPorts.has(h.forward_port)
+    ) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function suggestContainerDomain(
+  c: ContainerInfo,
+  allContainers: ContainerInfo[],
+  baseDomain?: string
+): string {
+  if (!baseDomain) return '';
+  const cStack = c.stack?.toLowerCase();
+  const stackSize = cStack
+    ? allContainers.filter((other) => other.stack?.toLowerCase() === cStack).length
+    : 0;
+  const source = c.stack && stackSize === 1 ? c.stack : c.name;
+  const slug = sanitizeSlug(source);
+  return slug ? `${slug}.${baseDomain}` : '';
+}
+
+export default function Proxy({
+  baseDomain,
+  defaultEmail,
+}: {
+  baseDomain?: string;
+  defaultEmail?: string;
+}) {
   const { t } = useI18n();
   const [hosts, setHosts] = useState<ProxyHost[]>([]);
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
@@ -53,6 +161,17 @@ export default function Proxy() {
   const [sslTarget, setSslTarget] = useState<ProxyHost | null>(null);
   const [sslEmail, setSslEmail] = useState('');
   const [sslForce, setSslForce] = useState(true);
+
+  const [showUnproxied, setShowUnproxied] = useState(true);
+  const [assistantTarget, setAssistantTarget] = useState<ContainerInfo | null>(null);
+  const [assistantDomain, setAssistantDomain] = useState('');
+  const [assistantPort, setAssistantPort] = useState('80');
+  const [assistantAttachNet, setAssistantAttachNet] = useState(false);
+  const [assistantWebsockets, setAssistantWebsockets] = useState(true);
+  const [assistantIssueSsl, setAssistantIssueSsl] = useState(false);
+  const [assistantSslEmail, setAssistantSslEmail] = useState('');
+  const [assistantForceSsl, setAssistantForceSsl] = useState(true);
+  const [assistantError, setAssistantError] = useState<string | null>(null);
 
   const loadAll = async () => {
     try {
@@ -200,6 +319,105 @@ export default function Proxy() {
     }
   };
 
+  const openAssistant = (c: ContainerInfo) => {
+    const { recommended } = detectContainerPorts(c);
+    setAssistantTarget(c);
+    setAssistantDomain(suggestContainerDomain(c, containers, baseDomain));
+    setAssistantPort(String(recommended));
+    setAssistantAttachNet(!c.networks.includes('vpsdeck-net'));
+    setAssistantWebsockets(true);
+    setAssistantSslEmail(defaultEmail || '');
+    setAssistantIssueSsl(Boolean(defaultEmail));
+    setAssistantForceSsl(true);
+    setAssistantError(null);
+  };
+
+  const handleAssistantSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assistantTarget) return;
+    const domain = assistantDomain.trim().toLowerCase();
+    const port = Number(assistantPort);
+    setBusy(true);
+    setAssistantError(null);
+    setFeedback(null);
+    try {
+      const created = await apiRequest<ProxyHost>('/api/proxy/hosts', {
+        method: 'POST',
+        body: JSON.stringify({
+          domains: [domain],
+          scheme: 'http',
+          forward_host: assistantTarget.name,
+          forward_port: port,
+          force_ssl: false,
+          websockets: assistantWebsockets,
+          client_max_body_size: '50m',
+          custom_nginx: '',
+          enabled: true,
+          ssl_email: assistantIssueSsl ? assistantSslEmail.trim() : '',
+          attach_container: assistantAttachNet ? assistantTarget.name : undefined,
+        }),
+      });
+
+      if (assistantIssueSsl && assistantSslEmail.trim()) {
+        try {
+          await apiRequest(`/api/proxy/hosts/${created.id}/ssl`, {
+            method: 'POST',
+            body: JSON.stringify({
+              email: assistantSslEmail.trim(),
+              force_ssl: assistantForceSsl,
+            }),
+          });
+          setFeedback({
+            type: 'ok',
+            text: t('proxy.assistant.createdWithSsl', {
+              domain,
+              target: assistantTarget.name,
+              port,
+            }),
+          });
+        } catch (sslErr: any) {
+          setFeedback({
+            type: 'err',
+            text: t('proxy.assistant.createdSslWarning', {
+              domain,
+              error: sslErr?.message || String(sslErr),
+            }),
+          });
+        }
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: t('proxy.assistant.created', {
+            domain,
+            target: assistantTarget.name,
+            port,
+          }),
+        });
+      }
+
+      setAssistantTarget(null);
+      await loadAll();
+    } catch (err: any) {
+      setAssistantError(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unproxiedContainers = containers
+    .filter((c) => !c.is_system && !isContainerLinkedToProxy(c, hosts, containers))
+    .sort((a, b) => {
+      const aDb = isLikelyDatabaseContainer(a) ? 1 : 0;
+      const bDb = isLikelyDatabaseContainer(b) ? 1 : 0;
+      if (aDb !== bDb) return aDb - bDb;
+      const aRun = a.state === 'running' ? 0 : 1;
+      const bRun = b.state === 'running' ? 0 : 1;
+      if (aRun !== bRun) return aRun - bRun;
+      return a.name.localeCompare(b.name);
+    });
+
+  const assistantPorts = assistantTarget ? detectContainerPorts(assistantTarget).ports : [];
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -249,6 +467,94 @@ export default function Proxy() {
         </div>
       )}
 
+      {unproxiedContainers.length > 0 && (
+        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5">
+          <button
+            type="button"
+            onClick={() => setShowUnproxied((v) => !v)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+          >
+            <div>
+              <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
+                <Sparkles className="h-4 w-4 text-amber-400" />
+                <span>
+                  {t('proxy.unproxied.title', { count: unproxiedContainers.length })}
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {t('proxy.unproxied.subtitle')}
+              </p>
+            </div>
+            {showUnproxied ? (
+              <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+            )}
+          </button>
+
+          {showUnproxied && (
+            <div className="divide-y divide-slate-800/70 border-t border-amber-500/20">
+              {unproxiedContainers.map((c) => {
+                const running = c.state === 'running';
+                const onProxyNet = c.networks.includes('vpsdeck-net');
+                const isDb = isLikelyDatabaseContainer(c);
+                const { recommended } = detectContainerPorts(c);
+                return (
+                  <div
+                    key={c.id}
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-slate-800/30"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            running ? 'bg-emerald-400' : 'bg-slate-500'
+                          }`}
+                        />
+                        <span className="font-medium text-white">{c.name}</span>
+                        {c.stack && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                            {c.stack}
+                          </span>
+                        )}
+                        {isDb && (
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                            {t('proxy.unproxied.dbBadge')}
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            onProxyNet
+                              ? 'bg-emerald-500/15 text-emerald-300'
+                              : 'bg-amber-500/15 text-amber-300'
+                          }`}
+                        >
+                          <Network className="h-2.5 w-2.5" />
+                          {onProxyNet ? t('proxy.unproxied.onNet') : t('proxy.unproxied.offNet')}
+                        </span>
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                          {t('proxy.unproxied.portHint', { port: recommended })}
+                        </span>
+                      </div>
+                      <div className="truncate font-mono text-[11px] text-slate-500">{c.image}</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openAssistant(c)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      {t('proxy.unproxied.configure')}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/70">
         {hosts.length === 0 ? (
           <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
@@ -283,6 +589,12 @@ export default function Proxy() {
                             <ExternalLink className="h-2.5 w-2.5 opacity-60" />
                           </a>
                         ))}
+                        {h.is_protected && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                            <Shield className="h-2.5 w-2.5" />
+                            {t('proxy.protectedBadge')}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-300">
@@ -340,9 +652,16 @@ export default function Proxy() {
                           <Pencil className="h-3.5 w-3.5" />
                         </button>
                         <button
-                          onClick={() => handleDelete(h)}
-                          title={t('proxy.tooltipDelete')}
-                          className="rounded-md bg-rose-600/20 p-1.5 text-rose-400 hover:bg-rose-600/30"
+                          disabled={h.is_protected}
+                          onClick={h.is_protected ? undefined : () => handleDelete(h)}
+                          title={
+                            h.is_protected ? t('proxy.protectedDelete') : t('proxy.tooltipDelete')
+                          }
+                          className={`rounded-md bg-rose-600/20 p-1.5 text-rose-400 ${
+                            h.is_protected
+                              ? 'cursor-not-allowed opacity-35'
+                              : 'hover:bg-rose-600/30'
+                          }`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -572,6 +891,184 @@ export default function Proxy() {
                 className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
               >
                 {busy ? t('proxy.ssl.generating') : t('proxy.ssl.generateBtn')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Automatic Proxy & SSL Assistant Modal */}
+      {assistantTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <form
+            onSubmit={handleAssistantSubmit}
+            className="w-full max-w-lg rounded-xl border border-emerald-500/30 bg-slate-900 p-5 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+                  <Sparkles className="h-4 w-4 text-emerald-400" />
+                  {t('proxy.assistant.title')}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  {t('proxy.assistant.subtitle', { name: assistantTarget.name })}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setAssistantTarget(null)}
+                className="text-slate-400 hover:text-white disabled:opacity-40"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {assistantError && (
+              <div className="mb-3 whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+                {assistantError}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="mb-1 block text-slate-300">
+                  {t('proxy.assistant.domainLabel')}
+                </label>
+                <input
+                  required
+                  value={assistantDomain}
+                  onChange={(e) => setAssistantDomain(e.target.value)}
+                  placeholder={t('proxy.assistant.domainPlaceholder')}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-12 gap-2">
+                <div className="col-span-8">
+                  <label className="mb-1 block text-slate-300">
+                    {t('proxy.assistant.targetLabel')}
+                  </label>
+                  <input
+                    disabled
+                    value={assistantTarget.name}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 font-mono text-xs text-slate-300"
+                  />
+                </div>
+                <div className="col-span-4">
+                  <label className="mb-1 block text-slate-300">
+                    {t('proxy.assistant.portLabel')}
+                  </label>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={assistantPort}
+                    onChange={(e) => setAssistantPort(e.target.value)}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {assistantPorts.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                  <span>{t('proxy.assistant.detectedPorts')}</span>
+                  {assistantPorts.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setAssistantPort(String(p))}
+                      className={`rounded px-2 py-0.5 font-mono transition ${
+                        String(p) === assistantPort
+                          ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                <label className="flex items-center gap-2 text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={assistantAttachNet}
+                    onChange={(e) => setAssistantAttachNet(e.target.checked)}
+                  />
+                  <Network className="h-3.5 w-3.5 text-sky-400" />
+                  <span>{t('proxy.assistant.attachNet')}</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={assistantWebsockets}
+                    onChange={(e) => setAssistantWebsockets(e.target.checked)}
+                  />
+                  <span>{t('proxy.assistant.websockets')}</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-emerald-200">
+                  <input
+                    type="checkbox"
+                    checked={assistantIssueSsl}
+                    onChange={(e) => setAssistantIssueSsl(e.target.checked)}
+                  />
+                  <Lock className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>{t('proxy.assistant.issueSsl')}</span>
+                </label>
+
+                {assistantIssueSsl && (
+                  <div className="space-y-2 pl-6 pt-1">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        {t('proxy.assistant.sslEmail')}
+                      </label>
+                      <input
+                        required
+                        type="email"
+                        value={assistantSslEmail}
+                        onChange={(e) => setAssistantSslEmail(e.target.value)}
+                        placeholder={t('proxy.ssl.emailPlaceholder')}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 text-[11px] text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={assistantForceSsl}
+                        onChange={(e) => setAssistantForceSsl(e.target.checked)}
+                      />
+                      {t('proxy.assistant.forceSsl')}
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setAssistantTarget(null)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {busy
+                  ? t('proxy.assistant.working')
+                  : assistantIssueSsl
+                    ? t('proxy.assistant.submitSsl')
+                    : t('proxy.assistant.submit')}
               </button>
             </div>
           </form>

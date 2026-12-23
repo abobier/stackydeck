@@ -217,10 +217,29 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (auth?.authenticated) {
-      checkUpdate(false);
-    }
-  }, [auth?.authenticated]);
+    if (!auth?.authenticated || page !== 'dashboard') return;
+
+    checkUpdate(false);
+
+    const CHECK_INTERVAL_MS = 15 * 60 * 1000;
+    const interval = window.setInterval(() => {
+      if (!document.hidden) {
+        checkUpdate(false);
+      }
+    }, CHECK_INTERVAL_MS);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkUpdate(false);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [auth?.authenticated, page]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -537,10 +556,21 @@ export default function App() {
               </button>
             </div>
           )}
-          {page === 'dashboard' && <Dashboard />}
+          {page === 'dashboard' && (
+            <Dashboard
+              version={updateInfo?.current_version ?? auth.version}
+              updateInfo={updateInfo}
+              onOpenUpdateModal={() => setShowUpdateModal(true)}
+            />
+          )}
           {page === 'stacks' && <Stacks baseDomain={auth.base_domain ?? undefined} />}
           {page === 'containers' && <Containers />}
-          {page === 'proxy' && <Proxy />}
+          {page === 'proxy' && (
+            <Proxy
+              baseDomain={auth.base_domain ?? undefined}
+              defaultEmail={auth.default_username ?? undefined}
+            />
+          )}
         </div>
       </main>
 

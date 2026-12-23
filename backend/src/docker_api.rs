@@ -47,6 +47,7 @@ pub struct ContainerInfo {
     pub status: String,
     pub created: i64,
     pub stack: Option<String>,
+    pub service: Option<String>,
     pub ports: Vec<ContainerPort>,
     pub networks: Vec<String>,
     pub stats: Option<ContainerStatsSummary>,
@@ -262,6 +263,11 @@ pub async fn list_containers(
                 .as_ref()
                 .and_then(|l| l.get("com.docker.compose.project"))
                 .cloned();
+            let service = c
+                .labels
+                .as_ref()
+                .and_then(|l| l.get("com.docker.compose.service"))
+                .cloned();
             let ports = c
                 .ports
                 .unwrap_or_default()
@@ -293,6 +299,7 @@ pub async fn list_containers(
                 status: c.status.unwrap_or_default(),
                 created: c.created.unwrap_or(0),
                 stack,
+                service,
                 ports,
                 networks,
                 stats,

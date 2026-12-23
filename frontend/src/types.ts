@@ -5,6 +5,7 @@ export interface AuthStatus {
   must_change_password?: boolean;
   default_username?: string | null;
   base_domain?: string | null;
+  version?: string;
 }
 
 export interface HostInfo {
@@ -71,6 +72,7 @@ export interface ContainerInfo {
   status: string;
   created: number;
   stack?: string;
+  service?: string;
   ports: ContainerPort[];
   networks: string[];
   stats?: ContainerStatsSummary;
@@ -110,6 +112,7 @@ export interface ProxyHost {
   enabled: boolean;
   ssl_email: string;
   cert_exists: boolean;
+  is_protected?: boolean;
   created_at: number;
   updated_at: number;
 }
