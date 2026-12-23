@@ -2,11 +2,12 @@
 
 All notable changes to VpsDeck are documented in this file.
 
-## [v0.3.2]
+## [v0.3.3]
 - **Configurable storage directories**: configure `STACKS_DIR`, `CONFIGS_DIR`, and `DATA_DIR` from Settings with quick presets (separate `/opt/stacks`, `/opt/configs`, `/opt/data` or grouped under the mounted root), automatic mount-boundary warning, dynamic `VPSDECK_STACKS_DIR` volume bind-mount in `docker-compose.yml`, and interactive setup in `install.sh`.
 - **Global `.env` variables with auto-detected defaults**: auto-detects `TZ`, `PUID`, `PGID`, `UID`, `GID`, directory paths, and `BASE_DOMAIN`; lets you edit/override shared variables in Settings (materialized with `chmod 600` as `global.env`); automatically injects `--env-file global.env` (with stack-level `.env` taking priority) on every `docker-compose` command and live logs stream. New Compose wizard presets now default to `${TZ}`.
 - **Force redirect to login on HTTP `401`**: automatically clears session state, closes open modals, and returns to the login screen whenever any protected API request returns HTTP `401` (`Authentication required.` / `Not authenticated.`).
 - **App-wide automatic update checks**: runs the lightweight 5-minute visible-tab update check and `visibilitychange` check across all authenticated pages, not only the Dashboard.
+- **Test fix**: adds missing `configs_dir` and `data_root_dir` fields to `Config` test fixtures in `auth.rs` and `docker_api.rs` (superseding the unbuilt `v0.3.2` tag).
 
 ## [v0.3.1]
 - **Real VPS hostname detection & customizable server name**: queries Docker daemon (`info.name` / `info.operating_system`) instead of `sysinfo`'s container-local hostname so the Dashboard shows the real VPS hostname and OS rather than the Docker container ID (e.g. `d720904882a8`).

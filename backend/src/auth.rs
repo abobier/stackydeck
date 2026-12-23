@@ -538,6 +538,8 @@ mod tests {
             listen_addr: "127.0.0.1:0".to_string(),
             data_dir: PathBuf::from("/tmp"),
             stacks_dir: PathBuf::from("/tmp"),
+            configs_dir: PathBuf::from("/tmp"),
+            data_root_dir: PathBuf::from("/tmp"),
             nginx_conf_dir: PathBuf::from("/tmp"),
             letsencrypt_dir: PathBuf::from("/tmp"),
             nginx_container: "nginx".to_string(),
