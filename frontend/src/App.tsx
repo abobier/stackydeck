@@ -14,12 +14,16 @@ import {
   Globe,
   KeyRound,
   LogOut,
+  Monitor,
+  Moon,
   RefreshCw,
   Settings as SettingsIcon,
+  Sun,
   X,
 } from 'lucide-react';
 import { AUTH_REQUIRED_EVENT, apiRequest } from './api';
 import { useI18n } from './i18n';
+import { useTheme, type ThemeMode } from './theme';
 import type { AuthStatus, UpdateInfo } from './types';
 import Dashboard from './pages/Dashboard';
 import Apps from './pages/Apps';
@@ -68,6 +72,56 @@ function PasswordInput({
       >
         {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
       </button>
+    </div>
+  );
+}
+
+function ThemeToggle() {
+  const { mode, setMode } = useTheme();
+  const { t } = useI18n();
+  const options: { id: ThemeMode; label: string; title: string; icon: React.ReactNode }[] = [
+    {
+      id: 'light',
+      label: t('theme.light'),
+      title: t('theme.tooltip.light'),
+      icon: <Sun className="h-3 w-3" />,
+    },
+    {
+      id: 'dark',
+      label: t('theme.dark'),
+      title: t('theme.tooltip.dark'),
+      icon: <Moon className="h-3 w-3" />,
+    },
+    {
+      id: 'auto',
+      label: t('theme.auto'),
+      title: t('theme.tooltip.auto'),
+      icon: <Monitor className="h-3 w-3" />,
+    },
+  ];
+  return (
+    <div
+      className="inline-flex rounded-md border border-slate-700/80 bg-slate-950/70 p-0.5 text-[11px]"
+      role="group"
+      aria-label={t('theme.label')}
+    >
+      {options.map((opt) => (
+        <button
+          key={opt.id}
+          type="button"
+          onClick={() => setMode(opt.id)}
+          title={opt.title}
+          aria-label={opt.label}
+          aria-pressed={mode === opt.id}
+          className={`rounded p-1 transition ${
+            mode === opt.id
+              ? 'bg-sky-500/25 text-sky-300'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          {opt.icon}
+        </button>
+      ))}
     </div>
   );
 }
@@ -397,7 +451,10 @@ export default function App() {
                 </p>
               </div>
             </div>
-            <LangToggle />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <ThemeToggle />
+              <LangToggle />
+            </div>
           </div>
 
           {authErr && (
@@ -465,13 +522,18 @@ export default function App() {
       {/* Sidebar (desktop/tablet) + Sticky Top Bar (mobile) */}
       <aside className="sticky top-0 z-30 flex w-full shrink-0 flex-col border-b border-slate-800 bg-slate-900/95 backdrop-blur-md md:static md:h-screen md:w-56 md:border-b-0 md:border-r md:bg-slate-900/60 md:backdrop-blur-none lg:w-60">
         <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-3.5 py-2.5 md:px-5 md:py-4">
-          <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            title={t('tooltip.goDashboard')}
+            onClick={() => setPage('dashboard')}
+            className="flex items-center gap-2.5 rounded-lg text-left transition hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+          >
             <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 rounded-lg" />
             <div>
               <div className="text-sm font-bold text-white">StackyDeck</div>
               <div className="text-[11px] text-slate-400">{t('shell.subtitle')}</div>
             </div>
-          </div>
+          </button>
           <div className="flex items-center gap-1.5 md:hidden">
             {isAdmin && currentVersion && (
               <div className="inline-flex items-center gap-1">
@@ -502,6 +564,7 @@ export default function App() {
                 </button>
               </div>
             )}
+            <ThemeToggle />
             <LangToggle />
             <button
               onClick={() => setPage('settings')}
@@ -601,7 +664,7 @@ export default function App() {
               </button>
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             {isAdmin && currentVersion ? (
               <div className="flex min-w-0 items-center gap-1">
                 <button
@@ -637,7 +700,10 @@ export default function App() {
                 {currentVersion ? `v${currentVersion}` : ''}
               </span>
             )}
-            <LangToggle />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <ThemeToggle />
+              <LangToggle />
+            </div>
           </div>
         </div>
       </aside>

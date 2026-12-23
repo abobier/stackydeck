@@ -195,6 +195,9 @@ export const en = {
   'newStack.image': 'Docker image',
   'newStack.imagePlaceholder': 'e.g. louislam/uptime-kuma:1',
   'newStack.attachProxyNet': 'Connect to stackydeck-net (for Nginx Proxy & SSL)',
+  'newStack.runAsHostUser': 'Run as host user (user: "${UID}:${GID}")',
+  'newStack.runAsHostUserHint':
+    'Optional: forces container processes to run with host UID:GID. Leave unchecked for images that initialize as root (e.g. nginx, LinuxServer.io, WordPress).',
   'newStack.portsLabel': 'Ports (optional when behind Nginx Proxy)',
   'newStack.addPort': '+ Port',
   'newStack.volumesLabel': 'Volumes',
@@ -503,6 +506,14 @@ export const en = {
   'apps.reset': 'Application tile reset to defaults.',
 
   // Shared tooltips & UX helpers
+  'theme.label': 'Theme',
+  'theme.light': 'Light',
+  'theme.dark': 'Dark',
+  'theme.auto': 'Auto',
+  'theme.tooltip.light': 'Switch to light theme',
+  'theme.tooltip.dark': 'Switch to dark theme',
+  'theme.tooltip.auto': 'Follow system theme automatically',
+  'tooltip.goDashboard': 'Return to Dashboard',
   'tooltip.langEn': 'Switch interface to English',
   'tooltip.langFr': 'Switch interface to French',
   'tooltip.openUpdates': 'View version details and StackyDeck updates',

@@ -572,7 +572,7 @@ function TerminalModal({ container, onClose }: { container: ContainerInfo; onClo
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div ref={termContainerRef} className="pb-safe flex-1 overflow-hidden bg-slate-950 p-2" />
+        <div ref={termContainerRef} className="pb-safe flex-1 overflow-hidden bg-[#020617] p-2" />
       </div>
     </div>
   );

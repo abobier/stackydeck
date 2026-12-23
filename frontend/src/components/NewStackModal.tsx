@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Globe,
   Network,
+  User,
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useI18n } from '../i18n';
@@ -38,6 +39,7 @@ export interface ParsedWizardService {
   container_name: string;
   image: string;
   restart: string;
+  run_as_host_user?: boolean;
   attach_proxy_net: boolean;
   extra_networks: string[];
   ports: PortMapping[];
@@ -63,11 +65,12 @@ export interface EditStackInitial {
   parsed: ParsedWizardCompose;
 }
 
-interface WizardService {
+export interface WizardService {
   name: string;
   containerName: string;
   image: string;
   restart: 'unless-stopped' | 'always' | 'on-failure' | 'no';
+  runAsHostUser: boolean;
   attachProxyNet: boolean;
   extraNetworks: string[];
   ports: PortMapping[];
@@ -112,11 +115,16 @@ const PRESETS: Preset[] = [
         containerName: '',
         image: 'nginx:alpine',
         restart: 'unless-stopped',
+        runAsHostUser: false,
         attachProxyNet: true,
         extraNetworks: [],
         ports: [],
         volumes: [{ source: './html', target: '/usr/share/nginx/html', readonly: true }],
-        env: [{ key: 'TZ', value: '${TZ}' }],
+        env: [
+          { key: 'TZ', value: '${TZ}' },
+          { key: 'PUID', value: '${PUID}' },
+          { key: 'PGID', value: '${PGID}' },
+        ],
         command: '',
         dependsOn: [],
       },
@@ -133,11 +141,16 @@ const PRESETS: Preset[] = [
         containerName: '',
         image: 'louislam/uptime-kuma:1',
         restart: 'unless-stopped',
+        runAsHostUser: false,
         attachProxyNet: true,
         extraNetworks: [],
         ports: [],
         volumes: [{ source: './data', target: '/app/data', readonly: false }],
-        env: [{ key: 'TZ', value: '${TZ}' }],
+        env: [
+          { key: 'TZ', value: '${TZ}' },
+          { key: 'PUID', value: '${PUID}' },
+          { key: 'PGID', value: '${PGID}' },
+        ],
         command: '',
         dependsOn: [],
       },
@@ -154,12 +167,15 @@ const PRESETS: Preset[] = [
         containerName: '',
         image: 'docker.n8n.io/n8nio/n8n:latest',
         restart: 'unless-stopped',
+        runAsHostUser: false,
         attachProxyNet: true,
         extraNetworks: [],
         ports: [],
         volumes: [{ source: './n8n_data', target: '/home/node/.n8n', readonly: false }],
         env: [
           { key: 'TZ', value: '${TZ}' },
+          { key: 'PUID', value: '${PUID}' },
+          { key: 'PGID', value: '${PGID}' },
           { key: 'GENERIC_TIMEZONE', value: '${TZ}' },
           { key: 'N8N_HOST', value: 'n8n.yourdomain.com' },
           { key: 'N8N_PROTOCOL', value: 'https' },
@@ -181,11 +197,15 @@ const PRESETS: Preset[] = [
         containerName: '',
         image: 'postgres:16-alpine',
         restart: 'unless-stopped',
+        runAsHostUser: false,
         attachProxyNet: false,
         extraNetworks: [],
         ports: [{ host: '127.0.0.1:5432', container: '5432' }],
         volumes: [{ source: './pgdata', target: '/var/lib/postgresql/data', readonly: false }],
         env: [
+          { key: 'TZ', value: '${TZ}' },
+          { key: 'PUID', value: '${PUID}' },
+          { key: 'PGID', value: '${PGID}' },
           { key: 'POSTGRES_USER', value: '${POSTGRES_USER}' },
           { key: 'POSTGRES_PASSWORD', value: '${POSTGRES_PASSWORD}' },
           { key: 'POSTGRES_DB', value: '${POSTGRES_DB}' },
@@ -207,11 +227,15 @@ const PRESETS: Preset[] = [
         containerName: '',
         image: 'wordpress:latest',
         restart: 'unless-stopped',
+        runAsHostUser: false,
         attachProxyNet: true,
         extraNetworks: [],
         ports: [],
         volumes: [{ source: './wp_html', target: '/var/www/html', readonly: false }],
         env: [
+          { key: 'TZ', value: '${TZ}' },
+          { key: 'PUID', value: '${PUID}' },
+          { key: 'PGID', value: '${PGID}' },
           { key: 'WORDPRESS_DB_HOST', value: 'db' },
           { key: 'WORDPRESS_DB_USER', value: '${DB_USER}' },
           { key: 'WORDPRESS_DB_PASSWORD', value: '${DB_PASSWORD}' },
@@ -225,11 +249,15 @@ const PRESETS: Preset[] = [
         containerName: '',
         image: 'mariadb:11',
         restart: 'unless-stopped',
+        runAsHostUser: false,
         attachProxyNet: false,
         extraNetworks: [],
         ports: [],
         volumes: [{ source: './db_data', target: '/var/lib/mysql', readonly: false }],
         env: [
+          { key: 'TZ', value: '${TZ}' },
+          { key: 'PUID', value: '${PUID}' },
+          { key: 'PGID', value: '${PGID}' },
           { key: 'MARIADB_ROOT_PASSWORD', value: '${DB_ROOT_PASSWORD}' },
           { key: 'MARIADB_DATABASE', value: '${DB_NAME}' },
           { key: 'MARIADB_USER', value: '${DB_USER}' },
@@ -244,17 +272,22 @@ const PRESETS: Preset[] = [
   },
 ];
 
-function createEmptyService(index: number): WizardService {
+export function createEmptyService(index: number): WizardService {
   return {
     name: index === 0 ? 'app' : `service-${index + 1}`,
     containerName: '',
     image: index === 0 ? 'nginx:alpine' : '',
     restart: 'unless-stopped',
+    runAsHostUser: false,
     attachProxyNet: index === 0,
     extraNetworks: [],
     ports: [],
     volumes: [],
-    env: [{ key: 'TZ', value: '${TZ}' }],
+    env: [
+      { key: 'TZ', value: '${TZ}' },
+      { key: 'PUID', value: '${PUID}' },
+      { key: 'PGID', value: '${PGID}' },
+    ],
     command: '',
     dependsOn: [],
   };
@@ -267,7 +300,7 @@ function normalizeRestartPolicy(raw: string): WizardService['restart'] {
   return 'no';
 }
 
-function toWizardServices(parsed: ParsedWizardCompose): WizardService[] {
+export function toWizardServices(parsed: ParsedWizardCompose): WizardService[] {
   if (!parsed.services || parsed.services.length === 0) {
     return [createEmptyService(0)];
   }
@@ -276,6 +309,7 @@ function toWizardServices(parsed: ParsedWizardCompose): WizardService[] {
     containerName: s.container_name || '',
     image: s.image || '',
     restart: normalizeRestartPolicy(s.restart),
+    runAsHostUser: Boolean(s.run_as_host_user),
     attachProxyNet: Boolean(s.attach_proxy_net),
     extraNetworks: Array.isArray(s.extra_networks) ? [...s.extra_networks] : [],
     ports: (s.ports ?? []).map((p) => ({ host: p.host ?? '', container: p.container ?? '' })),
@@ -334,7 +368,7 @@ function getProxyContainerName(
   return proxiedCount === 1 ? slug : `${slug}-${svcSlug}`;
 }
 
-function generateComposeYaml(
+export function generateComposeYaml(
   services: WizardService[],
   stackName: string,
   options?: { isEdit?: boolean; extraNetworksYaml?: string; extraTopLevelYaml?: string }
@@ -359,6 +393,10 @@ function generateComposeYaml(
       lines.push(`    image: ${yamlScalar(img || 'nginx:alpine')}`);
     }
     lines.push(`    restart: ${svc.restart}`);
+
+    if (svc.runAsHostUser && !/^user\s*:/m.test(svc.extraYaml ?? '')) {
+      lines.push('    user: "${UID}:${GID}"');
+    }
 
     if (svc.command.trim()) {
       lines.push(`    command: ${yamlScalar(svc.command.trim())}`);
@@ -471,7 +509,7 @@ function unquoteYaml(raw: string): string {
   return trimmed;
 }
 
-function parsePortSpec(raw: string): { port: number; hostPort?: string } | null {
+export function parsePortSpec(raw: string): { port: number; hostPort?: string } | null {
   const noComment = raw.split('#')[0].trim();
   const unquoted = unquoteYaml(noComment);
   if (!unquoted) return null;
@@ -523,7 +561,7 @@ function finalizePortOptions(raw: DetectedPortOption[]): DetectedPortOption[] {
   });
 }
 
-function extractComposePortOptions(yamlText: string): DetectedPortOption[] {
+export function extractComposePortOptions(yamlText: string): DetectedPortOption[] {
   interface ParsedSvc {
     name: string;
     containerName?: string;
@@ -1357,6 +1395,23 @@ export default function NewStackModal({
                       />
                       <Network className="h-3.5 w-3.5 text-sky-400" />
                       <span>{t('newStack.attachProxyNet')}</span>
+                    </label>
+
+                    <label
+                      title={t('newStack.runAsHostUserHint')}
+                      className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-xs text-slate-200"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={activeService.runAsHostUser}
+                        onChange={(e) =>
+                          updateService(activeServiceIdx, {
+                            runAsHostUser: e.target.checked,
+                          })
+                        }
+                      />
+                      <User className="h-3.5 w-3.5 text-sky-400" />
+                      <span>{t('newStack.runAsHostUser')}</span>
                     </label>
 
                     {/* Ports */}

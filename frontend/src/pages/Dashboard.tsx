@@ -25,10 +25,21 @@ import {
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
 import { useI18n } from '../i18n';
+import { useTheme } from '../theme';
 import type { ContainerInfo, MetricsPoint, MetricsSnapshot, SecurityStats } from '../types';
 
 export default function Dashboard() {
   const { locale, t } = useI18n();
+  const { resolvedTheme } = useTheme();
+  const isLight = resolvedTheme === 'light';
+  const gridStroke = isLight ? '#e2e8f0' : '#1e293b';
+  const tooltipStyle = {
+    backgroundColor: isLight ? '#ffffff' : '#0f172a',
+    borderColor: isLight ? '#cbd5e1' : '#334155',
+    color: isLight ? '#0f172a' : '#f1f5f9',
+    borderRadius: '0.5rem',
+    fontSize: '12px',
+  };
   const [live, setLive] = useState<MetricsSnapshot | null>(null);
   const [history, setHistory] = useState<MetricsPoint[]>([]);
   const [minutes, setMinutes] = useState(60);
@@ -330,17 +341,10 @@ export default function Dashboard() {
                     <stop offset="95%" stopColor="#a78bfa" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="time" stroke="#64748b" fontSize={11} minTickGap={30} />
                 <YAxis stroke="#64748b" fontSize={11} domain={[0, 100]} unit="%" />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: '0.5rem',
-                    fontSize: '12px',
-                  }}
-                />
+                <Tooltip contentStyle={tooltipStyle} />
                 <Area
                   type="monotone"
                   dataKey="cpu"
@@ -381,17 +385,10 @@ export default function Dashboard() {
                     <stop offset="95%" stopColor="#22d3ee" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
+                <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} />
                 <XAxis dataKey="time" stroke="#64748b" fontSize={11} minTickGap={30} />
                 <YAxis stroke="#64748b" fontSize={11} unit={t('dashboard.chart.rxUnit')} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
-                    borderRadius: '0.5rem',
-                    fontSize: '12px',
-                  }}
-                />
+                <Tooltip contentStyle={tooltipStyle} />
                 <Area
                   type="monotone"
                   dataKey="rxKb"

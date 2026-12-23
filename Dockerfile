@@ -4,7 +4,7 @@ WORKDIR /app/frontend
 COPY frontend/package.json ./
 RUN npm install
 COPY frontend/ ./
-RUN npm run build
+RUN npm test && npm run build
 
 # Stage 2: Build static Rust backend against musl (embeds frontend/dist via rust-embed)
 FROM rust:1-alpine AS backend-builder

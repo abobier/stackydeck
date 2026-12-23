@@ -1,0 +1,821 @@
+use crate::build_app;
+use crate::config::Config;
+use crate::db;
+use crate::state::AppState;
+use axum::body::Body;
+use axum::http::{header, HeaderMap, Method, Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::{broadcast, RwLock};
+use tower::ServiceExt;
+
+static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+struct TempTestDir {
+    root: PathBuf,
+    data_dir: PathBuf,
+    stacks_dir: PathBuf,
+    configs_dir: PathBuf,
+    data_root_dir: PathBuf,
+    nginx_conf_dir: PathBuf,
+    letsencrypt_dir: PathBuf,
+}
+
+impl TempTestDir {
+    fn new(prefix: &str) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let seq = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("stackydeck_it_{prefix}_{nanos}_{seq}"));
+        let data_dir = root.join("data");
+        let stacks_dir = root.join("stacks");
+        let configs_dir = root.join("configs");
+        let data_root_dir = root.join("app_data");
+        let nginx_conf_dir = root.join("nginx_conf");
+        let letsencrypt_dir = root.join("letsencrypt");
+        for dir in [
+            &data_dir,
+            &stacks_dir,
+            &configs_dir,
+            &data_root_dir,
+            &nginx_conf_dir,
+            &letsencrypt_dir,
+        ] {
+            fs::create_dir_all(dir).expect("create temp test dir");
+        }
+        Self {
+            root,
+            data_dir,
+            stacks_dir,
+            configs_dir,
+            data_root_dir,
+            nginx_conf_dir,
+            letsencrypt_dir,
+        }
+    }
+}
+
+impl Drop for TempTestDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn test_app(prefix: &str) -> (Router, AppState, TempTestDir) {
+    let dirs = TempTestDir::new(prefix);
+    let cfg = Config {
+        listen_addr: "127.0.0.1:0".to_string(),
+        data_dir: dirs.data_dir.clone(),
+        stacks_dir: dirs.stacks_dir.clone(),
+        configs_dir: dirs.configs_dir.clone(),
+        data_root_dir: dirs.data_root_dir.clone(),
+        nginx_conf_dir: dirs.nginx_conf_dir.clone(),
+        letsencrypt_dir: dirs.letsencrypt_dir.clone(),
+        nginx_container: "stackydeck-nginx-test".to_string(),
+        certbot_container: "stackydeck-certbot-test".to_string(),
+        app_version: "0.4.5".to_string(),
+        github_repo: "abobier/stackydeck".to_string(),
+        admin_domain: Some("deck.example.be".to_string()),
+        admin_email: Some("admin@example.be".to_string()),
+        admin_password: None,
+        jwt_secret: "0123456789abcdef0123456789abcdef".to_string(),
+        cookie_secure: false,
+        metrics_interval_secs: 5,
+        metrics_retention_hours: 168,
+    };
+    let db_pool = db::init_db(Path::new(":memory:")).expect("in-memory db");
+    let (metrics_tx, _) = broadcast::channel(8);
+    let state = AppState {
+        config: cfg,
+        db: db_pool,
+        docker: None,
+        latest_metrics: Arc::new(RwLock::new(None)),
+        metrics_tx,
+        update_cache: Arc::new(RwLock::new(None)),
+    };
+    let app = build_app(state.clone());
+    (app, state, dirs)
+}
+
+async fn send_req(
+    app: &Router,
+    method: Method,
+    uri: &str,
+    cookie: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, HeaderMap, Value) {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(c) = cookie {
+        builder = builder.header(header::COOKIE, c);
+    }
+    let req = if let Some(payload) = body {
+        builder
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(payload.to_string()))
+            .unwrap()
+    } else {
+        builder.body(Body::empty()).unwrap()
+    };
+
+    let resp = app.clone().oneshot(req).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json_val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, headers, json_val)
+}
+
+fn extract_session_cookie(headers: &HeaderMap) -> Option<String> {
+    for val in headers.get_all(header::SET_COOKIE) {
+        if let Ok(s) = val.to_str() {
+            if let Some(pair) = s.split(';').next() {
+                if pair.trim().starts_with("stackydeck_token=") {
+                    return Some(pair.trim().to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+async fn setup_superadmin(app: &Router) -> String {
+    let (status, headers, _) = send_req(
+        app,
+        Method::POST,
+        "/api/auth/setup",
+        None,
+        Some(json!({
+            "username": "owner@example.be",
+            "password": "SuperStrongPassword1"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    extract_session_cookie(&headers).expect("setup should return session cookie")
+}
+
+async fn login_cookie(app: &Router, username: &str, password: &str) -> String {
+    let (status, headers, _) = send_req(
+        app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(json!({
+            "username": username,
+            "password": password
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    extract_session_cookie(&headers).expect("login should return session cookie")
+}
+
+#[tokio::test]
+async fn auth_setup_login_password_change_and_logout_flow() {
+    let (app, _state, _dirs) = test_app("auth_flow");
+
+    let (st, _, status_body) = send_req(&app, Method::GET, "/api/auth/status", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status_body["initialized"], false);
+    assert_eq!(status_body["authenticated"], false);
+
+    // Protected routes reject unauthenticated calls
+    for path in ["/api/settings", "/api/stacks", "/api/apps"] {
+        let (st, _, _) = send_req(&app, Method::GET, path, None, None).await;
+        assert_eq!(st, StatusCode::UNAUTHORIZED, "expected 401 for {path}");
+    }
+
+    // Initial setup succeeds and issues cookie
+    let cookie = setup_superadmin(&app).await;
+
+    // Second setup attempt is rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/setup",
+        None,
+        Some(json!({
+            "username": "attacker@example.be",
+            "password": "AttackerPassword123"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Wrong password rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(json!({
+            "username": "owner@example.be",
+            "password": "WrongPassword999"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+
+    // Valid login succeeds
+    let (st, headers, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(json!({
+            "username": "owner@example.be",
+            "password": "SuperStrongPassword1"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(extract_session_cookie(&headers).is_some());
+
+    // Change password succeeds
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/password",
+        Some(&cookie),
+        Some(json!({
+            "new_password": "BrandNewPassword2027",
+            "confirm_password": "BrandNewPassword2027"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Status reflects authenticated superadmin and must_change_password = false
+    let (st, _, me) = send_req(&app, Method::GET, "/api/auth/status", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(me["authenticated"], true);
+    assert_eq!(me["role"], "superadmin");
+    assert_eq!(me["must_change_password"], false);
+
+    // Old password no longer works, new password works
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/login",
+        None,
+        Some(json!({
+            "username": "owner@example.be",
+            "password": "SuperStrongPassword1"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let _ = login_cookie(&app, "owner@example.be", "BrandNewPassword2027").await;
+
+    // Logout clears session cookie
+    let (st, headers, _) = send_req(&app, Method::POST, "/api/auth/logout", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let set_cookie = headers
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(set_cookie.contains("stackydeck_token="));
+    assert!(set_cookie.contains("Max-Age=0") || set_cookie.contains("Expires="));
+}
+
+#[tokio::test]
+async fn rbac_enforces_superadmin_admin_and_user_boundaries() {
+    let (app, _state, _dirs) = test_app("rbac");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // Fetch superadmin ID
+    let (st, _, users_list) = send_req(&app, Method::GET, "/api/users", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let sa_id = users_list[0]["id"].as_i64().expect("superadmin id");
+
+    // Superadmin creates a standard user and a regular admin
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer@example.be",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "ops@example.be",
+            "password": "OpsAdminPassword123",
+            "role": "admin"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let user_cookie = login_cookie(&app, "viewer@example.be", "ViewerPassword123").await;
+    let admin_cookie = login_cookie(&app, "ops@example.be", "OpsAdminPassword123").await;
+
+    // Standard user can read apps, metrics, security stats, and change own password
+    for allowed in ["/api/apps", "/api/metrics/current", "/api/security/stats"] {
+        let (st, _, _) = send_req(&app, Method::GET, allowed, Some(&user_cookie), None).await;
+        assert_eq!(st, StatusCode::OK, "expected 200 for user on {allowed}");
+    }
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/password",
+        Some(&user_cookie),
+        Some(json!({
+            "new_password": "ViewerPassword456",
+            "confirm_password": "ViewerPassword456"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Standard user is blocked from admin endpoints
+    for forbidden in ["/api/settings", "/api/stacks", "/api/users", "/api/proxy/hosts"] {
+        let (st, _, _) = send_req(&app, Method::GET, forbidden, Some(&user_cookie), None).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "expected 403 for user on {forbidden}");
+    }
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&user_cookie),
+        Some(json!({ "display_name": "Blocked App" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Regular admin can read settings and users, but cannot modify or delete superadmin
+    let (st, _, _) = send_req(&app, Method::GET, "/api/settings", Some(&admin_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, _) = send_req(&app, Method::GET, "/api/users", Some(&admin_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/users/{sa_id}"),
+        Some(&admin_cookie),
+        Some(json!({ "role": "user" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/users/{sa_id}"),
+        Some(&admin_cookie),
+        Some(json!({ "password": "HackedPassword123" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/users/{sa_id}"),
+        Some(&admin_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn stacks_crud_parse_wizard_and_system_stack_protection() {
+    let (app, _state, dirs) = test_app("stacks_crud");
+    let cookie = setup_superadmin(&app).await;
+
+    let (st, _, list) = send_req(&app, Method::GET, "/api/stacks", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().len(), 0);
+
+    let compose_yaml = r#"services:
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost"]
+    networks:
+      - default
+      - stackydeck-net
+networks:
+  stackydeck-net:
+    external: true
+"#;
+
+    // Invalid YAML rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks",
+        Some(&cookie),
+        Some(json!({
+            "name": "bad-yaml",
+            "compose_yaml": "services:\n  web:\n    image: [unclosed",
+            "deploy": false,
+            "proxy": { "enabled": false }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Protected system stack rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks",
+        Some(&cookie),
+        Some(json!({
+            "name": "stackydeck",
+            "compose_yaml": compose_yaml,
+            "deploy": false,
+            "proxy": { "enabled": false }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Create stack
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks",
+        Some(&cookie),
+        Some(json!({
+            "name": "demo",
+            "compose_yaml": compose_yaml,
+            "env_content": "APP_ENV=staging\n",
+            "deploy": false,
+            "proxy": { "enabled": false }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert!(dirs.stacks_dir.join("demo/compose.yaml").is_file());
+    assert!(dirs.stacks_dir.join("demo/.env").is_file());
+
+    // Duplicate stack rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks",
+        Some(&cookie),
+        Some(json!({
+            "name": "demo",
+            "compose_yaml": compose_yaml,
+            "deploy": false,
+            "proxy": { "enabled": false }
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+
+    // Read stack back
+    let (st, _, detail) = send_req(&app, Method::GET, "/api/stacks/demo", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(detail["name"], "demo");
+    assert_eq!(detail["env_content"], "APP_ENV=staging\n");
+
+    // Parse for wizard preserves healthcheck
+    let (st, _, parsed) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/parse-wizard",
+        Some(&cookie),
+        Some(json!({ "compose_yaml": compose_yaml })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(parsed["services"][0]["name"], "web");
+    assert_eq!(parsed["services"][0]["attach_proxy_net"], true);
+    assert!(parsed["services"][0]["extra_yaml"]
+        .as_str()
+        .unwrap_or("")
+        .contains("healthcheck:"));
+
+    // Update stack files on disk
+    let updated_yaml = "services:\n  web:\n    image: nginx:1.27-alpine\n";
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/stacks/demo",
+        Some(&cookie),
+        Some(json!({
+            "compose_yaml": updated_yaml,
+            "env_content": "APP_ENV=production\n"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        fs::read_to_string(dirs.stacks_dir.join("demo/compose.yaml")).unwrap(),
+        updated_yaml
+    );
+    assert_eq!(
+        fs::read_to_string(dirs.stacks_dir.join("demo/.env")).unwrap(),
+        "APP_ENV=production\n"
+    );
+
+    // Delete stack removes directory and returns 404 on subsequent GET
+    let (st, _, _) = send_req(&app, Method::DELETE, "/api/stacks/demo", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!dirs.stacks_dir.join("demo").exists());
+    let (st, _, _) = send_req(&app, Method::GET, "/api/stacks/demo", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn settings_storage_mode_and_global_env_materialization() {
+    let (app, _state, dirs) = test_app("settings_env");
+    let cookie = setup_superadmin(&app).await;
+
+    // Default storage mode is unified with CONFIGS_DIR & DATA_DIR omitted from detected_env
+    let (st, _, initial) = send_req(&app, Method::GET, "/api/settings", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(initial["storage_mode"], "unified");
+    assert!(initial["detected_env"]["configs_dir"].is_null());
+    assert!(initial["detected_env"]["data_dir"].is_null());
+
+    // Invalid storage_mode rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "storage_mode": "invalid" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Switch to separate mode and persist custom global_env
+    let cfg_path = dirs.stacks_dir.join("configs").to_string_lossy().to_string();
+    let data_path = dirs.stacks_dir.join("data").to_string_lossy().to_string();
+    let (st, _, sep) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({
+            "storage_mode": "separate",
+            "configs_dir": cfg_path,
+            "data_dir": data_path,
+            "global_env": "CUSTOM_KEY=42\n"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sep["storage_mode"], "separate");
+    assert_eq!(sep["detected_env"]["configs_dir"], cfg_path);
+    assert_eq!(sep["detected_env"]["data_dir"], data_path);
+
+    let env_sep = fs::read_to_string(dirs.data_dir.join("global.env")).expect("global.env written");
+    assert!(env_sep.contains("STACKS_DIR="));
+    assert!(env_sep.contains(&format!("CONFIGS_DIR={cfg_path}\n")));
+    assert!(env_sep.contains(&format!("DATA_DIR={data_path}\n")));
+    assert!(env_sep.contains("CUSTOM_KEY=42\n"));
+
+    // Switch back to unified mode: omits CONFIGS_DIR & DATA_DIR, keeps STACKS_DIR & CUSTOM_KEY
+    let (st, _, uni) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "storage_mode": "unified" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(uni["storage_mode"], "unified");
+    assert!(uni["detected_env"]["configs_dir"].is_null());
+    assert!(uni["detected_env"]["data_dir"].is_null());
+
+    let env_uni = fs::read_to_string(dirs.data_dir.join("global.env")).expect("global.env updated");
+    assert!(env_uni.contains("STACKS_DIR="));
+    assert!(!env_uni.contains("CONFIGS_DIR="));
+    assert!(!env_uni.contains("DATA_DIR="));
+    assert!(env_uni.contains("CUSTOM_KEY=42\n"));
+}
+
+#[tokio::test]
+async fn proxy_hosts_crud_nginx_files_and_protected_host_guard() {
+    let (app, _state, dirs) = test_app("proxy_crud");
+    let cookie = setup_superadmin(&app).await;
+
+    // Create normal proxy host
+    let (st, _, created) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&cookie),
+        Some(json!({
+            "domains": ["app.example.be"],
+            "forward_host": "my-app",
+            "forward_port": 8080,
+            "websockets": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let host_id = created["id"].as_i64().expect("host id");
+    let conf_file = dirs.nginx_conf_dir.join(format!("stackydeck-host-{host_id}.conf"));
+    assert!(conf_file.is_file(), "expected nginx conf file to be created");
+
+    // List hosts
+    let (st, _, hosts) = send_req(&app, Method::GET, "/api/proxy/hosts", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(hosts.as_array().unwrap().len(), 1);
+
+    // Update host
+    let (st, _, updated) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/proxy/hosts/{host_id}"),
+        Some(&cookie),
+        Some(json!({
+            "domains": ["app2.example.be"],
+            "forward_host": "my-app",
+            "forward_port": 9090
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["forward_port"], 9090);
+    let conf_content = fs::read_to_string(&conf_file).unwrap();
+    assert!(conf_content.contains("app2.example.be"));
+    assert!(conf_content.contains("my-app:9090"));
+
+    // Delete host removes row and nginx file
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/proxy/hosts/{host_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!conf_file.exists());
+
+    // Protected StackyDeck host allows PUT but rejects DELETE
+    let (st, _, protected) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&cookie),
+        Some(json!({
+            "domains": ["deck.example.be"],
+            "forward_host": "stackydeck",
+            "forward_port": 3001
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(protected["is_protected"], true);
+    let protected_id = protected["id"].as_i64().unwrap();
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/proxy/hosts/{protected_id}"),
+        Some(&cookie),
+        Some(json!({
+            "domains": ["panel.example.be"],
+            "forward_host": "stackydeck",
+            "forward_port": 3001
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/proxy/hosts/{protected_id}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn apps_launcher_crud_and_xss_validation() {
+    let (app, _state, _dirs) = test_app("apps_crud");
+    let cookie = setup_superadmin(&app).await;
+
+    // Reject javascript: URL
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&cookie),
+        Some(json!({
+            "display_name": "Evil App",
+            "url": "javascript:alert(1)"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Reject SVG data URI
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&cookie),
+        Some(json!({
+            "display_name": "SVG App",
+            "url": "https://safe.example.be",
+            "icon_url": "data:image/svg+xml;base64,PHN2Zz4="
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Create valid custom app tile
+    let (st, _, created) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&cookie),
+        Some(json!({
+            "display_name": "Uptime Kuma",
+            "description": "Service monitoring",
+            "url": "https://status.example.be",
+            "category": "Monitoring",
+            "accent": "emerald"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let tile_key = created["tile_key"].as_str().expect("tile_key").to_string();
+
+    // List tiles includes created app
+    let (st, _, list) = send_req(&app, Method::GET, "/api/apps", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["tile_key"] == tile_key && t["display_name"] == "Uptime Kuma"));
+
+    // Update tile
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/apps/{tile_key}"),
+        Some(&cookie),
+        Some(json!({
+            "display_name": "Status Page",
+            "category": "Ops"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, updated_list) = send_req(&app, Method::GET, "/api/apps", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(updated_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["tile_key"] == tile_key && t["display_name"] == "Status Page" && t["category"] == "Ops"));
+
+    // Delete tile
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/apps/{tile_key}"),
+        Some(&cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, final_list) = send_req(&app, Method::GET, "/api/apps", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!final_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["tile_key"] == tile_key));
+}

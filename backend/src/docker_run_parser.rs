@@ -314,4 +314,23 @@ mod tests {
         assert!(res.yaml.contains("/data/db:/var/lib/postgresql/data:ro"));
         assert!(res.yaml.contains("max_connections=200"));
     }
+
+    #[test]
+    fn rejects_empty_or_missing_image_command() {
+        assert!(convert_docker_run("").is_err());
+        assert!(convert_docker_run("docker run -d --name orphan").is_err());
+    }
+
+    #[test]
+    fn preserves_quoted_env_equals_and_multiple_ports_volumes() {
+        let cmd = r#"docker run -d -p 8080:80 -p 127.0.0.1:8443:443 -v ./conf:/etc/app:ro -v ./data:/data -e "DATABASE_URL=postgres://user:pass@db/app?sslmode=disable" --env="TOKEN=abc=def==" myorg/webapp:2.0"#;
+        let res = convert_docker_run(cmd).expect("should parse complex run command");
+        assert_eq!(res.suggested_name, "webapp");
+        assert!(res.yaml.contains("8080:80"));
+        assert!(res.yaml.contains("127.0.0.1:8443:443"));
+        assert!(res.yaml.contains("./conf:/etc/app:ro"));
+        assert!(res.yaml.contains("./data:/data"));
+        assert!(res.yaml.contains("postgres://user:pass@db/app?sslmode=disable"));
+        assert!(res.yaml.contains("TOKEN=abc=def=="));
+    }
 }

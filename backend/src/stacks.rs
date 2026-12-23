@@ -105,6 +105,7 @@ pub struct WizardServiceDto {
     pub container_name: String,
     pub image: String,
     pub restart: String,
+    pub run_as_host_user: bool,
     pub attach_proxy_net: bool,
     pub extra_networks: Vec<String>,
     pub ports: Vec<WizardPortDto>,
@@ -709,6 +710,7 @@ fn parse_compose_for_wizard(compose_yaml: &str) -> Result<ParsedWizardCompose, S
         container_name: String::new(),
         image: String::new(),
         restart: "unless-stopped".to_string(),
+        run_as_host_user: false,
         attach_proxy_net: false,
         extra_networks: Vec::new(),
         ports: Vec::new(),
@@ -772,6 +774,7 @@ fn parse_compose_for_wizard(compose_yaml: &str) -> Result<ParsedWizardCompose, S
             let mut container_name = String::new();
             let mut image = String::new();
             let mut restart = "no".to_string();
+            let mut run_as_host_user = false;
             let mut attach_proxy_net = false;
             let mut extra_networks: Vec<String> = Vec::new();
             let mut ports: Vec<WizardPortDto> = Vec::new();
@@ -802,6 +805,14 @@ fn parse_compose_for_wizard(compose_yaml: &str) -> Result<ParsedWizardCompose, S
                             warnings.push(format!(
                                 "Service '{svc_name}': unknown restart policy '{raw_restart}', preserved in advanced YAML."
                             ));
+                            extra_map.insert(k.clone(), v.clone());
+                        }
+                    }
+                    "user" => {
+                        let raw_user = yaml_value_to_string(v).trim().to_string();
+                        if raw_user == "${UID}:${GID}" || raw_user == "${PUID}:${PGID}" {
+                            run_as_host_user = true;
+                        } else if !raw_user.is_empty() {
                             extra_map.insert(k.clone(), v.clone());
                         }
                     }
@@ -1110,6 +1121,7 @@ fn parse_compose_for_wizard(compose_yaml: &str) -> Result<ParsedWizardCompose, S
                 container_name,
                 image,
                 restart,
+                run_as_host_user,
                 attach_proxy_net,
                 extra_networks,
                 ports,
@@ -1380,6 +1392,7 @@ services:
       - cache
   cache:
     image: redis:7-alpine
+    user: "${UID}:${GID}"
 volumes:
   cache_vol:
 networks:
@@ -1418,6 +1431,7 @@ networks:
         assert!(web.extra_yaml.contains("logging:"));
         assert!(web.extra_yaml.contains("depends_on:"));
         assert!(web.extra_yaml.contains("service_healthy"));
+        assert!(!web.run_as_host_user);
 
         let db = &parsed.services[1];
         assert!(!db.has_complex_depends_on);
@@ -1427,6 +1441,8 @@ networks:
 
         let cache = &parsed.services[2];
         assert_eq!(cache.restart, "no");
+        assert!(cache.run_as_host_user);
+        assert!(!cache.extra_yaml.contains("user:"));
 
         assert!(parsed.extra_networks_yaml.contains("backend-net:"));
         assert!(!parsed.extra_networks_yaml.contains("stackydeck-net:"));
@@ -1439,5 +1455,24 @@ networks:
         let bad = "services:\n  web:\n    image: [unclosed";
         let err = parse_compose_for_wizard(bad).unwrap_err();
         assert!(err.starts_with("Invalid YAML:"));
+    }
+
+    #[test]
+    fn validates_stack_names_and_rejects_traversal() {
+        assert!(validate_stack_name("my-app_1").is_ok());
+        assert!(validate_stack_name("a").is_ok());
+        assert!(validate_stack_name("").is_err());
+        assert!(validate_stack_name("../etc").is_err());
+        assert!(validate_stack_name("my app").is_err());
+        assert!(validate_stack_name("-leading-dash").is_err());
+        assert!(validate_stack_name(&"a".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn computes_stack_status_labels() {
+        assert_eq!(compute_status(0, 0), "inactive");
+        assert_eq!(compute_status(2, 2), "running");
+        assert_eq!(compute_status(1, 2), "partial");
+        assert_eq!(compute_status(0, 2), "stopped");
     }
 }

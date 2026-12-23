@@ -1,6 +1,6 @@
 [package]
 name = "stackydeck"
-version = "0.4.5"
+version = "0.5.0"
 edition = "2021"
 description = "All-in-one Rust VPS manager: Docker Compose stacks, Nginx reverse proxy + SSL, and server dashboard"
 
@@ -27,6 +27,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 regex = "1"
 hex = "0.4"
+
+[dev-dependencies]
+tower = { version = "0.4", features = ["util"] }
+http-body-util = "0.1"
 
 [profile.release]
 opt-level = "z"

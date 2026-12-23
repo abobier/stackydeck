@@ -100,3 +100,97 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
 
     Ok(Arc::new(Mutex::new(conn)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn initializes_schema_and_is_idempotent() {
+        let pool = init_db(Path::new(":memory:")).expect("init in-memory db");
+        let conn = pool.lock().unwrap();
+        let tables: Vec<String> = {
+            let mut stmt = conn
+                .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
+                .unwrap();
+            stmt.query_map([], |row| row.get(0))
+                .unwrap()
+                .filter_map(Result::ok)
+                .collect()
+        };
+        for expected in [
+            "app_tiles",
+            "metrics_history",
+            "proxy_hosts",
+            "settings",
+            "users",
+        ] {
+            assert!(
+                tables.iter().any(|t| t == expected),
+                "missing table {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn promotes_first_legacy_admin_to_superadmin_once() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("stackydeck_db_test_{unique}.sqlite"));
+
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                INSERT INTO users (username, password_hash, created_at) VALUES
+                    ('first@example.com', 'hash1', 100),
+                    ('second@example.com', 'hash2', 200);",
+            )
+            .unwrap();
+        }
+
+        let pool = init_db(&db_path).expect("migrate legacy db");
+        let roles: Vec<(String, String)> = {
+            let conn = pool.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT username, role FROM users ORDER BY id")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .filter_map(Result::ok)
+                .collect()
+        };
+        assert_eq!(
+            roles,
+            vec![
+                ("first@example.com".to_string(), "superadmin".to_string()),
+                ("second@example.com".to_string(), "admin".to_string()),
+            ]
+        );
+        drop(pool);
+
+        // Re-running init_db is idempotent and does not promote second admin
+        let pool2 = init_db(&db_path).expect("re-init migrated db");
+        let roles_after: Vec<(String, String)> = {
+            let conn = pool2.lock().unwrap();
+            let mut stmt = conn
+                .prepare("SELECT username, role FROM users ORDER BY id")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .filter_map(Result::ok)
+                .collect()
+        };
+        assert_eq!(roles_after, roles);
+        drop(pool2);
+        let _ = std::fs::remove_file(&db_path);
+    }
+}

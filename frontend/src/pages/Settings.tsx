@@ -17,11 +17,15 @@ import {
   Trash2,
   Eye,
   EyeOff,
+  Monitor,
+  Moon,
+  Sun,
   UserPlus,
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useI18n } from '../i18n';
+import { useTheme, type ThemeMode } from '../theme';
 import type { AppSettings, StorageMode, UpdateInfo, UserAccount } from '../types';
 
 function SecretInput({
@@ -82,6 +86,7 @@ export default function Settings({
   onSettingsSaved: () => void;
 }) {
   const { locale, setLocale, t } = useI18n();
+  const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const isSuperAdmin = role === 'superadmin';
   const isAdmin = role === 'admin' || isSuperAdmin;
 
@@ -436,6 +441,54 @@ export default function Settings({
             >
               Français
             </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
+          <span className="text-slate-300">{t('theme.label')}</span>
+          <div
+            className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 font-semibold"
+            role="group"
+            aria-label={t('theme.label')}
+          >
+            {(
+              [
+                {
+                  id: 'light' as ThemeMode,
+                  label: t('theme.light'),
+                  tooltip: t('theme.tooltip.light'),
+                  icon: <Sun className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'dark' as ThemeMode,
+                  label: t('theme.dark'),
+                  tooltip: t('theme.tooltip.dark'),
+                  icon: <Moon className="h-3.5 w-3.5" />,
+                },
+                {
+                  id: 'auto' as ThemeMode,
+                  label: t('theme.auto'),
+                  tooltip: t('theme.tooltip.auto'),
+                  icon: <Monitor className="h-3.5 w-3.5" />,
+                },
+              ]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                title={opt.tooltip}
+                aria-pressed={themeMode === opt.id}
+                onClick={() => setThemeMode(opt.id)}
+                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 transition ${
+                  themeMode === opt.id
+                    ? 'bg-sky-500/25 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.icon}
+                {opt.label}
+              </button>
+            ))}
           </div>
         </div>
 

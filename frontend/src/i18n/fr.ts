@@ -198,6 +198,9 @@ export const fr: Record<TranslationKey, string> = {
   'newStack.image': 'Image Docker',
   'newStack.imagePlaceholder': 'ex: louislam/uptime-kuma:1',
   'newStack.attachProxyNet': 'Connecter au réseau stackydeck-net (pour Nginx Proxy & SSL)',
+  'newStack.runAsHostUser': 'Exécuter avec l’utilisateur hôte (user: "${UID}:${GID}")',
+  'newStack.runAsHostUserHint':
+    'Optionnel : force le conteneur à tourner avec l’UID:GID de l’hôte. Laissez décoché pour les images qui démarrent en root (nginx, LinuxServer.io, WordPress, etc.).',
   'newStack.portsLabel': 'Ports (optionnel si derrière Nginx Proxy)',
   'newStack.addPort': '+ Port',
   'newStack.volumesLabel': 'Volumes',
@@ -511,6 +514,14 @@ export const fr: Record<TranslationKey, string> = {
   'apps.reset': 'Tuile réinitialisée par défaut.',
 
   // Shared tooltips & UX helpers
+  'theme.label': 'Thème',
+  'theme.light': 'Clair',
+  'theme.dark': 'Sombre',
+  'theme.auto': 'Automatique',
+  'theme.tooltip.light': 'Passer en thème clair',
+  'theme.tooltip.dark': 'Passer en thème sombre',
+  'theme.tooltip.auto': 'Suivre automatiquement le thème du système',
+  'tooltip.goDashboard': 'Retour au tableau de bord',
   'tooltip.langEn': "Passer l'interface en anglais",
   'tooltip.langFr': "Passer l'interface en français",
   'tooltip.openUpdates': 'Voir la version et les mises à jour de StackyDeck',

@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.5.0]
+- **Light, Dark, and Automatic theme modes**: adds a zero-FOUC theme selector (`Light`, `Dark`, `Auto` following the OS `prefers-color-scheme`) in the login/setup screen, mobile header, desktop sidebar footer, and **Settings → My Account & Password**, backed by CSS custom-property slate tokens, light-mode contrast overrides, and theme-aware Recharts charts.
+- **Automated test suite (Rust + Vitest)**: adds 44+ Rust unit and full-router HTTP integration tests (auth lifecycle, RBAC boundaries, Compose stacks & system protection, storage mode & `global.env`, Nginx proxy hosts, Apps launcher XSS validation) and 6 Vitest frontend test suites (i18n parity & placeholders, formatting helpers, Dashboard Icons resolution, Compose wizard generation & port extraction, 100% tooltip coverage scanner, and theme helpers), all executed in CI / Docker builds with zero runtime image bloat.
+- **Compose Stack wizard UID/GID defaults & optional host user**: pre-populates `TZ=${TZ}`, `PUID=${PUID}`, and `PGID=${PGID}` in new services and all presets, and adds an optional **Run as host user (`user: "${UID}:${GID}"`)** checkbox (unchecked by default for images that initialize as `root`) with full `POST /api/stacks/parse-wizard` round-trip support.
+- **Clickable StackyDeck branding**: makes the StackyDeck logo and title in the header/sidebar return directly to the Dashboard.
+
 ## [v0.4.5]
 - **Edit existing Compose stacks with the guided wizard**: adds `POST /api/stacks/parse-wizard` (powered by `serde_yaml`) and an **Edit with wizard** button in Compose Stacks to visually modify services, `container_name`, image, restart policy, command, ports (short & long syntax), volumes (short, long & `:ro`/`:rw`), environment variables (list & map), `depends_on`, and networks (`stackydeck-net` + custom networks) while automatically preserving advanced YAML fields (`healthcheck`, `logging`, `labels`, `build`, conditional `depends_on`, named volumes, custom networks) without duplicating keys.
 - **Visible Compose stack execution status**: adds colored status dots and localized status pills (`Running`, `Partial`, `Stopped`, `Inactive` with `running/total` counts) directly on the stack buttons and selected stack header, plus lightweight `visibilitychange` status refreshes that never overwrite unsaved edits.

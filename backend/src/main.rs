@@ -11,6 +11,8 @@ mod settings;
 mod stacks;
 mod state;
 mod update;
+#[cfg(test)]
+mod integration_tests;
 
 use crate::config::Config;
 use crate::state::AppState;
@@ -62,76 +64,7 @@ async fn serve_spa(uri: Uri) -> Response {
         .into_response()
 }
 
-#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    tracing_subscriber::registry()
-        .with(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "stackydeck=info,tower_http=info".into()),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .init();
-
-    let cfg = Config::from_env()?;
-    let db_pool = db::init_db(&cfg.db_path())?;
-
-    let args: Vec<String> = std::env::args().collect();
-    if args.get(1).map(String::as_str) == Some("reset-admin") {
-        let email = args
-            .get(2)
-            .map(String::as_str)
-            .or(cfg.admin_email.as_deref())
-            .unwrap_or("");
-        let password = args
-            .get(3)
-            .map(String::as_str)
-            .or(cfg.admin_password.as_deref())
-            .unwrap_or("");
-        match auth::reset_admin_user(&db_pool, email, password) {
-            Ok(username) => {
-                println!("Admin account reset for {username}.");
-                return Ok(());
-            }
-            Err(e) => {
-                eprintln!("Error: {e}");
-                std::process::exit(1);
-            }
-        }
-    }
-
-    let docker = match Docker::connect_with_local_defaults() {
-        Ok(d) => match d.ping().await {
-            Ok(_) => {
-                tracing::info!("Connected to Docker daemon.");
-                Some(d)
-            }
-            Err(e) => {
-                tracing::warn!("Docker ping failed: {e}");
-                None
-            }
-        },
-        Err(e) => {
-            tracing::warn!("Failed to connect to Docker: {e}");
-            None
-        }
-    };
-
-    let (metrics_tx, _) = broadcast::channel(64);
-    let app_state = AppState {
-        config: cfg.clone(),
-        db: db_pool,
-        docker,
-        latest_metrics: Arc::new(RwLock::new(None)),
-        metrics_tx,
-        update_cache: Arc::new(RwLock::new(None)),
-    };
-
-    auth::bootstrap_admin_user(&app_state);
-    let _ = settings::write_effective_global_env_file(&app_state);
-    metrics::spawn_collector(app_state.clone());
-    proxy::sync_all_configs(&app_state).await;
-    proxy::bootstrap_admin_host(app_state.clone()).await;
-
+pub(crate) fn build_app(app_state: AppState) -> Router {
     let public_api = Router::new()
         .route("/api/auth/status", get(auth::status))
         .route("/api/auth/setup", post(auth::setup))
@@ -206,13 +139,86 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             auth::require_admin,
         ));
 
-    let app = Router::new()
+    Router::new()
         .merge(public_api)
         .merge(authenticated_api)
         .merge(admin_api)
         .fallback(serve_spa)
         .with_state(app_state)
-        .layer(TraceLayer::new_for_http());
+        .layer(TraceLayer::new_for_http())
+}
+
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "stackydeck=info,tower_http=info".into()),
+        )
+        .with(tracing_subscriber::fmt::layer())
+        .init();
+
+    let cfg = Config::from_env()?;
+    let db_pool = db::init_db(&cfg.db_path())?;
+
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("reset-admin") {
+        let email = args
+            .get(2)
+            .map(String::as_str)
+            .or(cfg.admin_email.as_deref())
+            .unwrap_or("");
+        let password = args
+            .get(3)
+            .map(String::as_str)
+            .or(cfg.admin_password.as_deref())
+            .unwrap_or("");
+        match auth::reset_admin_user(&db_pool, email, password) {
+            Ok(username) => {
+                println!("Admin account reset for {username}.");
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let docker = match Docker::connect_with_local_defaults() {
+        Ok(d) => match d.ping().await {
+            Ok(_) => {
+                tracing::info!("Connected to Docker daemon.");
+                Some(d)
+            }
+            Err(e) => {
+                tracing::warn!("Docker ping failed: {e}");
+                None
+            }
+        },
+        Err(e) => {
+            tracing::warn!("Failed to connect to Docker: {e}");
+            None
+        }
+    };
+
+    let (metrics_tx, _) = broadcast::channel(64);
+    let app_state = AppState {
+        config: cfg.clone(),
+        db: db_pool,
+        docker,
+        latest_metrics: Arc::new(RwLock::new(None)),
+        metrics_tx,
+        update_cache: Arc::new(RwLock::new(None)),
+    };
+
+    auth::bootstrap_admin_user(&app_state);
+    let _ = settings::write_effective_global_env_file(&app_state);
+    metrics::spawn_collector(app_state.clone());
+    proxy::sync_all_configs(&app_state).await;
+    proxy::bootstrap_admin_host(app_state.clone()).await;
+
+    let app = build_app(app_state);
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
     tracing::info!("StackyDeck listening on http://{}", cfg.listen_addr);
