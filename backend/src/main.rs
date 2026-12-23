@@ -5,6 +5,7 @@ mod docker_api;
 mod docker_run_parser;
 mod metrics;
 mod proxy;
+mod settings;
 mod stacks;
 mod state;
 mod update;
@@ -136,9 +137,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let protected_api = Router::new()
         .route("/api/auth/password", post(auth::change_password))
-        // System updates
+        // System updates & settings
         .route("/api/system/update", get(update::check_update))
         .route("/api/system/update/apply", post(update::apply_update))
+        .route(
+            "/api/settings",
+            get(settings::get_settings).put(settings::update_settings),
+        )
         // Metrics
         .route("/api/metrics/current", get(metrics::get_current))
         .route("/api/metrics/history", get(metrics::get_history))

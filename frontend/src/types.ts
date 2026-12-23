@@ -5,6 +5,7 @@ export interface AuthStatus {
   must_change_password?: boolean;
   default_username?: string | null;
   base_domain?: string | null;
+  ssl_email?: string | null;
   version?: string;
 }
 
@@ -126,4 +127,18 @@ export interface UpdateInfo {
   published_at: string | null;
   checked_at: number;
   error: string | null;
+}
+
+export interface AppSettings {
+  server_name: string;
+  detected_hostname: string;
+  detected_os: string;
+  base_domain: string;
+  effective_base_domain: string | null;
+  ssl_email: string;
+  effective_ssl_email: string | null;
+  metrics_retention_hours: number;
+  app_version: string;
+  github_repo: string;
+  stacks_dir: string;
 }

@@ -394,7 +394,7 @@ pub async fn create_stack(
     }
 
     // Automatically create an Nginx reverse proxy host when enabled (or by default when base domain is known)
-    let base_domain = crate::proxy::derive_base_domain(state.config.admin_domain.as_deref());
+    let base_domain = crate::settings::effective_base_domain(&state);
     let should_create_proxy = match &payload.proxy {
         Some(cfg) => cfg.enabled,
         None => base_domain.is_some(),
@@ -442,7 +442,7 @@ pub async fn create_stack(
                     client_max_body_size: Some("50m".to_string()),
                     custom_nginx: Some(String::new()),
                     enabled: Some(true),
-                    ssl_email: state.config.admin_email.clone(),
+                    ssl_email: crate::settings::effective_ssl_email(&state),
                     attach_container: None,
                 };
                 match crate::proxy::create_host_internal(&state, proxy_payload).await {

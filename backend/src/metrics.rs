@@ -137,6 +137,38 @@ fn read_root_disk(disks: &mut Disks, stacks_dir: &std::path::Path) -> (u64, u64)
 
 pub fn spawn_collector(state: AppState) {
     tokio::spawn(async move {
+        crate::settings::init_cache(&state.db);
+
+        // Detect real host hostname and OS via Docker daemon (avoids showing container ID like d720904882a8)
+        let (detected_hostname, detected_os) = {
+            let mut host = None;
+            let mut os = None;
+            if let Some(docker) = state.docker.as_ref() {
+                if let Ok(info) = docker.info().await {
+                    host = info
+                        .name
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                    os = info
+                        .operating_system
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty());
+                }
+            }
+            let h = host
+                .or_else(|| System::host_name().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()))
+                .unwrap_or_else(|| "vps".to_string());
+            let o = os
+                .or_else(|| {
+                    System::long_os_version()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or_else(|| "Linux".to_string());
+            (h, o)
+        };
+        crate::settings::set_detected_host(detected_hostname.clone(), detected_os.clone());
+
         let mut sys = System::new();
         sys.refresh_cpu_all();
         sys.refresh_memory();
@@ -186,8 +218,8 @@ pub fn spawn_collector(state: AppState) {
                 load_5: (load.five * 100.0).round() / 100.0,
                 load_15: (load.fifteen * 100.0).round() / 100.0,
                 host: HostInfo {
-                    hostname: System::host_name().unwrap_or_else(|| "vps".to_string()),
-                    os: System::long_os_version().unwrap_or_else(|| "Linux".to_string()),
+                    hostname: crate::settings::effective_server_name(&detected_hostname),
+                    os: detected_os.clone(),
                     kernel: System::kernel_version().unwrap_or_default(),
                     cpu_cores: sys.cpus().len(),
                     uptime_secs: System::uptime(),
@@ -204,7 +236,7 @@ pub fn spawn_collector(state: AppState) {
             let save_every = (30 / interval_secs).max(1);
             if tick_count % save_every == 0 {
                 let db = state.db.clone();
-                let retention_secs = state.config.metrics_retention_hours * 3600;
+                let retention_secs = crate::settings::effective_retention_hours(&state) * 3600;
                 let snap = snapshot.clone();
                 let cleanup = tick_count % (save_every * 40) == 0;
                 let _ = tokio::task::spawn_blocking(move || {

@@ -2,6 +2,11 @@
 
 All notable changes to VpsDeck are documented in this file.
 
+## [v0.3.1]
+- **Real VPS hostname detection & customizable server name**: queries Docker daemon (`info.name` / `info.operating_system`) instead of `sysinfo`'s container-local hostname so the Dashboard shows the real VPS hostname and OS rather than the Docker container ID (e.g. `d720904882a8`).
+- **Settings & Configuration page**: adds a dedicated responsive Settings page accessible via a gear icon in the bottom-left sidebar footer (and mobile top bar) to configure display hostname, default base domain, default Let's Encrypt email, SQLite metrics retention, language, password, and updates.
+- **Revert minimized Compose YAML**: restores the full `compose.yaml` editor by default in Compose Stacks.
+
 ## [v0.3.0]
 - **Smartphone & tablet responsive UI**:
   - **Mobile bottom navigation bar** (`< md`) with sticky top header and safe-area inset support (`viewport-fit=cover` / `pb-safe`), keeping desktop/tablet sidebar pinned (`md:w-56 lg:w-60 md:h-screen`).

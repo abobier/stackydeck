@@ -14,6 +14,7 @@ import {
   LogOut,
   KeyRound,
   RefreshCw,
+  Settings as SettingsIcon,
   X,
 } from 'lucide-react';
 import { apiRequest } from './api';
@@ -23,8 +24,9 @@ import Dashboard from './pages/Dashboard';
 import Stacks from './pages/Stacks';
 import Containers from './pages/Containers';
 import Proxy from './pages/Proxy';
+import Settings from './pages/Settings';
 
-type Page = 'dashboard' | 'stacks' | 'containers' | 'proxy';
+type Page = 'dashboard' | 'stacks' | 'containers' | 'proxy' | 'settings';
 
 function PasswordInput({
   value,
@@ -441,6 +443,17 @@ export default function App() {
             )}
             <LangToggle />
             <button
+              onClick={() => setPage('settings')}
+              title={t('shell.nav.settings')}
+              className={`rounded-md p-1.5 transition ${
+                page === 'settings'
+                  ? 'bg-sky-500/20 text-sky-300'
+                  : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+              }`}
+            >
+              <SettingsIcon className="h-4 w-4" />
+            </button>
+            <button
               onClick={openPwdModal}
               title={t('shell.auth.changePassword')}
               className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
@@ -478,6 +491,17 @@ export default function App() {
           <div className="flex items-center justify-between">
             <span className="truncate font-medium text-slate-300">{auth.username}</span>
             <div className="flex gap-1.5">
+              <button
+                onClick={() => setPage('settings')}
+                title={t('shell.nav.settings')}
+                className={`rounded-md p-1.5 transition ${
+                  page === 'settings'
+                    ? 'bg-sky-500/20 text-sky-300'
+                    : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                <SettingsIcon className="h-3.5 w-3.5" />
+              </button>
               <button
                 onClick={openPwdModal}
                 title={t('shell.auth.changePassword')}
@@ -605,7 +629,18 @@ export default function App() {
           {page === 'proxy' && (
             <Proxy
               baseDomain={auth.base_domain ?? undefined}
-              defaultEmail={auth.default_username ?? undefined}
+              defaultEmail={auth.ssl_email ?? auth.default_username ?? undefined}
+            />
+          )}
+          {page === 'settings' && (
+            <Settings
+              username={auth.username}
+              updateInfo={updateInfo}
+              checkingUpdate={checkingUpdate}
+              onCheckUpdate={checkUpdate}
+              onOpenUpdateModal={() => setShowUpdateModal(true)}
+              onOpenPwdModal={openPwdModal}
+              onSettingsSaved={checkAuth}
             />
           )}
         </div>

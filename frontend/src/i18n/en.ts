@@ -18,6 +18,7 @@ export const en = {
   'shell.nav.stacks': 'Compose Stacks',
   'shell.nav.containers': 'Containers',
   'shell.nav.proxy': 'Nginx Proxy & SSL',
+  'shell.nav.settings': 'Settings',
   'shell.auth.loginSubtitle': 'Sign in to your VPS',
   'shell.auth.setupSubtitle': 'Create administrator account',
   'shell.auth.username': 'Email / Username',
@@ -121,9 +122,6 @@ export const en = {
   'stacks.action.down': 'Stop',
   'stacks.action.save': 'Save',
   'stacks.tab.logs': 'Live logs',
-  'stacks.yaml.minimizedHint': '{lines} lines',
-  'stacks.yaml.showFull': 'Show full YAML',
-  'stacks.yaml.hideFull': 'Minimize YAML',
   'stacks.saved': 'Files saved.',
   'stacks.actionDone': 'Action "{action}" completed successfully.',
   'stacks.confirmDelete': 'Stop and permanently delete stack "{name}"?',
@@ -304,6 +302,36 @@ export const en = {
   'proxy.ssl.forceRedirect': 'Force HTTP → HTTPS redirect (301)',
   'proxy.ssl.generating': 'Generating...',
   'proxy.ssl.generateBtn': 'Issue SSL certificate',
+
+  // Settings
+  'settings.title': 'Settings & Configuration',
+  'settings.subtitle': 'Customize your server display name, Proxy/SSL defaults, and metrics retention.',
+  'settings.saved': 'Settings saved successfully.',
+  'settings.saving': 'Saving...',
+  'settings.server.title': 'Server & Identity',
+  'settings.server.nameLabel': 'Display hostname',
+  'settings.server.nameHelp':
+    'Leave blank to use the automatically detected VPS hostname (instead of the Docker container ID).',
+  'settings.server.detectedHost': 'Detected host',
+  'settings.proxy.title': 'Proxy & SSL Defaults',
+  'settings.proxy.baseDomainLabel': 'Default base domain',
+  'settings.proxy.baseDomainHelp':
+    'Used to auto-suggest subdomains when creating new Compose stacks or using the Proxy Assistant.',
+  'settings.proxy.sslEmailLabel': 'Default Let\'s Encrypt email',
+  'settings.proxy.sslEmailHelp':
+    'Pre-filled for automatic SSL certificates and the Proxy & SSL Assistant.',
+  'settings.metrics.title': 'Metrics & Storage',
+  'settings.metrics.retentionLabel': 'History retention in SQLite',
+  'settings.metrics.retentionHelp':
+    'Lower values keep the SQLite database smaller on NVMe disk.',
+  'settings.retention.24h': '24 hours',
+  'settings.retention.72h': '3 days (72h)',
+  'settings.retention.168h': '7 days (168h)',
+  'settings.retention.336h': '14 days (336h)',
+  'settings.retention.720h': '30 days (720h)',
+  'settings.account.title': 'Interface, Account & Updates',
+  'settings.account.language': 'Interface language',
+  'settings.account.updates': 'Version & Updates',
 } as const;
 
 export type TranslationKey = keyof typeof en;

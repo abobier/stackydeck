@@ -33,6 +33,7 @@ pub struct AuthStatus {
     pub must_change_password: bool,
     pub default_username: Option<String>,
     pub base_domain: Option<String>,
+    pub ssl_email: Option<String>,
     pub version: String,
 }
 
@@ -239,7 +240,8 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
         username: claims.map(|c| c.sub),
         must_change_password,
         default_username: state.config.admin_email.clone(),
-        base_domain: crate::proxy::derive_base_domain(state.config.admin_domain.as_deref()),
+        base_domain: crate::settings::effective_base_domain(&state),
+        ssl_email: crate::settings::effective_ssl_email(&state),
         version: state.config.app_version.clone(),
     })
 }

@@ -20,6 +20,7 @@ export const fr: Record<TranslationKey, string> = {
   'shell.nav.stacks': 'Stacks Compose',
   'shell.nav.containers': 'Conteneurs',
   'shell.nav.proxy': 'Nginx Proxy & SSL',
+  'shell.nav.settings': 'Paramètres',
   'shell.auth.loginSubtitle': 'Connexion à votre VPS',
   'shell.auth.setupSubtitle': 'Création du compte administrateur',
   'shell.auth.username': 'Email / Utilisateur',
@@ -124,9 +125,6 @@ export const fr: Record<TranslationKey, string> = {
   'stacks.action.down': 'Arrêter',
   'stacks.action.save': 'Enregistrer',
   'stacks.tab.logs': 'Logs en direct',
-  'stacks.yaml.minimizedHint': '{lines} lignes',
-  'stacks.yaml.showFull': 'Afficher le YAML complet',
-  'stacks.yaml.hideFull': 'Réduire le YAML',
   'stacks.saved': 'Fichiers enregistrés.',
   'stacks.actionDone': 'Action "{action}" effectuée avec succès.',
   'stacks.confirmDelete': 'Arrêter et supprimer définitivement la stack "{name}" ?',
@@ -310,4 +308,35 @@ export const fr: Record<TranslationKey, string> = {
   'proxy.ssl.forceRedirect': 'Forcer la redirection HTTP → HTTPS (301)',
   'proxy.ssl.generating': 'Génération en cours...',
   'proxy.ssl.generateBtn': 'Générer le certificat SSL',
+
+  // Settings
+  'settings.title': 'Paramètres & Configuration',
+  'settings.subtitle':
+    'Personnalisez le nom du serveur, les valeurs par défaut Proxy/SSL et la rétention des métriques.',
+  'settings.saved': 'Paramètres enregistrés avec succès.',
+  'settings.saving': 'Enregistrement...',
+  'settings.server.title': 'Serveur & Identité',
+  'settings.server.nameLabel': 'Nom d\'hôte affiché',
+  'settings.server.nameHelp':
+    "Laissez vide pour utiliser automatiquement le vrai nom d'hôte du VPS détecté via Docker (au lieu de l'ID du conteneur).",
+  'settings.server.detectedHost': 'Hôte détecté',
+  'settings.proxy.title': 'Valeurs par défaut Proxy & SSL',
+  'settings.proxy.baseDomainLabel': 'Domaine de base par défaut',
+  'settings.proxy.baseDomainHelp':
+    'Utilisé pour pré-remplir les sous-domaines lors de la création de stacks Compose ou via l\'Assistant Proxy.',
+  'settings.proxy.sslEmailLabel': "Email Let's Encrypt par défaut",
+  'settings.proxy.sslEmailHelp':
+    "Pré-rempli automatiquement pour les certificats SSL et l'Assistant Proxy & SSL.",
+  'settings.metrics.title': 'Métriques & Stockage',
+  'settings.metrics.retentionLabel': "Rétention de l'historique SQLite",
+  'settings.metrics.retentionHelp':
+    'Une valeur plus faible garde la base SQLite plus compacte sur le disque NVMe.',
+  'settings.retention.24h': '24 heures',
+  'settings.retention.72h': '3 jours (72h)',
+  'settings.retention.168h': '7 jours (168h)',
+  'settings.retention.336h': '14 jours (336h)',
+  'settings.retention.720h': '30 jours (720h)',
+  'settings.account.title': 'Interface, Compte & Mises à jour',
+  'settings.account.language': "Langue de l'interface",
+  'settings.account.updates': 'Version & MàJ',
 };
