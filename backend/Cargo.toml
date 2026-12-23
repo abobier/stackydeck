@@ -1,6 +1,6 @@
 [package]
 name = "vpsdeck"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "All-in-one Rust VPS manager: Docker Compose stacks, Nginx reverse proxy + SSL, and server dashboard"
 

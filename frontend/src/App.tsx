@@ -272,7 +272,8 @@ export default function App() {
       });
       setNewPwd('');
       setConfirmPwd('');
-      setPwdMsg({ type: 'ok', text: t('shell.auth.passwordUpdated') });
+      setPwdMsg(null);
+      setShowPwdModal(false);
       await checkAuth();
     } catch (err: any) {
       setPwdMsg({ type: 'err', text: err.message });
