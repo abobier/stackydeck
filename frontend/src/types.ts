@@ -129,6 +129,18 @@ export interface UpdateInfo {
   error: string | null;
 }
 
+export interface DetectedEnvDefaults {
+  tz: string;
+  puid: number;
+  pgid: number;
+  uid: number;
+  gid: number;
+  stacks_dir: string;
+  configs_dir: string;
+  data_dir: string;
+  base_domain: string | null;
+}
+
 export interface AppSettings {
   server_name: string;
   detected_hostname: string;
@@ -141,4 +153,10 @@ export interface AppSettings {
   app_version: string;
   github_repo: string;
   stacks_dir: string;
+  mounted_stacks_root: string;
+  stacks_dir_mounted: boolean;
+  configs_dir: string;
+  data_dir: string;
+  global_env: string;
+  detected_env: DetectedEnvDefaults;
 }

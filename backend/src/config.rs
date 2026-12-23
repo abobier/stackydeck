@@ -8,6 +8,8 @@ pub struct Config {
     pub listen_addr: String,
     pub data_dir: PathBuf,
     pub stacks_dir: PathBuf,
+    pub configs_dir: PathBuf,
+    pub data_root_dir: PathBuf,
     pub nginx_conf_dir: PathBuf,
     pub letsencrypt_dir: PathBuf,
     pub nginx_container: String,
@@ -28,6 +30,8 @@ impl Config {
         let listen_addr = env::var("VPSDECK_LISTEN").unwrap_or_else(|_| "0.0.0.0:3001".to_string());
         let data_dir = PathBuf::from(env::var("VPSDECK_DATA_DIR").unwrap_or_else(|_| "/data".to_string()));
         let stacks_dir = PathBuf::from(env::var("VPSDECK_STACKS_DIR").unwrap_or_else(|_| "/opt/stacks".to_string()));
+        let configs_dir = PathBuf::from(env::var("VPSDECK_CONFIGS_DIR").unwrap_or_else(|_| "/opt/configs".to_string()));
+        let data_root_dir = PathBuf::from(env::var("VPSDECK_DATA_ROOT").unwrap_or_else(|_| "/opt/data".to_string()));
         let nginx_conf_dir =
             PathBuf::from(env::var("VPSDECK_NGINX_CONF_DIR").unwrap_or_else(|_| "/etc/nginx/conf.d".to_string()));
         let letsencrypt_dir =
@@ -99,6 +103,8 @@ impl Config {
             listen_addr,
             data_dir,
             stacks_dir,
+            configs_dir,
+            data_root_dir,
             nginx_conf_dir,
             letsencrypt_dir,
             nginx_container,

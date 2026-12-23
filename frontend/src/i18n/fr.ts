@@ -339,4 +339,33 @@ export const fr: Record<TranslationKey, string> = {
   'settings.account.title': 'Interface, Compte & Mises à jour',
   'settings.account.language': "Langue de l'interface",
   'settings.account.updates': 'Version & MàJ',
+  'settings.dirs.title': 'Dossiers & Chemins de stockage',
+  'settings.dirs.subtitle':
+    'Séparez les stacks Compose, les fichiers de configuration et les données persistantes sur le VPS.',
+  'settings.dirs.presetSeparate': 'Séparés (/opt/stacks, /opt/configs, /opt/data)',
+  'settings.dirs.presetGrouped': 'Sous la racine montée ({root}/...)',
+  'settings.dirs.stacksLabel': 'Dossier des stacks (STACKS_DIR)',
+  'settings.dirs.stacksHelp':
+    'Contient les fichiers compose.yaml et .env des stacks. Doit être dans le volume monté.',
+  'settings.dirs.mountedRoot': 'Racine montée',
+  'settings.dirs.notMountedWarning':
+    'Attention : « {dir} » est en dehors du volume actuellement monté (« {root} »). Mettez à jour VPSDECK_STACKS_DIR dans .env et lancez ./install.sh --reconfigure pour que VpsDeck puisse lire et éditer les stacks.',
+  'settings.dirs.configsLabel': 'Dossier des configs (CONFIGS_DIR)',
+  'settings.dirs.configsHelp':
+    'Exposé via ${CONFIGS_DIR} dans les fichiers Compose pour les configs légères (ex. ${CONFIGS_DIR}/app:/config).',
+  'settings.dirs.dataLabel': 'Dossier des données (DATA_DIR)',
+  'settings.dirs.dataHelp':
+    'Exposé via ${DATA_DIR} dans les fichiers Compose pour les bases de données et volumes persistants (ex. ${DATA_DIR}/app:/data).',
+  'settings.globalEnv.title': 'Variables .env globales',
+  'settings.globalEnv.subtitle':
+    'Injectées automatiquement dans chaque commande Docker Compose. Les valeurs du .env local d’une stack restent prioritaires.',
+  'settings.globalEnv.detectedLabel': 'Valeurs détectées par défaut',
+  'settings.globalEnv.insertDefaults': 'Insérer les valeurs détectées',
+  'settings.globalEnv.editorLabel': 'Variables globales personnalisées & surcharges',
+  'settings.globalEnv.placeholder':
+    '# Surchargez les valeurs détectées ou ajoutez des variables partagées\n# TZ=Europe/Brussels\n# PUID=1000\n# PGID=1000',
+  'settings.globalEnv.help':
+    'Format : CLE=VALEUR (une par ligne, # pour les commentaires). Sauvegardé dans SQLite et écrit dans global.env (chmod 600) avec ordre de priorité : valeurs détectées → .env global → .env de la stack.',
+  'stacks.globalEnvHint':
+    'Les variables du .env global configurées dans Paramètres (TZ, PUID, PGID, STACKS_DIR, CONFIGS_DIR, DATA_DIR, …) sont chargées automatiquement. Toute variable définie ici remplace la valeur globale.',
 };

@@ -322,14 +322,19 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 />
               )}
               {activeTab === 'env' && (
-                <textarea
-                  value={envContent}
-                  onChange={(e) => setEnvContent(e.target.value)}
-                  placeholder="KEY=value"
-                  spellCheck={false}
-                  rows={16}
-                  className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-sky-500 focus:outline-none"
-                />
+                <div className="space-y-2.5">
+                  <div className="rounded-lg border border-sky-500/25 bg-sky-500/10 px-3 py-2 text-[11px] text-sky-200">
+                    {t('stacks.globalEnvHint')}
+                  </div>
+                  <textarea
+                    value={envContent}
+                    onChange={(e) => setEnvContent(e.target.value)}
+                    placeholder="KEY=value"
+                    spellCheck={false}
+                    rows={16}
+                    className="w-full rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
               )}
               {activeTab === 'logs' && (
                 <div className="h-[55dvh] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap sm:h-[460px]">

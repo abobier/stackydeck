@@ -17,7 +17,7 @@ import {
   Settings as SettingsIcon,
   X,
 } from 'lucide-react';
-import { apiRequest } from './api';
+import { AUTH_REQUIRED_EVENT, apiRequest } from './api';
 import { useI18n } from './i18n';
 import type { AuthStatus, UpdateInfo } from './types';
 import Dashboard from './pages/Dashboard';
@@ -200,6 +200,10 @@ export default function App() {
           credentials: 'include',
           cache: 'no-store',
         });
+        if (res.status === 401) {
+          window.location.reload();
+          return;
+        }
         if (!res.ok) {
           sawDisconnect = true;
         } else {
@@ -236,7 +240,30 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!auth?.authenticated || page !== 'dashboard') return;
+    const handleAuthRequired = () => {
+      setShowPwdModal(false);
+      setShowUpdateModal(false);
+      setAuth((prev) => ({
+        initialized: prev?.initialized ?? true,
+        authenticated: false,
+        username: null,
+        default_username: prev?.default_username ?? null,
+        base_domain: prev?.base_domain ?? null,
+        ssl_email: prev?.ssl_email ?? null,
+        version: prev?.version,
+      }));
+      setPassword('');
+      setAuthErr(null);
+      checkAuth();
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired);
+    return () => {
+      window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!auth?.authenticated) return;
 
     checkUpdate(false);
 
@@ -258,7 +285,7 @@ export default function App() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [auth?.authenticated, page]);
+  }, [auth?.authenticated]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -332,6 +332,35 @@ export const en = {
   'settings.account.title': 'Interface, Account & Updates',
   'settings.account.language': 'Interface language',
   'settings.account.updates': 'Version & Updates',
+  'settings.dirs.title': 'Directories & Storage Paths',
+  'settings.dirs.subtitle':
+    'Separate Compose stacks, app configurations, and persistent data on your VPS.',
+  'settings.dirs.presetSeparate': 'Separate (/opt/stacks, /opt/configs, /opt/data)',
+  'settings.dirs.presetGrouped': 'Under mounted root ({root}/...)',
+  'settings.dirs.stacksLabel': 'Stacks directory (STACKS_DIR)',
+  'settings.dirs.stacksHelp':
+    'Contains compose.yaml and per-stack .env files. Must be inside the mounted root volume.',
+  'settings.dirs.mountedRoot': 'Mounted root',
+  'settings.dirs.notMountedWarning':
+    'Warning: "{dir}" is outside the currently mounted volume ("{root}"). Update VPSDECK_STACKS_DIR in .env and run ./install.sh --reconfigure so VpsDeck can read and edit stack files.',
+  'settings.dirs.configsLabel': 'Configs directory (CONFIGS_DIR)',
+  'settings.dirs.configsHelp':
+    'Exposed as ${CONFIGS_DIR} in Compose files for lightweight app configs (e.g. ${CONFIGS_DIR}/app:/config).',
+  'settings.dirs.dataLabel': 'Data directory (DATA_DIR)',
+  'settings.dirs.dataHelp':
+    'Exposed as ${DATA_DIR} in Compose files for databases, uploads, and persistent volumes (e.g. ${DATA_DIR}/app:/data).',
+  'settings.globalEnv.title': 'Global .env Variables',
+  'settings.globalEnv.subtitle':
+    'Automatically injected into every Docker Compose command. Values defined in a stack .env override these globals.',
+  'settings.globalEnv.detectedLabel': 'Detected defaults',
+  'settings.globalEnv.insertDefaults': 'Insert detected defaults',
+  'settings.globalEnv.editorLabel': 'Custom global variables & overrides',
+  'settings.globalEnv.placeholder':
+    '# Override detected defaults or add shared variables\n# TZ=Europe/Brussels\n# PUID=1000\n# PGID=1000',
+  'settings.globalEnv.help':
+    'Format: KEY=VALUE (one per line, # for comments). Saved to SQLite and materialized as global.env (chmod 600) with --env-file priority: detected defaults → global .env → stack .env.',
+  'stacks.globalEnvHint':
+    'Global .env variables from Settings (TZ, PUID, PGID, STACKS_DIR, CONFIGS_DIR, DATA_DIR, …) are automatically loaded. Any variable set here overrides the global value.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -125,6 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     auth::bootstrap_admin_user(&app_state);
+    let _ = settings::write_effective_global_env_file(&app_state);
     metrics::spawn_collector(app_state.clone());
     proxy::sync_all_configs(&app_state).await;
     proxy::bootstrap_admin_host(app_state.clone()).await;

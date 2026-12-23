@@ -17,6 +17,11 @@ services:
       - certbot
     environment:
       TZ: ${TZ:-UTC}
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+      VPSDECK_STACKS_DIR: ${VPSDECK_STACKS_DIR:-/opt/stacks}
+      VPSDECK_CONFIGS_DIR: ${VPSDECK_CONFIGS_DIR:-/opt/configs}
+      VPSDECK_DATA_ROOT: ${VPSDECK_DATA_ROOT:-/opt/data}
       VPSDECK_ADMIN_DOMAIN: ${VPSDECK_ADMIN_DOMAIN:-}
       VPSDECK_ADMIN_EMAIL: ${VPSDECK_ADMIN_EMAIL:-}
       VPSDECK_ADMIN_PASSWORD: ${VPSDECK_ADMIN_PASSWORD:-}
@@ -26,7 +31,7 @@ services:
       RUST_LOG: ${RUST_LOG:-vpsdeck=info}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /opt/stacks:/opt/stacks
+      - ${VPSDECK_STACKS_DIR:-/opt/stacks}:${VPSDECK_STACKS_DIR:-/opt/stacks}
       - vpsdeck_data:/data
       - nginx_conf:/etc/nginx/conf.d
       - certbot_conf:/etc/letsencrypt:ro

@@ -162,7 +162,11 @@ fi
 
 cd "$PROJECT_DIR"
 
-# 3. Create Compose stacks directory (/opt/stacks)
+# 3. Create Compose stacks directory (/opt/stacks or value from .env)
+if [ -f ".env" ] && [ -z "${VPSDECK_STACKS_DIR:-}" ]; then
+  EXISTING_STACKS_DIR_INIT="$(grep '^VPSDECK_STACKS_DIR=' .env 2>/dev/null | cut -d= -f2- || true)"
+  [ -n "$EXISTING_STACKS_DIR_INIT" ] && STACKS_DIR="$EXISTING_STACKS_DIR_INIT"
+fi
 if [ ! -d "$STACKS_DIR" ]; then
   info "Creating stacks directory: $STACKS_DIR"
   $SUDO mkdir -p "$STACKS_DIR"
@@ -280,11 +284,33 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   [ ! -f ".env" ] && cp .env.example .env
 
   EXISTING_TZ="$(grep '^TZ=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_STACKS_DIR="$(grep '^VPSDECK_STACKS_DIR=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_PUID="$(grep '^PUID=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_PGID="$(grep '^PGID=' .env 2>/dev/null | cut -d= -f2- || true)"
   EXISTING_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
   EXISTING_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
   EXISTING_PASSWORD="$(grep '^VPSDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
 
-  TZ_VAL="${TZ:-${EXISTING_TZ:-UTC}}"
+  DETECTED_TZ=""
+  if [ -f /etc/timezone ]; then
+    DETECTED_TZ="$(head -n1 /etc/timezone | tr -d '[:space:]')"
+  fi
+  if [ -n "${SUDO_USER:-}" ]; then
+    HOST_UID="$(id -u "$SUDO_USER" 2>/dev/null || id -u)"
+    HOST_GID="$(id -g "$SUDO_USER" 2>/dev/null || id -g)"
+  else
+    HOST_UID="$(id -u)"
+    HOST_GID="$(id -g)"
+  fi
+  if [ "$HOST_UID" = "0" ]; then
+    HOST_UID="1000"
+    HOST_GID="1000"
+  fi
+
+  TZ_VAL="${TZ:-${EXISTING_TZ:-${DETECTED_TZ:-UTC}}}"
+  STACKS_DIR_VAL="${VPSDECK_STACKS_DIR:-${EXISTING_STACKS_DIR:-$STACKS_DIR}}"
+  PUID_VAL="${PUID:-${EXISTING_PUID:-$HOST_UID}}"
+  PGID_VAL="${PGID:-${EXISTING_PGID:-$HOST_GID}}"
   ADMIN_DOMAIN="${EXISTING_DOMAIN:-$DEFAULT_ADMIN_DOMAIN}"
   ADMIN_EMAIL="${VPSDECK_ADMIN_EMAIL:-$EXISTING_EMAIL}"
   ADMIN_PASSWORD="$EXISTING_PASSWORD"
@@ -292,6 +318,11 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   if [ "$AUTO_YES" = false ]; then
     read -r -p "Timezone [${TZ_VAL}] : " INPUT_TZ
     TZ_VAL="${INPUT_TZ:-$TZ_VAL}"
+
+    read -r -p "Stacks directory [${STACKS_DIR_VAL}] : " INPUT_STACKS_DIR
+    STACKS_DIR_VAL="${INPUT_STACKS_DIR:-$STACKS_DIR_VAL}"
+    STACKS_DIR_VAL="${STACKS_DIR_VAL%/}"
+    [ -z "$STACKS_DIR_VAL" ] && STACKS_DIR_VAL="/opt/stacks"
 
     echo ""
     echo "Web SSL access setup (ports 80/443 only, port 3001 kept internal):"
@@ -339,7 +370,17 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
     GENERATED_PASSWORD=true
   fi
 
+  if [ ! -d "$STACKS_DIR_VAL" ]; then
+    info "Creating stacks directory: $STACKS_DIR_VAL"
+    $SUDO mkdir -p "$STACKS_DIR_VAL"
+    $SUDO chown -R "${PUID_VAL}:${PGID_VAL}" "$STACKS_DIR_VAL"
+  fi
+  STACKS_DIR="$STACKS_DIR_VAL"
+
   set_env_var "TZ" "$TZ_VAL"
+  set_env_var "PUID" "$PUID_VAL"
+  set_env_var "PGID" "$PGID_VAL"
+  set_env_var "VPSDECK_STACKS_DIR" "$STACKS_DIR_VAL"
   set_env_var "VPSDECK_BIND" "127.0.0.1:3001"
   set_env_var "VPSDECK_ADMIN_DOMAIN" "$ADMIN_DOMAIN"
   set_env_var "VPSDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"

@@ -257,7 +257,7 @@ pub async fn list_stacks(State(state): State<AppState>) -> Response {
     let counts = stack_container_counts(&state).await;
     let mut stacks = Vec::new();
 
-    let Ok(entries) = fs::read_dir(&state.config.stacks_dir) else {
+    let Ok(entries) = fs::read_dir(crate::settings::effective_stacks_dir(&state)) else {
         return Json(stacks).into_response();
     };
 
@@ -296,7 +296,7 @@ pub async fn get_stack(State(state): State<AppState>, Path(name): Path<String>) 
         return resp;
     }
 
-    let dir = state.config.stacks_dir.join(&name);
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
@@ -348,7 +348,7 @@ pub async fn create_stack(
             .into_response();
     }
 
-    let dir = state.config.stacks_dir.join(&name);
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
     if dir.exists() {
         return (
             StatusCode::CONFLICT,
@@ -381,7 +381,7 @@ pub async fn create_stack(
 
     let mut output = String::new();
     if payload.deploy.unwrap_or(false) {
-        match run_compose_cmd(&dir, &name, &["up", "-d", "--remove-orphans"]).await {
+        match run_compose_cmd(&state, &dir, &name, &["up", "-d", "--remove-orphans"]).await {
             Ok(out) => output = out,
             Err(err) => {
                 return (
@@ -492,7 +492,7 @@ pub async fn save_stack(
             .into_response();
     }
 
-    let dir = state.config.stacks_dir.join(&name);
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
@@ -533,7 +533,7 @@ pub async fn delete_stack(State(state): State<AppState>, Path(name): Path<String
     if let Err(resp) = check_not_system_stack(&name) {
         return resp;
     }
-    let dir = state.config.stacks_dir.join(&name);
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
@@ -542,7 +542,7 @@ pub async fn delete_stack(State(state): State<AppState>, Path(name): Path<String
             .into_response();
     }
 
-    let _ = run_compose_cmd(&dir, &name, &["down", "--remove-orphans"]).await;
+    let _ = run_compose_cmd(&state, &dir, &name, &["down", "--remove-orphans"]).await;
     if let Err(e) = fs::remove_dir_all(&dir) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -565,7 +565,7 @@ pub async fn stack_action(
     if let Err(resp) = check_not_system_stack(&name) {
         return resp;
     }
-    let dir = state.config.stacks_dir.join(&name);
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
@@ -575,12 +575,12 @@ pub async fn stack_action(
     }
 
     let result = match payload.action.as_str() {
-        "up" => run_compose_cmd(&dir, &name, &["up", "-d", "--remove-orphans"]).await,
-        "down" => run_compose_cmd(&dir, &name, &["down", "--remove-orphans"]).await,
-        "restart" => run_compose_cmd(&dir, &name, &["restart"]).await,
-        "pull" => run_compose_cmd(&dir, &name, &["pull"]).await,
-        "update" => match run_compose_cmd(&dir, &name, &["pull"]).await {
-            Ok(pull_out) => match run_compose_cmd(&dir, &name, &["up", "-d", "--remove-orphans"]).await {
+        "up" => run_compose_cmd(&state, &dir, &name, &["up", "-d", "--remove-orphans"]).await,
+        "down" => run_compose_cmd(&state, &dir, &name, &["down", "--remove-orphans"]).await,
+        "restart" => run_compose_cmd(&state, &dir, &name, &["restart"]).await,
+        "pull" => run_compose_cmd(&state, &dir, &name, &["pull"]).await,
+        "update" => match run_compose_cmd(&state, &dir, &name, &["pull"]).await {
+            Ok(pull_out) => match run_compose_cmd(&state, &dir, &name, &["up", "-d", "--remove-orphans"]).await {
                 Ok(up_out) => Ok(format!("{pull_out}\n{up_out}")),
                 Err(e) => Err(e),
             },
@@ -621,8 +621,21 @@ pub async fn convert_run_endpoint(Json(payload): Json<ConvertRunPayload>) -> Res
     }
 }
 
-async fn run_compose_cmd(dir: &PathBuf, project: &str, args: &[&str]) -> Result<String, String> {
+async fn run_compose_cmd(
+    state: &AppState,
+    dir: &PathBuf,
+    project: &str,
+    args: &[&str],
+) -> Result<String, String> {
+    let global_env = crate::settings::write_effective_global_env_file(state).ok();
+    let stack_env = dir.join(".env");
     let mut cmd = Command::new("docker-compose");
+    if let Some(ref global_path) = global_env {
+        cmd.arg("--env-file").arg(global_path);
+        if stack_env.is_file() {
+            cmd.arg("--env-file").arg(&stack_env);
+        }
+    }
     cmd.arg("-p")
         .arg(project)
         .args(args)
@@ -656,7 +669,7 @@ pub async fn ws_stack_logs(
     if let Err(resp) = validate_stack_name(&name) {
         return resp;
     }
-    let dir = state.config.stacks_dir.join(&name);
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
     if !dir.is_dir() {
         return (
             StatusCode::NOT_FOUND,
@@ -664,11 +677,25 @@ pub async fn ws_stack_logs(
         )
             .into_response();
     }
-    ws.on_upgrade(move |socket| handle_stack_logs_ws(socket, dir, name))
+    let global_env = crate::settings::write_effective_global_env_file(&state).ok();
+    ws.on_upgrade(move |socket| handle_stack_logs_ws(socket, dir, name, global_env))
 }
 
-async fn handle_stack_logs_ws(mut socket: WebSocket, dir: PathBuf, name: String) {
-    let mut child = match Command::new("docker-compose")
+async fn handle_stack_logs_ws(
+    mut socket: WebSocket,
+    dir: PathBuf,
+    name: String,
+    global_env: Option<PathBuf>,
+) {
+    let mut cmd = Command::new("docker-compose");
+    if let Some(ref global_path) = global_env {
+        cmd.arg("--env-file").arg(global_path);
+        let stack_env = dir.join(".env");
+        if stack_env.is_file() {
+            cmd.arg("--env-file").arg(&stack_env);
+        }
+    }
+    let mut child = match cmd
         .args(["-p", &name, "logs", "-f", "--tail", "200", "--no-color"])
         .current_dir(&dir)
         .stdout(Stdio::piped())

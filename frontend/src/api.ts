@@ -1,5 +1,7 @@
 import type { Locale } from './i18n';
 
+export const AUTH_REQUIRED_EVENT = 'vpsdeck:auth-required';
+
 export async function apiRequest<T>(
   path: string,
   options?: RequestInit
@@ -15,6 +17,16 @@ export async function apiRequest<T>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    const isAuthEndpoint =
+      path.startsWith('/api/auth/login') || path.startsWith('/api/auth/setup');
+    if (
+      !isAuthEndpoint &&
+      (res.status === 401 ||
+        data?.error === 'Authentication required.' ||
+        data?.error === 'Not authenticated.')
+    ) {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+    }
     throw new Error(data.error || `HTTP error ${res.status}`);
   }
   return data as T;

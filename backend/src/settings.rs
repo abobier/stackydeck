@@ -9,6 +9,7 @@ use axum::{
 use regex::Regex;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{OnceLock, RwLock};
 
 static DETECTED_HOST: OnceLock<RwLock<(String, String)>> = OnceLock::new();
@@ -35,6 +36,94 @@ fn domain_regex() -> &'static Regex {
         )
         .unwrap()
     })
+}
+
+fn env_key_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap())
+}
+
+fn normalize_abs_path(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 255 || trimmed.chars().any(|c| c == '\0' || c.is_control()) {
+        return Err("Directory path must be at most 255 characters without control characters.");
+    }
+    if !trimmed.starts_with('/') {
+        return Err("Directory path must be an absolute path starting with '/'.");
+    }
+    let normalized = trimmed.trim_end_matches('/');
+    if normalized.is_empty() {
+        return Err("Directory path cannot be '/'.");
+    }
+    if Path::new(normalized)
+        .components()
+        .any(|c| matches!(c, Component::ParentDir))
+    {
+        return Err("Directory path cannot contain '..'.");
+    }
+    Ok(normalized.to_string())
+}
+
+fn validate_global_env(raw: &str) -> Result<(), String> {
+    if raw.len() > 65_536 {
+        return Err("Global .env content must be at most 64 KB.".to_string());
+    }
+    if raw.contains('\0') {
+        return Err("Global .env content cannot contain null characters.".to_string());
+    }
+    for (idx, line) in raw.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let Some((key, _)) = trimmed.split_once('=') else {
+            return Err(format!(
+                "Invalid global .env syntax on line {} (expected KEY=VALUE).",
+                idx + 1
+            ));
+        };
+        let key_trimmed = key.trim();
+        if !env_key_regex().is_match(key_trimmed) {
+            return Err(format!(
+                "Invalid environment variable name '{}' on line {}.",
+                key_trimmed,
+                idx + 1
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn read_setting_raw(db: &DbPool, key: &str) -> Option<String> {
+    let conn = db.lock().ok()?;
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+        row.get::<_, String>(0)
+    })
+    .optional()
+    .ok()
+    .flatten()
+    .filter(|v| !v.trim().is_empty())
+}
+
+fn write_setting_raw(db: &DbPool, key: &str, value: &str) -> Result<(), String> {
+    let conn = db.lock().map_err(|e| e.to_string())?;
+    if value.trim().is_empty() {
+        conn.execute("DELETE FROM settings WHERE key = ?1", [key])
+            .map_err(|e| e.to_string())?;
+    } else {
+        let cleaned = value.replace("\r\n", "\n");
+        let stored = cleaned.trim_end();
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            rusqlite::params![key, stored],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn read_setting(db: &DbPool, key: &str) -> Option<String> {
@@ -118,6 +207,156 @@ pub fn effective_retention_hours(state: &AppState) -> i64 {
         .unwrap_or(state.config.metrics_retention_hours)
 }
 
+pub fn effective_stacks_dir(state: &AppState) -> PathBuf {
+    read_setting(&state.db, "stacks_dir")
+        .and_then(|s| normalize_abs_path(&s).ok())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.config.stacks_dir.clone())
+}
+
+pub fn effective_configs_dir(state: &AppState) -> PathBuf {
+    read_setting(&state.db, "configs_dir")
+        .and_then(|s| normalize_abs_path(&s).ok())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.config.configs_dir.clone())
+}
+
+pub fn effective_data_dir(state: &AppState) -> PathBuf {
+    read_setting(&state.db, "data_dir")
+        .and_then(|s| normalize_abs_path(&s).ok())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| state.config.data_root_dir.clone())
+}
+
+fn detect_tz() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let trimmed = tz.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Ok(content) = std::fs::read_to_string("/etc/timezone") {
+        if let Some(line) = content.lines().map(str::trim).find(|l| !l.is_empty()) {
+            return line.to_string();
+        }
+    }
+    "UTC".to_string()
+}
+
+fn detect_uid_gid(stacks_root: &Path) -> (u32, u32) {
+    let env_puid = std::env::var("PUID")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|&v| v > 0);
+    let env_pgid = std::env::var("PGID")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok());
+    if let Some(puid) = env_puid {
+        return (puid, env_pgid.unwrap_or(puid));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = std::fs::metadata(stacks_root) {
+            if meta.uid() > 0 {
+                return (meta.uid(), meta.gid());
+            }
+        }
+    }
+
+    (1000, 1000)
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct DetectedEnvDefaults {
+    pub tz: String,
+    pub puid: u32,
+    pub pgid: u32,
+    pub uid: u32,
+    pub gid: u32,
+    pub stacks_dir: String,
+    pub configs_dir: String,
+    pub data_dir: String,
+    pub base_domain: Option<String>,
+}
+
+pub fn detect_env_defaults(state: &AppState) -> DetectedEnvDefaults {
+    let (uid, gid) = detect_uid_gid(&state.config.stacks_dir);
+    DetectedEnvDefaults {
+        tz: detect_tz(),
+        puid: uid,
+        pgid: gid,
+        uid,
+        gid,
+        stacks_dir: effective_stacks_dir(state).to_string_lossy().to_string(),
+        configs_dir: effective_configs_dir(state).to_string_lossy().to_string(),
+        data_dir: effective_data_dir(state).to_string_lossy().to_string(),
+        base_domain: effective_base_domain(state),
+    }
+}
+
+pub fn build_effective_global_env_content(
+    defaults: &DetectedEnvDefaults,
+    custom_env: &str,
+) -> String {
+    let mut entries: Vec<(String, String)> = vec![
+        ("TZ".to_string(), defaults.tz.clone()),
+        ("PUID".to_string(), defaults.puid.to_string()),
+        ("PGID".to_string(), defaults.pgid.to_string()),
+        ("UID".to_string(), defaults.uid.to_string()),
+        ("GID".to_string(), defaults.gid.to_string()),
+        ("STACKS_DIR".to_string(), defaults.stacks_dir.clone()),
+        ("CONFIGS_DIR".to_string(), defaults.configs_dir.clone()),
+        ("DATA_DIR".to_string(), defaults.data_dir.clone()),
+    ];
+    if let Some(domain) = defaults.base_domain.as_deref() {
+        if !domain.trim().is_empty() {
+            entries.push(("BASE_DOMAIN".to_string(), domain.trim().to_string()));
+        }
+    }
+
+    for line in custom_env.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some((key, val)) = trimmed.split_once('=') {
+            let k = key.trim();
+            if env_key_regex().is_match(k) {
+                if let Some(existing) = entries.iter_mut().find(|(ek, _)| ek == k) {
+                    existing.1 = val.to_string();
+                } else {
+                    entries.push((k.to_string(), val.to_string()));
+                }
+            }
+        }
+    }
+
+    let mut out = String::from("# Auto-generated by VpsDeck (detected defaults + custom global .env)\n");
+    for (k, v) in entries {
+        out.push_str(&format!("{k}={v}\n"));
+    }
+    out
+}
+
+pub fn write_effective_global_env_file(state: &AppState) -> Result<PathBuf, String> {
+    let defaults = detect_env_defaults(state);
+    let custom_env = read_setting_raw(&state.db, "global_env").unwrap_or_default();
+    let content = build_effective_global_env_content(&defaults, &custom_env);
+    let path = state.config.data_dir.join("global.env");
+    std::fs::write(&path, content).map_err(|e| format!("Failed to write global.env: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(path)
+}
+
 #[derive(Serialize)]
 pub struct SettingsResponse {
     pub server_name: String,
@@ -131,6 +370,12 @@ pub struct SettingsResponse {
     pub app_version: String,
     pub github_repo: String,
     pub stacks_dir: String,
+    pub mounted_stacks_root: String,
+    pub stacks_dir_mounted: bool,
+    pub configs_dir: String,
+    pub data_dir: String,
+    pub global_env: String,
+    pub detected_env: DetectedEnvDefaults,
 }
 
 #[derive(Deserialize)]
@@ -139,10 +384,19 @@ pub struct UpdateSettingsPayload {
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
+    pub stacks_dir: Option<String>,
+    pub configs_dir: Option<String>,
+    pub data_dir: Option<String>,
+    pub global_env: Option<String>,
 }
 
 fn build_response(state: &AppState) -> SettingsResponse {
     let (detected_hostname, detected_os) = get_detected_host();
+    let eff_stacks = effective_stacks_dir(state);
+    let eff_configs = effective_configs_dir(state);
+    let eff_data = effective_data_dir(state);
+    let stacks_dir_mounted = eff_stacks.starts_with(&state.config.stacks_dir);
+    let detected_env = detect_env_defaults(state);
     SettingsResponse {
         server_name: read_setting(&state.db, "server_name").unwrap_or_default(),
         detected_hostname,
@@ -154,33 +408,53 @@ fn build_response(state: &AppState) -> SettingsResponse {
         metrics_retention_hours: effective_retention_hours(state),
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
-        stacks_dir: state.config.stacks_dir.to_string_lossy().to_string(),
+        stacks_dir: eff_stacks.to_string_lossy().to_string(),
+        mounted_stacks_root: state.config.stacks_dir.to_string_lossy().to_string(),
+        stacks_dir_mounted,
+        configs_dir: eff_configs.to_string_lossy().to_string(),
+        data_dir: eff_data.to_string_lossy().to_string(),
+        global_env: read_setting_raw(&state.db, "global_env").unwrap_or_default(),
+        detected_env,
     }
 }
 
-pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), &'static str> {
+pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String> {
     if let Some(name) = p.server_name.as_deref() {
         let t = name.trim();
         if t.len() > 64 || t.chars().any(|c| c.is_control()) {
-            return Err("Server name must be at most 64 characters without control characters.");
+            return Err(
+                "Server name must be at most 64 characters without control characters.".to_string(),
+            );
         }
     }
     if let Some(domain) = p.base_domain.as_deref() {
         let t = domain.trim();
         if !t.is_empty() && !domain_regex().is_match(t) {
-            return Err("Invalid base domain (e.g. example.com).");
+            return Err("Invalid base domain (e.g. example.com).".to_string());
         }
     }
     if let Some(email) = p.ssl_email.as_deref() {
         let t = email.trim();
         if !t.is_empty() && !email_regex().is_match(t) {
-            return Err("Invalid default SSL email address.");
+            return Err("Invalid default SSL email address.".to_string());
         }
     }
     if let Some(hours) = p.metrics_retention_hours {
         if !(24..=720).contains(&hours) {
-            return Err("Metrics retention must be between 24 and 720 hours.");
+            return Err("Metrics retention must be between 24 and 720 hours.".to_string());
         }
+    }
+    if let Some(dir) = p.stacks_dir.as_deref() {
+        normalize_abs_path(dir).map_err(|e| e.to_string())?;
+    }
+    if let Some(dir) = p.configs_dir.as_deref() {
+        normalize_abs_path(dir).map_err(|e| e.to_string())?;
+    }
+    if let Some(dir) = p.data_dir.as_deref() {
+        normalize_abs_path(dir).map_err(|e| e.to_string())?;
+    }
+    if let Some(env_raw) = p.global_env.as_deref() {
+        validate_global_env(env_raw)?;
     }
     Ok(())
 }
@@ -249,6 +523,63 @@ pub async fn update_settings(
         }
     }
 
+    if let Some(dir) = payload.stacks_dir.as_deref() {
+        let normalized = normalize_abs_path(dir).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "stacks_dir", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(dir) = payload.configs_dir.as_deref() {
+        let normalized = normalize_abs_path(dir).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "configs_dir", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(dir) = payload.data_dir.as_deref() {
+        let normalized = normalize_abs_path(dir).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "data_dir", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(env_raw) = payload.global_env.as_deref() {
+        if let Err(e) = write_setting_raw(&state.db, "global_env", env_raw) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    // Create configured subdirectories automatically when inside the mounted stacks root
+    for dir in [
+        effective_stacks_dir(&state),
+        effective_configs_dir(&state),
+        effective_data_dir(&state),
+    ] {
+        if dir.starts_with(&state.config.stacks_dir) {
+            let _ = std::fs::create_dir_all(&dir);
+        }
+    }
+
+    // Regenerate materialized global.env for docker-compose
+    let _ = write_effective_global_env_file(&state);
+
     // Immediately reflect updated server name in latest metrics snapshot & live WS clients
     let (detected_hostname, _) = get_detected_host();
     let new_display_name = effective_server_name(&detected_hostname);
@@ -281,6 +612,10 @@ mod tests {
             base_domain: Some("example.be".to_string()),
             ssl_email: Some("admin@example.be".to_string()),
             metrics_retention_hours: Some(168),
+            stacks_dir: Some("/opt/stacks".to_string()),
+            configs_dir: Some("/opt/configs".to_string()),
+            data_dir: Some("/opt/data".to_string()),
+            global_env: Some("TZ=Europe/Brussels\nPUID=1000\n".to_string()),
         })
         .is_ok());
 
@@ -289,6 +624,10 @@ mod tests {
             base_domain: Some("".to_string()),
             ssl_email: Some("".to_string()),
             metrics_retention_hours: Some(72),
+            stacks_dir: Some("".to_string()),
+            configs_dir: Some("".to_string()),
+            data_dir: Some("".to_string()),
+            global_env: Some("".to_string()),
         })
         .is_ok());
 
@@ -297,6 +636,10 @@ mod tests {
             base_domain: Some("not a domain".to_string()),
             ssl_email: None,
             metrics_retention_hours: None,
+            stacks_dir: None,
+            configs_dir: None,
+            data_dir: None,
+            global_env: None,
         })
         .is_err());
 
@@ -305,6 +648,10 @@ mod tests {
             base_domain: None,
             ssl_email: Some("bad-email".to_string()),
             metrics_retention_hours: None,
+            stacks_dir: None,
+            configs_dir: None,
+            data_dir: None,
+            global_env: None,
         })
         .is_err());
 
@@ -313,8 +660,58 @@ mod tests {
             base_domain: None,
             ssl_email: None,
             metrics_retention_hours: Some(5),
+            stacks_dir: None,
+            configs_dir: None,
+            data_dir: None,
+            global_env: None,
         })
         .is_err());
+    }
+
+    #[test]
+    fn normalizes_and_validates_abs_paths() {
+        assert_eq!(normalize_abs_path("/opt/stacks/"), Ok("/opt/stacks".to_string()));
+        assert_eq!(normalize_abs_path("  /opt/docker/data  "), Ok("/opt/docker/data".to_string()));
+        assert_eq!(normalize_abs_path(""), Ok(String::new()));
+        assert!(normalize_abs_path("relative/path").is_err());
+        assert!(normalize_abs_path("/").is_err());
+        assert!(normalize_abs_path("/opt/../etc").is_err());
+    }
+
+    #[test]
+    fn validates_global_env_syntax() {
+        assert!(validate_global_env("# comment\nTZ=Europe/Brussels\nFOO=bar=baz\n").is_ok());
+        assert!(validate_global_env("").is_ok());
+        assert!(validate_global_env("MISSING_EQUALS").is_err());
+        assert!(validate_global_env("1BAD=value").is_err());
+        assert!(validate_global_env("BAD-KEY=value").is_err());
+    }
+
+    #[test]
+    fn builds_effective_global_env_with_overrides() {
+        let defaults = DetectedEnvDefaults {
+            tz: "UTC".to_string(),
+            puid: 1000,
+            pgid: 1000,
+            uid: 1000,
+            gid: 1000,
+            stacks_dir: "/opt/stacks".to_string(),
+            configs_dir: "/opt/configs".to_string(),
+            data_dir: "/opt/data".to_string(),
+            base_domain: Some("example.be".to_string()),
+        };
+        let out = build_effective_global_env_content(
+            &defaults,
+            "# custom\nTZ=Europe/Brussels\nPUID=1001\nCUSTOM_VAR=hello=world\n",
+        );
+        assert!(out.contains("TZ=Europe/Brussels\n"));
+        assert!(!out.contains("TZ=UTC\n"));
+        assert!(out.contains("PUID=1001\n"));
+        assert!(out.contains("PGID=1000\n"));
+        assert!(out.contains("STACKS_DIR=/opt/stacks\n"));
+        assert!(out.contains("BASE_DOMAIN=example.be\n"));
+        assert!(out.contains("CUSTOM_VAR=hello=world\n"));
+        assert_eq!(out.matches("TZ=").count(), 1);
     }
 
     #[test]
