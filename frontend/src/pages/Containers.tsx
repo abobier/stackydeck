@@ -384,7 +384,7 @@ export default function Containers() {
         </div>
       </div>
 
-      {/* Protected VpsDeck System Containers */}
+      {/* Protected StackyDeck System Containers */}
       {systemContainers.length > 0 && (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

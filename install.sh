@@ -2,22 +2,22 @@
 set -euo pipefail
 
 # ==============================================================================
-# VpsDeck — Easy install and update script
+# StackyDeck — Easy install and update script
 # Only ports 22, 80, and 443 are required: the admin UI is automatically routed
 # through Nginx on https://deck.<your-domain> with Let's Encrypt SSL.
 #
 # Usage:
 #   ./install.sh                  Interactive install (prebuilt GHCR image)
-#   ./install.sh -y               Non-interactive install (requires VPSDECK_ADMIN_EMAIL)
+#   ./install.sh -y               Non-interactive install (requires STACKYDECK_ADMIN_EMAIL)
 #   ./install.sh --reconfigure    Reconfigure domain/email/SSL (.env) and restart
 #   ./install.sh --reset-password Reset the admin account and generate a new password
-#   ./install.sh --update         Update VpsDeck (git pull + docker compose pull)
+#   ./install.sh --update         Update StackyDeck (git pull + docker compose pull)
 #   ./install.sh --build          Force local build from source
 # ==============================================================================
 
-REPO_URL="${VPSDECK_REPO_URL:-https://github.com/abobier/vpsdeck.git}"
-INSTALL_DIR="${VPSDECK_INSTALL_DIR:-/opt/vpsdeck}"
-STACKS_DIR="${VPSDECK_STACKS_DIR:-/opt/stacks}"
+REPO_URL="${STACKYDECK_REPO_URL:-https://github.com/abobier/stackydeck.git}"
+INSTALL_DIR="${STACKYDECK_INSTALL_DIR:-/opt/stackydeck}"
+STACKS_DIR="${STACKYDECK_STACKS_DIR:-/opt/stacks}"
 AUTO_YES=false
 UPDATE_ONLY=false
 RECONFIGURE=false
@@ -87,7 +87,7 @@ generate_password() {
 
 echo -e "${BOLD}${BLUE}"
 echo "=========================================="
-echo "     VpsDeck — Install / Update Tool      "
+echo "     StackyDeck — Install / Update Tool      "
 echo "=========================================="
 echo -e "${NC}"
 
@@ -123,7 +123,7 @@ EOF
     fi
     ok "Docker installed."
   else
-    err "Docker is required to run VpsDeck."
+    err "Docker is required to run StackyDeck."
     exit 1
   fi
 fi
@@ -144,7 +144,7 @@ if ! $DOCKER_CMD compose version >/dev/null 2>&1; then
 fi
 ok "Docker and Docker Compose v2 detected."
 
-# 2. Resolve project directory (current repo if already cloned, else /opt/vpsdeck)
+# 2. Resolve project directory (current repo if already cloned, else /opt/stackydeck)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -f "$SCRIPT_DIR/docker-compose.yml" ] && [ -f "$SCRIPT_DIR/Dockerfile" ] && [ -d "$SCRIPT_DIR/backend" ]; then
   PROJECT_DIR="$SCRIPT_DIR"
@@ -163,8 +163,8 @@ fi
 cd "$PROJECT_DIR"
 
 # 3. Create Compose stacks directory (/opt/stacks or value from .env)
-if [ -f ".env" ] && [ -z "${VPSDECK_STACKS_DIR:-}" ]; then
-  EXISTING_STACKS_DIR_INIT="$(grep '^VPSDECK_STACKS_DIR=' .env 2>/dev/null | cut -d= -f2- || true)"
+if [ -f ".env" ] && [ -z "${STACKYDECK_STACKS_DIR:-}" ]; then
+  EXISTING_STACKS_DIR_INIT="$(grep '^STACKYDECK_STACKS_DIR=' .env 2>/dev/null | cut -d= -f2- || true)"
   [ -n "$EXISTING_STACKS_DIR_INIT" ] && STACKS_DIR="$EXISTING_STACKS_DIR_INIT"
 fi
 if [ ! -d "$STACKS_DIR" ]; then
@@ -176,10 +176,10 @@ ok "Stacks directory ready: $STACKS_DIR"
 
 deploy_stack() {
   if [ "$LOCAL_BUILD" = true ]; then
-    info "Building VpsDeck image locally (React + Rust)..."
+    info "Building StackyDeck image locally (React + Rust)..."
     $DOCKER_CMD compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
   else
-    info "Pulling prebuilt image (ghcr.io/abobier/vpsdeck:latest)..."
+    info "Pulling prebuilt image (ghcr.io/abobier/stackydeck:latest)..."
     if $DOCKER_CMD compose pull; then
       $DOCKER_CMD compose up -d
     else
@@ -197,7 +197,7 @@ if [ "$UPDATE_ONLY" = true ]; then
   fi
   deploy_stack
   $DOCKER_CMD image prune -f >/dev/null 2>&1 || true
-  ok "VpsDeck updated successfully!"
+  ok "StackyDeck updated successfully!"
   exit 0
 fi
 
@@ -214,13 +214,13 @@ verify_local_login() {
 
 if [ "$RESET_PASSWORD" = true ]; then
   [ ! -f ".env" ] && cp .env.example .env
-  ADMIN_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
-  ADMIN_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
-  ADMIN_EMAIL="$(echo "${VPSDECK_ADMIN_EMAIL:-$ADMIN_EMAIL}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+  ADMIN_DOMAIN="$(grep '^STACKYDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_EMAIL="$(grep '^STACKYDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_EMAIL="$(echo "${STACKYDECK_ADMIN_EMAIL:-$ADMIN_EMAIL}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
 
   if ! is_valid_email "$ADMIN_EMAIL"; then
     if [ "$AUTO_YES" = true ]; then
-      err "Please provide a valid email via VPSDECK_ADMIN_EMAIL=you@example.com ./install.sh --reset-password -y"
+      err "Please provide a valid email via STACKYDECK_ADMIN_EMAIL=you@example.com ./install.sh --reset-password -y"
       exit 1
     fi
     while true; do
@@ -235,40 +235,40 @@ if [ "$RESET_PASSWORD" = true ]; then
   fi
 
   NEW_PASSWORD="$(generate_password)"
-  set_env_var "VPSDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"
-  set_env_var "VPSDECK_ADMIN_PASSWORD" "$NEW_PASSWORD"
-  set_env_var "VPSDECK_COOKIE_SECURE" "false"
+  set_env_var "STACKYDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"
+  set_env_var "STACKYDECK_ADMIN_PASSWORD" "$NEW_PASSWORD"
+  set_env_var "STACKYDECK_COOKIE_SECURE" "false"
   chmod 600 .env
 
-  info "Ensuring vpsdeck container is running..."
-  $DOCKER_CMD compose up -d vpsdeck >/dev/null
+  info "Ensuring stackydeck container is running..."
+  $DOCKER_CMD compose up -d stackydeck >/dev/null
   info "Resetting admin account inside SQLite database..."
-  $DOCKER_CMD compose exec -T vpsdeck /usr/local/bin/vpsdeck reset-admin "$ADMIN_EMAIL" "$NEW_PASSWORD"
+  $DOCKER_CMD compose exec -T stackydeck /usr/local/bin/stackydeck reset-admin "$ADMIN_EMAIL" "$NEW_PASSWORD"
 
   if verify_local_login "$ADMIN_EMAIL" "$NEW_PASSWORD"; then
     ok "Admin credentials reset and verified!"
   else
-    warn "Admin account reset, waiting for API check failed (verify container logs: $DOCKER_CMD compose logs vpsdeck)."
+    warn "Admin account reset, waiting for API check failed (verify container logs: $DOCKER_CMD compose logs stackydeck)."
   fi
 
   echo -e "${BOLD}"
   echo "------------------------------------------"
-  echo "  New VpsDeck Credentials"
+  echo "  New StackyDeck Credentials"
   echo "------------------------------------------"
   echo -e "${NC}"
   [ -n "${ADMIN_DOMAIN:-}" ] && echo -e "Admin UI         : ${GREEN}https://${ADMIN_DOMAIN}${NC}"
   echo -e "Username (email) : ${GREEN}${ADMIN_EMAIL}${NC}"
   echo -e "New password     : ${GREEN}${NEW_PASSWORD}${NC}"
-  echo "  (Please change it after signing in to VpsDeck!)"
+  echo "  (Please change it after signing in to StackyDeck!)"
   echo ""
   exit 0
 fi
 
-# 5. Check whether ports 80/443 are already occupied (excluding vpsdeck-nginx)
+# 5. Check whether ports 80/443 are already occupied (excluding stackydeck-nginx)
 if command -v ss >/dev/null 2>&1; then
   for port in 80 443; do
-    if ss -tlnH "sport = :$port" 2>/dev/null | grep -q . && ! $DOCKER_CMD ps --format '{{.Names}}' | grep -q '^vpsdeck-nginx$'; then
-      warn "Port $port appears to be already in use on this server. Stop any conflicting service (e.g. host nginx/apache) if vpsdeck-nginx fails to start."
+    if ss -tlnH "sport = :$port" 2>/dev/null | grep -q . && ! $DOCKER_CMD ps --format '{{.Names}}' | grep -q '^stackydeck-nginx$'; then
+      warn "Port $port appears to be already in use on this server. Stop any conflicting service (e.g. host nginx/apache) if stackydeck-nginx fails to start."
     fi
   done
 fi
@@ -284,12 +284,12 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   [ ! -f ".env" ] && cp .env.example .env
 
   EXISTING_TZ="$(grep '^TZ=' .env 2>/dev/null | cut -d= -f2- || true)"
-  EXISTING_STACKS_DIR="$(grep '^VPSDECK_STACKS_DIR=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_STACKS_DIR="$(grep '^STACKYDECK_STACKS_DIR=' .env 2>/dev/null | cut -d= -f2- || true)"
   EXISTING_PUID="$(grep '^PUID=' .env 2>/dev/null | cut -d= -f2- || true)"
   EXISTING_PGID="$(grep '^PGID=' .env 2>/dev/null | cut -d= -f2- || true)"
-  EXISTING_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
-  EXISTING_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
-  EXISTING_PASSWORD="$(grep '^VPSDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_DOMAIN="$(grep '^STACKYDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_EMAIL="$(grep '^STACKYDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
+  EXISTING_PASSWORD="$(grep '^STACKYDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
 
   DETECTED_TZ=""
   if [ -f /etc/timezone ]; then
@@ -308,11 +308,11 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   fi
 
   TZ_VAL="${TZ:-${EXISTING_TZ:-${DETECTED_TZ:-UTC}}}"
-  STACKS_DIR_VAL="${VPSDECK_STACKS_DIR:-${EXISTING_STACKS_DIR:-$STACKS_DIR}}"
+  STACKS_DIR_VAL="${STACKYDECK_STACKS_DIR:-${EXISTING_STACKS_DIR:-$STACKS_DIR}}"
   PUID_VAL="${PUID:-${EXISTING_PUID:-$HOST_UID}}"
   PGID_VAL="${PGID:-${EXISTING_PGID:-$HOST_GID}}"
   ADMIN_DOMAIN="${EXISTING_DOMAIN:-$DEFAULT_ADMIN_DOMAIN}"
-  ADMIN_EMAIL="${VPSDECK_ADMIN_EMAIL:-$EXISTING_EMAIL}"
+  ADMIN_EMAIL="${STACKYDECK_ADMIN_EMAIL:-$EXISTING_EMAIL}"
   ADMIN_PASSWORD="$EXISTING_PASSWORD"
 
   if [ "$AUTO_YES" = false ]; then
@@ -360,7 +360,7 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   else
     ADMIN_EMAIL="$(echo "${ADMIN_EMAIL:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
     if ! is_valid_email "$ADMIN_EMAIL"; then
-      err "Non-interactive mode (-y): please provide a valid email via VPSDECK_ADMIN_EMAIL=you@example.com ./install.sh -y"
+      err "Non-interactive mode (-y): please provide a valid email via STACKYDECK_ADMIN_EMAIL=you@example.com ./install.sh -y"
       exit 1
     fi
   fi
@@ -380,21 +380,21 @@ if [ ! -f ".env" ] || [ "$RECONFIGURE" = true ]; then
   set_env_var "TZ" "$TZ_VAL"
   set_env_var "PUID" "$PUID_VAL"
   set_env_var "PGID" "$PGID_VAL"
-  set_env_var "VPSDECK_STACKS_DIR" "$STACKS_DIR_VAL"
-  set_env_var "VPSDECK_BIND" "127.0.0.1:3001"
-  set_env_var "VPSDECK_ADMIN_DOMAIN" "$ADMIN_DOMAIN"
-  set_env_var "VPSDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"
-  set_env_var "VPSDECK_ADMIN_PASSWORD" "$ADMIN_PASSWORD"
-  set_env_var "VPSDECK_COOKIE_SECURE" "false"
+  set_env_var "STACKYDECK_STACKS_DIR" "$STACKS_DIR_VAL"
+  set_env_var "STACKYDECK_BIND" "127.0.0.1:3001"
+  set_env_var "STACKYDECK_ADMIN_DOMAIN" "$ADMIN_DOMAIN"
+  set_env_var "STACKYDECK_ADMIN_EMAIL" "$ADMIN_EMAIL"
+  set_env_var "STACKYDECK_ADMIN_PASSWORD" "$ADMIN_PASSWORD"
+  set_env_var "STACKYDECK_COOKIE_SECURE" "false"
   chmod 600 .env
   ok ".env configured (domain: ${ADMIN_DOMAIN}, admin/SSL: ${ADMIN_EMAIL}, local bind: 127.0.0.1:3001)."
 else
-  ADMIN_DOMAIN="$(grep '^VPSDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
-  ADMIN_EMAIL="$(grep '^VPSDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
-  ADMIN_PASSWORD="$(grep '^VPSDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_DOMAIN="$(grep '^STACKYDECK_ADMIN_DOMAIN=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_EMAIL="$(grep '^STACKYDECK_ADMIN_EMAIL=' .env 2>/dev/null | cut -d= -f2- || true)"
+  ADMIN_PASSWORD="$(grep '^STACKYDECK_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
   if [ -z "$ADMIN_PASSWORD" ] && [ -n "$ADMIN_EMAIL" ]; then
     ADMIN_PASSWORD="$(generate_password)"
-    set_env_var "VPSDECK_ADMIN_PASSWORD" "$ADMIN_PASSWORD"
+    set_env_var "STACKYDECK_ADMIN_PASSWORD" "$ADMIN_PASSWORD"
     chmod 600 .env
     GENERATED_PASSWORD=true
   fi
@@ -405,7 +405,7 @@ fi
 deploy_stack
 
 # 8. Wait for local readiness
-info "Waiting for VpsDeck to become ready..."
+info "Waiting for StackyDeck to become ready..."
 READY=false
 for _ in $(seq 1 30); do
   if curl -fsS http://127.0.0.1:3001/api/auth/status >/dev/null 2>&1; then
@@ -426,7 +426,7 @@ if [ "$READY" = true ] && [ -n "${ADMIN_EMAIL:-}" ] && [ -n "${ADMIN_PASSWORD:-}
     if [ "$RECONFIGURE" = true ] && [ "$AUTO_YES" = false ]; then
       read -r -p "Reset existing admin account to ${ADMIN_EMAIL} with the password in .env? [y/N] " RESET_REPLY
       if [[ "${RESET_REPLY:-n}" =~ ^[yYoO]$ ]]; then
-        $DOCKER_CMD compose exec -T vpsdeck /usr/local/bin/vpsdeck reset-admin "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
+        $DOCKER_CMD compose exec -T stackydeck /usr/local/bin/stackydeck reset-admin "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
         if verify_local_login "$ADMIN_EMAIL" "$ADMIN_PASSWORD"; then
           CREDS_VERIFIED=true
           ok "Existing admin account reset and verified!"
@@ -451,11 +451,11 @@ if [ -n "${ADMIN_DOMAIN:-}" ] && [ -n "${ADMIN_EMAIL:-}" ]; then
   done
 
   if [ "$HTTPS_OK" = true ]; then
-    # VpsDeck automatically sets Secure cookies when X-Forwarded-Proto: https is present
+    # StackyDeck automatically sets Secure cookies when X-Forwarded-Proto: https is present
     ok "HTTPS enabled for https://${ADMIN_DOMAIN}!"
   else
     warn "The SSL certificate could not be validated automatically yet."
-    warn "Verify that the DNS A record for '${ADMIN_DOMAIN}' points to ${SERVER_IP}, then click the lock icon in 'Nginx Proxy & SSL' (or inspect: $DOCKER_CMD compose logs vpsdeck)."
+    warn "Verify that the DNS A record for '${ADMIN_DOMAIN}' points to ${SERVER_IP}, then click the lock icon in 'Nginx Proxy & SSL' (or inspect: $DOCKER_CMD compose logs stackydeck)."
   fi
 fi
 
@@ -463,14 +463,14 @@ CURRENT_USER="${SUDO_USER:-$USER}"
 
 echo ""
 if [ "$READY" = true ]; then
-  ok "VpsDeck is running (only ports 22, 80, and 443 are exposed)!"
+  ok "StackyDeck is running (only ports 22, 80, and 443 are exposed)!"
 else
-  warn "Containers started, but the local HTTP health check did not respond yet. Check: $DOCKER_CMD compose logs -f vpsdeck"
+  warn "Containers started, but the local HTTP health check did not respond yet. Check: $DOCKER_CMD compose logs -f stackydeck"
 fi
 
 echo -e "${BOLD}"
 echo "------------------------------------------"
-echo "  VpsDeck Access Details"
+echo "  StackyDeck Access Details"
 echo "------------------------------------------"
 echo -e "${NC}"
 if [ "$HTTPS_OK" = true ]; then
@@ -485,12 +485,12 @@ fi
 if [ -n "${ADMIN_PASSWORD:-}" ]; then
   if [ "$CREDS_VERIFIED" = true ]; then
     echo -e "Initial password      : ${GREEN}${ADMIN_PASSWORD}${NC} (verified)"
-    echo "  (Auto-generated — please change it after signing in to VpsDeck!)"
+    echo "  (Auto-generated — please change it after signing in to StackyDeck!)"
   elif [ "$GENERATED_PASSWORD" = true ]; then
     echo -e "Initial password      : ${GREEN}${ADMIN_PASSWORD}${NC}"
     echo "  (If an older account already exists in DB, run: ./install.sh --reset-password)"
   else
-    echo -e "Initial password      : ${YELLOW}${ADMIN_PASSWORD}${NC} (stored in .env; ignored if already changed in VpsDeck)"
+    echo -e "Initial password      : ${YELLOW}${ADMIN_PASSWORD}${NC} (stored in .env; ignored if already changed in StackyDeck)"
   fi
 fi
 echo ""

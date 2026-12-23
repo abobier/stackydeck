@@ -795,7 +795,7 @@ export default function Dashboard() {
         )}
       </div>
 
-      {/* Protected VpsDeck system containers snapshot */}
+      {/* Protected StackyDeck system containers snapshot */}
       {runningSystem.length > 0 && (
         <div className="rounded-xl border border-amber-500/20 bg-slate-900/60 p-4">
           <h4 className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-amber-300">

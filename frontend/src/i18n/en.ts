@@ -12,7 +12,7 @@ export const en = {
   'common.optional': 'optional',
 
   // Auth & Shell
-  'shell.loading': 'Loading VpsDeck...',
+  'shell.loading': 'Loading StackyDeck...',
   'shell.subtitle': 'Rust • Docker • Nginx',
   'shell.nav.dashboard': 'Dashboard',
   'shell.nav.apps': 'Apps',
@@ -28,7 +28,7 @@ export const en = {
   'shell.auth.password': 'Password',
   'shell.auth.passwordMin': 'Password (min. 8 characters)',
   'shell.auth.signIn': 'Sign in',
-  'shell.auth.initialize': 'Initialize VpsDeck',
+  'shell.auth.initialize': 'Initialize StackyDeck',
   'shell.auth.changePassword': 'Change password',
   'shell.auth.logout': 'Sign out',
   'shell.auth.currentPassword': 'Current password',
@@ -40,12 +40,12 @@ export const en = {
   'shell.auth.showPassword': 'Show password',
   'shell.auth.hidePassword': 'Hide password',
   'shell.auth.defaultPasswordBanner':
-    'You are currently using the auto-generated default password. Please change it to secure access to VpsDeck.',
+    'You are currently using the auto-generated default password. Please change it to secure access to StackyDeck.',
   'shell.lang.switchTo': 'Switch language',
   'shell.update.available': 'Update {version}',
-  'shell.update.banner': 'A new version of VpsDeck ({version}) is available.',
+  'shell.update.banner': 'A new version of StackyDeck ({version}) is available.',
   'shell.update.viewRelease': 'View release',
-  'shell.update.modalTitle': 'VpsDeck Version & Updates',
+  'shell.update.modalTitle': 'StackyDeck Version & Updates',
   'shell.update.currentVersion': 'Current version',
   'shell.update.latestVersion': 'Latest release',
   'shell.update.upToDate': 'You are running the latest version.',
@@ -58,13 +58,13 @@ export const en = {
   'shell.update.applyNow': 'Update now',
   'shell.update.applying': 'Downloading new image and preparing update...',
   'shell.update.restarting':
-    'VpsDeck is restarting with the new version. This page will reload automatically...',
+    'StackyDeck is restarting with the new version. This page will reload automatically...',
   'shell.update.confirmApply':
-    'Update VpsDeck to {version} now? The web interface will restart for a few seconds.',
+    'Update StackyDeck to {version} now? The web interface will restart for a few seconds.',
   'shell.update.applyFailed': 'Automatic update failed',
   'shell.update.orManual': 'Or update manually on your VPS:',
   'shell.update.timeout':
-    'VpsDeck is taking longer than expected to come back. Try refreshing the page.',
+    'StackyDeck is taking longer than expected to come back. Try refreshing the page.',
 
   // Dashboard
   'dashboard.loading': 'Loading...',
@@ -100,7 +100,7 @@ export const en = {
   'dashboard.activeContainers.empty': 'No running containers detected.',
   'dashboard.activeContainers.userTitle': 'Active user containers',
   'dashboard.activeContainers.userEmpty': 'No running user containers detected.',
-  'dashboard.activeContainers.systemTitle': 'VpsDeck system containers (protected)',
+  'dashboard.activeContainers.systemTitle': 'StackyDeck system containers (protected)',
   'dashboard.activeContainers.colContainer': 'Container',
   'dashboard.activeContainers.colStack': 'Stack',
   'dashboard.activeContainers.colCpu': 'CPU',
@@ -109,7 +109,7 @@ export const en = {
   'dashboard.security.title': 'Security & Intrusions',
   'dashboard.security.refresh': 'Refresh security stats',
   'dashboard.security.mountHint':
-    'To display Fail2ban & Firewall (UFW) statistics, run cd /opt/vpsdeck && ./install.sh --update to enable read-only host mounts.',
+    'To display Fail2ban & Firewall (UFW) statistics, run cd /opt/stackydeck && ./install.sh --update to enable read-only host mounts.',
   'dashboard.security.active': 'Active',
   'dashboard.security.inactive': 'Inactive',
   'dashboard.security.f2b.title': 'Fail2ban',
@@ -188,7 +188,7 @@ export const en = {
   'newStack.restartPolicy': 'Restart policy',
   'newStack.image': 'Docker image',
   'newStack.imagePlaceholder': 'e.g. louislam/uptime-kuma:1',
-  'newStack.attachProxyNet': 'Connect to vpsdeck-net (for Nginx Proxy & SSL)',
+  'newStack.attachProxyNet': 'Connect to stackydeck-net (for Nginx Proxy & SSL)',
   'newStack.portsLabel': 'Ports (optional when behind Nginx Proxy)',
   'newStack.addPort': '+ Port',
   'newStack.volumesLabel': 'Volumes',
@@ -243,7 +243,7 @@ export const en = {
   'containers.action.delete': 'Delete',
   'containers.section.user': 'Compose Stacks & User Containers',
   'containers.section.userEmpty': 'No user containers found yet.',
-  'containers.section.system': 'VpsDeck System Containers',
+  'containers.section.system': 'StackyDeck System Containers',
   'containers.section.systemNote':
     'Protected infrastructure containers — modification, stop, restart, terminal, and deletion are disabled.',
   'containers.protected': 'Protected',
@@ -272,14 +272,14 @@ export const en = {
   'proxy.tooltipSsl': 'Issue / Renew Let\'s Encrypt SSL certificate',
   'proxy.tooltipEdit': 'Edit',
   'proxy.tooltipDelete': 'Delete',
-  'proxy.protectedBadge': 'VpsDeck (protected)',
-  'proxy.protectedDelete': 'Default VpsDeck proxy host cannot be deleted (editing is allowed)',
+  'proxy.protectedBadge': 'StackyDeck (protected)',
+  'proxy.protectedDelete': 'Default StackyDeck proxy host cannot be deleted (editing is allowed)',
   'proxy.unproxied.title': 'Containers without a proxy host ({count})',
   'proxy.unproxied.subtitle':
-    'Detected non-VpsDeck containers that are not yet linked to an Nginx reverse proxy host.',
+    'Detected non-StackyDeck containers that are not yet linked to an Nginx reverse proxy host.',
   'proxy.unproxied.dbBadge': 'DB / Backend',
-  'proxy.unproxied.onNet': 'vpsdeck-net',
-  'proxy.unproxied.offNet': 'Not on vpsdeck-net',
+  'proxy.unproxied.onNet': 'stackydeck-net',
+  'proxy.unproxied.offNet': 'Not on stackydeck-net',
   'proxy.unproxied.portHint': 'Port {port}',
   'proxy.unproxied.configure': 'Auto-configure',
   'proxy.assistant.title': 'Proxy & SSL Assistant',
@@ -289,7 +289,7 @@ export const en = {
   'proxy.assistant.targetLabel': 'Target container',
   'proxy.assistant.portLabel': 'Internal port',
   'proxy.assistant.detectedPorts': 'Detected ports:',
-  'proxy.assistant.attachNet': 'Automatically attach container to vpsdeck-net',
+  'proxy.assistant.attachNet': 'Automatically attach container to stackydeck-net',
   'proxy.assistant.websockets': 'Enable WebSockets support',
   'proxy.assistant.issueSsl': 'Automatically issue Let\'s Encrypt SSL certificate',
   'proxy.assistant.sslEmail': 'Let\'s Encrypt email',
@@ -389,7 +389,7 @@ export const en = {
   'settings.users.resetPwd': 'Reset password',
   'settings.users.resetPwdPrompt': 'New password (min. 8 chars)',
   'settings.users.pwdResetDone': 'Password updated for "{username}".',
-  'settings.users.roleAdminHint': 'Full access to everything including users and VpsDeck updates.',
+  'settings.users.roleAdminHint': 'Full access to everything including users and StackyDeck updates.',
   'settings.users.roleUserHint':
     'Access to Dashboard, Applications launcher, and own password in Settings.',
   'settings.dirs.title': 'Directories & Storage Paths',
@@ -402,7 +402,7 @@ export const en = {
     'Contains compose.yaml and per-stack .env files. Must be inside the mounted root volume.',
   'settings.dirs.mountedRoot': 'Mounted root',
   'settings.dirs.notMountedWarning':
-    'Warning: "{dir}" is outside the currently mounted volume ("{root}"). Update VPSDECK_STACKS_DIR in .env and run ./install.sh --reconfigure so VpsDeck can read and edit stack files.',
+    'Warning: "{dir}" is outside the currently mounted volume ("{root}"). Update STACKYDECK_STACKS_DIR in .env and run ./install.sh --reconfigure so StackyDeck can read and edit stack files.',
   'settings.dirs.configsLabel': 'Configs directory (CONFIGS_DIR)',
   'settings.dirs.configsHelp':
     'Exposed as ${CONFIGS_DIR} in Compose files for lightweight app configs (e.g. ${CONFIGS_DIR}/app:/config).',

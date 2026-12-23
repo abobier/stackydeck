@@ -394,7 +394,7 @@ pub async fn list_apps(State(state): State<AppState>) -> Response {
             let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
                 continue;
             };
-            if !stack_dir_regex().is_match(&name) || name.eq_ignore_ascii_case("vpsdeck") {
+            if !stack_dir_regex().is_match(&name) || name.eq_ignore_ascii_case("stackydeck") {
                 continue;
             }
             stack_names.push(name);

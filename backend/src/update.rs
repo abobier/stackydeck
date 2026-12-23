@@ -19,11 +19,11 @@ use std::time::Duration;
 
 const CACHE_TTL_SECS: i64 = 60; // 60s cache (matches GitHub max-age=60; auto checks use ETag / 304)
 const ERROR_CACHE_TTL_SECS: i64 = 60; // 60s cooldown on errors
-const UPDATER_CONTAINER_NAME: &str = "vpsdeck-updater";
-const DEFAULT_IMAGE: &str = "ghcr.io/abobier/vpsdeck:latest";
-const DEFAULT_WORK_DIR: &str = "/opt/vpsdeck";
-const DEFAULT_PROJECT: &str = "vpsdeck";
-const DEFAULT_SERVICE: &str = "vpsdeck";
+const UPDATER_CONTAINER_NAME: &str = "stackydeck-updater";
+const DEFAULT_IMAGE: &str = "ghcr.io/abobier/stackydeck:latest";
+const DEFAULT_WORK_DIR: &str = "/opt/stackydeck";
+const DEFAULT_PROJECT: &str = "stackydeck";
+const DEFAULT_SERVICE: &str = "stackydeck";
 
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static CHECK_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
@@ -35,7 +35,7 @@ fn shared_http_client() -> Result<&'static reqwest::Client, String> {
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(10))
             .pool_max_idle_per_host(0) // Release idle TLS/socket buffers immediately
-            .user_agent("vpsdeck")
+            .user_agent("stackydeck")
             .build()
             .map_err(|e| format!("HTTP client error: {e}"))
     }) {
@@ -204,7 +204,7 @@ pub async fn check_update(
     let mut req = client
         .get(&url)
         .header("Accept", "application/vnd.github+json")
-        .header("User-Agent", format!("vpsdeck/{current}"));
+        .header("User-Agent", format!("stackydeck/{current}"));
     // Bypass ETag on manual refresh (?force=true) so the user always gets a fresh live check
     if !force {
         if let Some(etag) = previous.as_ref().and_then(|p| p.etag.as_deref()) {
@@ -359,7 +359,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
             .into_response();
     };
 
-    let inspect = match docker.inspect_container("vpsdeck", None).await {
+    let inspect = match docker.inspect_container("stackydeck", None).await {
         Ok(i) => i,
         Err(first_err) => match std::env::var("HOSTNAME") {
             Ok(host) if !host.trim().is_empty() => {
@@ -369,7 +369,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
                         return (
                             StatusCode::BAD_GATEWAY,
                             Json(serde_json::json!({
-                                "error": format!("Failed to inspect VpsDeck container: {e}")
+                                "error": format!("Failed to inspect StackyDeck container: {e}")
                             })),
                         )
                             .into_response();
@@ -380,7 +380,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
                 return (
                     StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({
-                        "error": format!("Failed to inspect VpsDeck container: {first_err}")
+                        "error": format!("Failed to inspect StackyDeck container: {first_err}")
                     })),
                 )
                     .into_response();
@@ -420,7 +420,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
-                "error": "Invalid Docker Compose metadata detected on VpsDeck container."
+                "error": "Invalid Docker Compose metadata detected on StackyDeck container."
             })),
         )
             .into_response();
@@ -592,38 +592,38 @@ mod tests {
     #[test]
     fn splits_image_references_safely() {
         assert_eq!(
-            split_image_ref("ghcr.io/abobier/vpsdeck:latest"),
-            ("ghcr.io/abobier/vpsdeck", "latest")
+            split_image_ref("ghcr.io/abobier/stackydeck:latest"),
+            ("ghcr.io/abobier/stackydeck", "latest")
         );
         assert_eq!(
-            split_image_ref("ghcr.io/abobier/vpsdeck:0.2.0"),
-            ("ghcr.io/abobier/vpsdeck", "0.2.0")
+            split_image_ref("ghcr.io/abobier/stackydeck:0.2.0"),
+            ("ghcr.io/abobier/stackydeck", "0.2.0")
         );
         assert_eq!(
-            split_image_ref("ghcr.io/abobier/vpsdeck"),
-            ("ghcr.io/abobier/vpsdeck", "latest")
+            split_image_ref("ghcr.io/abobier/stackydeck"),
+            ("ghcr.io/abobier/stackydeck", "latest")
         );
         assert_eq!(
-            split_image_ref("localhost:5000/org/vpsdeck:1.2"),
-            ("localhost:5000/org/vpsdeck", "1.2")
+            split_image_ref("localhost:5000/org/stackydeck:1.2"),
+            ("localhost:5000/org/stackydeck", "1.2")
         );
         assert_eq!(
-            split_image_ref("localhost:5000/org/vpsdeck"),
-            ("localhost:5000/org/vpsdeck", "latest")
+            split_image_ref("localhost:5000/org/stackydeck"),
+            ("localhost:5000/org/stackydeck", "latest")
         );
     }
 
     #[test]
     fn validates_registry_images_and_params() {
-        assert!(is_pullable_registry_image("ghcr.io/abobier/vpsdeck:latest"));
-        assert!(!is_pullable_registry_image("vpsdeck:local"));
+        assert!(is_pullable_registry_image("ghcr.io/abobier/stackydeck:latest"));
+        assert!(!is_pullable_registry_image("stackydeck:local"));
         assert!(!is_pullable_registry_image(""));
         assert!(!is_pullable_registry_image("ghcr.io/abobier/vps deck:latest"));
 
-        assert!(validate_updater_param("/opt/vpsdeck"));
-        assert!(validate_updater_param("vpsdeck"));
+        assert!(validate_updater_param("/opt/stackydeck"));
+        assert!(validate_updater_param("stackydeck"));
         assert!(!validate_updater_param(""));
-        assert!(!validate_updater_param("/opt/vpsdeck\nrm -rf /"));
+        assert!(!validate_updater_param("/opt/stackydeck\nrm -rf /"));
     }
 
     #[test]

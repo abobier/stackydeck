@@ -293,7 +293,7 @@ mod tests {
               -p 127.0.0.1:3001:3001 \
               -v ./uptime-kuma:/app/data \
               -e TZ=Europe/Brussels \
-              --network vpsdeck-net \
+              --network stackydeck-net \
               louislam/uptime-kuma:1
         "#;
         let res = convert_docker_run(cmd).expect("conversion should succeed");
@@ -302,7 +302,7 @@ mod tests {
         assert!(res.yaml.contains("127.0.0.1:3001:3001"));
         assert!(res.yaml.contains("./uptime-kuma:/app/data"));
         assert!(res.yaml.contains("TZ=Europe/Brussels"));
-        assert!(res.yaml.contains("vpsdeck-net"));
+        assert!(res.yaml.contains("stackydeck-net"));
         assert!(res.warnings.is_empty());
     }
 

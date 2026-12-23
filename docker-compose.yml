@@ -1,7 +1,7 @@
 services:
-  vpsdeck:
-    image: ${VPSDECK_IMAGE:-ghcr.io/abobier/vpsdeck:latest}
-    container_name: vpsdeck
+  stackydeck:
+    image: ${STACKYDECK_IMAGE:-ghcr.io/abobier/stackydeck:latest}
+    container_name: stackydeck
     restart: unless-stopped
     pid: host
     mem_limit: 128m
@@ -11,7 +11,7 @@ services:
         max-size: "5m"
         max-file: "2"
     ports:
-      - "${VPSDECK_BIND:-127.0.0.1:3001}:3001"
+      - "${STACKYDECK_BIND:-127.0.0.1:3001}:3001"
     depends_on:
       - nginx
       - certbot
@@ -19,31 +19,31 @@ services:
       TZ: ${TZ:-UTC}
       PUID: ${PUID:-}
       PGID: ${PGID:-}
-      VPSDECK_STACKS_DIR: ${VPSDECK_STACKS_DIR:-/opt/stacks}
-      VPSDECK_CONFIGS_DIR: ${VPSDECK_CONFIGS_DIR:-/opt/configs}
-      VPSDECK_DATA_ROOT: ${VPSDECK_DATA_ROOT:-/opt/data}
-      VPSDECK_ADMIN_DOMAIN: ${VPSDECK_ADMIN_DOMAIN:-}
-      VPSDECK_ADMIN_EMAIL: ${VPSDECK_ADMIN_EMAIL:-}
-      VPSDECK_ADMIN_PASSWORD: ${VPSDECK_ADMIN_PASSWORD:-}
-      VPSDECK_COOKIE_SECURE: ${VPSDECK_COOKIE_SECURE:-false}
-      VPSDECK_METRICS_INTERVAL: ${VPSDECK_METRICS_INTERVAL:-5}
-      VPSDECK_METRICS_RETENTION_HOURS: ${VPSDECK_METRICS_RETENTION_HOURS:-168}
-      RUST_LOG: ${RUST_LOG:-vpsdeck=info}
+      STACKYDECK_STACKS_DIR: ${STACKYDECK_STACKS_DIR:-/opt/stacks}
+      STACKYDECK_CONFIGS_DIR: ${STACKYDECK_CONFIGS_DIR:-/opt/configs}
+      STACKYDECK_DATA_ROOT: ${STACKYDECK_DATA_ROOT:-/opt/data}
+      STACKYDECK_ADMIN_DOMAIN: ${STACKYDECK_ADMIN_DOMAIN:-}
+      STACKYDECK_ADMIN_EMAIL: ${STACKYDECK_ADMIN_EMAIL:-}
+      STACKYDECK_ADMIN_PASSWORD: ${STACKYDECK_ADMIN_PASSWORD:-}
+      STACKYDECK_COOKIE_SECURE: ${STACKYDECK_COOKIE_SECURE:-false}
+      STACKYDECK_METRICS_INTERVAL: ${STACKYDECK_METRICS_INTERVAL:-5}
+      STACKYDECK_METRICS_RETENTION_HOURS: ${STACKYDECK_METRICS_RETENTION_HOURS:-168}
+      RUST_LOG: ${RUST_LOG:-stackydeck=info}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ${VPSDECK_STACKS_DIR:-/opt/stacks}:${VPSDECK_STACKS_DIR:-/opt/stacks}
+      - ${STACKYDECK_STACKS_DIR:-/opt/stacks}:${STACKYDECK_STACKS_DIR:-/opt/stacks}
       - /var/log:/host/var/log:ro
       - /var/lib/fail2ban:/host/var/lib/fail2ban:ro
       - /etc/ufw:/host/etc/ufw:ro
-      - vpsdeck_data:/data
+      - stackydeck_data:/data
       - nginx_conf:/etc/nginx/conf.d
       - certbot_conf:/etc/letsencrypt:ro
     networks:
-      - vpsdeck-net
+      - stackydeck-net
 
   nginx:
     image: nginx:1.27-alpine
-    container_name: vpsdeck-nginx
+    container_name: stackydeck-nginx
     restart: unless-stopped
     mem_limit: 64m
     logging:
@@ -66,11 +66,11 @@ services:
     command: >
       /bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g "daemon off;"'
     networks:
-      - vpsdeck-net
+      - stackydeck-net
 
   certbot:
     image: certbot/certbot:latest
-    container_name: vpsdeck-certbot
+    container_name: stackydeck-certbot
     restart: unless-stopped
     mem_limit: 128m
     logging:
@@ -86,15 +86,15 @@ services:
     entrypoint: >
       /bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done'
     networks:
-      - vpsdeck-net
+      - stackydeck-net
 
 volumes:
-  vpsdeck_data:
+  stackydeck_data:
   nginx_conf:
   certbot_www:
   certbot_conf:
 
 networks:
-  vpsdeck-net:
-    name: vpsdeck-net
+  stackydeck-net:
+    name: stackydeck-net
     driver: bridge

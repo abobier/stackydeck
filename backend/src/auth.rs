@@ -15,7 +15,7 @@ use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation}
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
-const COOKIE_NAME: &str = "vpsdeck_token";
+const COOKIE_NAME: &str = "stackydeck_token";
 const TOKEN_TTL_SECS: i64 = 60 * 60 * 24 * 7; // 7 days
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -251,12 +251,12 @@ pub fn bootstrap_admin_user(state: &AppState) {
 
     let username = email.trim().to_lowercase();
     if username.len() < 3 || username.len() > 128 {
-        tracing::warn!("Invalid VPSDECK_ADMIN_EMAIL ignored for default admin account creation.");
+        tracing::warn!("Invalid STACKYDECK_ADMIN_EMAIL ignored for default admin account creation.");
         return;
     }
     if password.len() < 8 {
         tracing::warn!(
-            "VPSDECK_ADMIN_PASSWORD too short (< 8 characters) ignored for default admin account creation."
+            "STACKYDECK_ADMIN_PASSWORD too short (< 8 characters) ignored for default admin account creation."
         );
         return;
     }
@@ -264,7 +264,7 @@ pub fn bootstrap_admin_user(state: &AppState) {
     let hash = match hash_password(password) {
         Ok(h) => h,
         Err(e) => {
-            tracing::warn!("Failed to hash VPSDECK_ADMIN_PASSWORD: {e}");
+            tracing::warn!("Failed to hash STACKYDECK_ADMIN_PASSWORD: {e}");
             return;
         }
     };
@@ -353,7 +353,7 @@ pub async fn setup(
         Ok(true) => {
             return (
                 StatusCode::FORBIDDEN,
-                Json(serde_json::json!({ "error": "VpsDeck is already initialized." })),
+                Json(serde_json::json!({ "error": "StackyDeck is already initialized." })),
             )
                 .into_response();
         }
@@ -1025,7 +1025,7 @@ mod tests {
             nginx_container: "nginx".to_string(),
             certbot_container: "certbot".to_string(),
             app_version: "0.1.0".to_string(),
-            github_repo: "abobier/vpsdeck".to_string(),
+            github_repo: "abobier/stackydeck".to_string(),
             admin_domain: None,
             admin_email: email.map(|s| s.to_string()),
             admin_password: password.map(|s| s.to_string()),

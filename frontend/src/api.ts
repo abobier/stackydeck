@@ -1,6 +1,6 @@
 import type { Locale } from './i18n';
 
-export const AUTH_REQUIRED_EVENT = 'vpsdeck:auth-required';
+export const AUTH_REQUIRED_EVENT = 'stackydeck:auth-required';
 
 export async function apiRequest<T>(
   path: string,

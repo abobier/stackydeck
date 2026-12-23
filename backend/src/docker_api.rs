@@ -96,11 +96,11 @@ pub fn is_system_container(
     config: &crate::config::Config,
 ) -> bool {
     let clean = name.trim_start_matches('/');
-    clean == "vpsdeck"
-        || clean == "vpsdeck-updater"
+    clean == "stackydeck"
+        || clean == "stackydeck-updater"
         || clean == config.nginx_container
         || clean == config.certbot_container
-        || stack == Some("vpsdeck")
+        || stack == Some("stackydeck")
 }
 
 async fn check_not_system_container(
@@ -122,7 +122,7 @@ async fn check_not_system_container(
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({
                     "error": format!(
-                        "Container '{clean}' is a protected VpsDeck system container and cannot be modified, stopped, or deleted."
+                        "Container '{clean}' is a protected StackyDeck system container and cannot be modified, stopped, or deleted."
                     )
                 })),
             )
@@ -473,7 +473,7 @@ async fn handle_exec_ws(mut socket: WebSocket, state: AppState, id: String, shel
     {
         let _ = socket
             .send(Message::Text(
-                "\r\n[Protected VpsDeck system container: interactive terminal disabled]\r\n"
+                "\r\n[Protected StackyDeck system container: interactive terminal disabled]\r\n"
                     .into(),
             ))
             .await;
@@ -661,10 +661,10 @@ mod tests {
             data_root_dir: PathBuf::from("/tmp"),
             nginx_conf_dir: PathBuf::from("/tmp"),
             letsencrypt_dir: PathBuf::from("/tmp"),
-            nginx_container: "vpsdeck-nginx".to_string(),
-            certbot_container: "vpsdeck-certbot".to_string(),
+            nginx_container: "stackydeck-nginx".to_string(),
+            certbot_container: "stackydeck-certbot".to_string(),
             app_version: "0.2.0".to_string(),
-            github_repo: "abobier/vpsdeck".to_string(),
+            github_repo: "abobier/stackydeck".to_string(),
             admin_domain: None,
             admin_email: None,
             admin_password: None,
@@ -678,11 +678,11 @@ mod tests {
     #[test]
     fn detects_protected_system_containers() {
         let cfg = test_config();
-        assert!(is_system_container("vpsdeck", None, &cfg));
-        assert!(is_system_container("/vpsdeck-nginx", None, &cfg));
-        assert!(is_system_container("vpsdeck-certbot", None, &cfg));
-        assert!(is_system_container("vpsdeck-updater", None, &cfg));
-        assert!(is_system_container("custom-helper", Some("vpsdeck"), &cfg));
+        assert!(is_system_container("stackydeck", None, &cfg));
+        assert!(is_system_container("/stackydeck-nginx", None, &cfg));
+        assert!(is_system_container("stackydeck-certbot", None, &cfg));
+        assert!(is_system_container("stackydeck-updater", None, &cfg));
+        assert!(is_system_container("custom-helper", Some("stackydeck"), &cfg));
         assert!(!is_system_container("uptime-kuma", Some("monitoring"), &cfg));
         assert!(!is_system_container("my-app", None, &cfg));
     }

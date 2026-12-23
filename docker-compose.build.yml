@@ -1,5 +1,5 @@
-# Override to build the Docker image locally instead of pulling ghcr.io/abobier/vpsdeck:latest
+# Override to build the Docker image locally instead of pulling ghcr.io/abobier/stackydeck:latest
 # Usage: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 services:
-  vpsdeck:
+  stackydeck:
     build: .

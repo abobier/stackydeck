@@ -14,7 +14,7 @@ export const fr: Record<TranslationKey, string> = {
   'common.optional': 'optionnel',
 
   // Auth & Shell
-  'shell.loading': 'Chargement de VpsDeck...',
+  'shell.loading': 'Chargement de StackyDeck...',
   'shell.subtitle': 'Rust • Docker • Nginx',
   'shell.nav.dashboard': 'Dashboard',
   'shell.nav.apps': 'Apps',
@@ -30,7 +30,7 @@ export const fr: Record<TranslationKey, string> = {
   'shell.auth.password': 'Mot de passe',
   'shell.auth.passwordMin': 'Mot de passe (min. 8 caractères)',
   'shell.auth.signIn': 'Se connecter',
-  'shell.auth.initialize': 'Initialiser VpsDeck',
+  'shell.auth.initialize': 'Initialiser StackyDeck',
   'shell.auth.changePassword': 'Changer de mot de passe',
   'shell.auth.logout': 'Déconnexion',
   'shell.auth.currentPassword': 'Mot de passe actuel',
@@ -42,12 +42,12 @@ export const fr: Record<TranslationKey, string> = {
   'shell.auth.showPassword': 'Afficher le mot de passe',
   'shell.auth.hidePassword': 'Masquer le mot de passe',
   'shell.auth.defaultPasswordBanner':
-    "Vous utilisez actuellement le mot de passe généré par défaut. Pensez à le modifier pour sécuriser l'accès à VpsDeck.",
+    "Vous utilisez actuellement le mot de passe généré par défaut. Pensez à le modifier pour sécuriser l'accès à StackyDeck.",
   'shell.lang.switchTo': 'Changer de langue',
   'shell.update.available': 'MàJ {version}',
-  'shell.update.banner': 'Une nouvelle version de VpsDeck ({version}) est disponible.',
+  'shell.update.banner': 'Une nouvelle version de StackyDeck ({version}) est disponible.',
   'shell.update.viewRelease': 'Voir la release',
-  'shell.update.modalTitle': 'Version & Mises à jour VpsDeck',
+  'shell.update.modalTitle': 'Version & Mises à jour StackyDeck',
   'shell.update.currentVersion': 'Version actuelle',
   'shell.update.latestVersion': 'Dernière release',
   'shell.update.upToDate': 'Vous utilisez déjà la dernière version.',
@@ -61,13 +61,13 @@ export const fr: Record<TranslationKey, string> = {
   'shell.update.applying':
     'Téléchargement de la nouvelle image et préparation de la mise à jour...',
   'shell.update.restarting':
-    'VpsDeck redémarre avec la nouvelle version. La page va se recharger automatiquement...',
+    'StackyDeck redémarre avec la nouvelle version. La page va se recharger automatiquement...',
   'shell.update.confirmApply':
-    "Mettre à jour VpsDeck vers {version} maintenant ? L'interface web va redémarrer quelques secondes.",
+    "Mettre à jour StackyDeck vers {version} maintenant ? L'interface web va redémarrer quelques secondes.",
   'shell.update.applyFailed': 'La mise à jour automatique a échoué',
   'shell.update.orManual': 'Ou mettre à jour manuellement sur votre VPS :',
   'shell.update.timeout':
-    "VpsDeck met plus de temps que prévu à redémarrer. Essayez d'actualiser la page.",
+    "StackyDeck met plus de temps que prévu à redémarrer. Essayez d'actualiser la page.",
 
   // Dashboard
   'dashboard.loading': 'Chargement...',
@@ -103,7 +103,7 @@ export const fr: Record<TranslationKey, string> = {
   'dashboard.activeContainers.empty': 'Aucun conteneur actif détecté.',
   'dashboard.activeContainers.userTitle': 'Conteneurs utilisateur actifs',
   'dashboard.activeContainers.userEmpty': 'Aucun conteneur utilisateur actif détecté.',
-  'dashboard.activeContainers.systemTitle': 'Conteneurs système VpsDeck (protégés)',
+  'dashboard.activeContainers.systemTitle': 'Conteneurs système StackyDeck (protégés)',
   'dashboard.activeContainers.colContainer': 'Conteneur',
   'dashboard.activeContainers.colStack': 'Stack',
   'dashboard.activeContainers.colCpu': 'CPU',
@@ -112,7 +112,7 @@ export const fr: Record<TranslationKey, string> = {
   'dashboard.security.title': 'Sécurité & Intrusions',
   'dashboard.security.refresh': 'Actualiser les stats sécurité',
   'dashboard.security.mountHint':
-    'Pour afficher les statistiques Fail2ban & Firewall (UFW), lancez cd /opt/vpsdeck && ./install.sh --update afin d’activer les montages hôte en lecture seule.',
+    'Pour afficher les statistiques Fail2ban & Firewall (UFW), lancez cd /opt/stackydeck && ./install.sh --update afin d’activer les montages hôte en lecture seule.',
   'dashboard.security.active': 'Actif',
   'dashboard.security.inactive': 'Inactif',
   'dashboard.security.f2b.title': 'Fail2ban',
@@ -191,7 +191,7 @@ export const fr: Record<TranslationKey, string> = {
   'newStack.restartPolicy': 'Redémarrage',
   'newStack.image': 'Image Docker',
   'newStack.imagePlaceholder': 'ex: louislam/uptime-kuma:1',
-  'newStack.attachProxyNet': 'Connecter au réseau vpsdeck-net (pour Nginx Proxy & SSL)',
+  'newStack.attachProxyNet': 'Connecter au réseau stackydeck-net (pour Nginx Proxy & SSL)',
   'newStack.portsLabel': 'Ports (optionnel si derrière Nginx Proxy)',
   'newStack.addPort': '+ Port',
   'newStack.volumesLabel': 'Volumes',
@@ -246,7 +246,7 @@ export const fr: Record<TranslationKey, string> = {
   'containers.action.delete': 'Supprimer',
   'containers.section.user': 'Stacks Compose & Conteneurs utilisateur',
   'containers.section.userEmpty': 'Aucun conteneur utilisateur pour le moment.',
-  'containers.section.system': 'Conteneurs système VpsDeck',
+  'containers.section.system': 'Conteneurs système StackyDeck',
   'containers.section.systemNote':
     "Conteneurs d'infrastructure protégés — modification, arrêt, redémarrage, terminal et suppression désactivés.",
   'containers.protected': 'Protégé',
@@ -276,15 +276,15 @@ export const fr: Record<TranslationKey, string> = {
   'proxy.tooltipSsl': "Obtenir / Renouveler certificat SSL Let's Encrypt",
   'proxy.tooltipEdit': 'Modifier',
   'proxy.tooltipDelete': 'Supprimer',
-  'proxy.protectedBadge': 'VpsDeck (protégé)',
+  'proxy.protectedBadge': 'StackyDeck (protégé)',
   'proxy.protectedDelete':
-    "L'hôte proxy VpsDeck par défaut ne peut pas être supprimé (modification autorisée)",
+    "L'hôte proxy StackyDeck par défaut ne peut pas être supprimé (modification autorisée)",
   'proxy.unproxied.title': 'Conteneurs sans hôte proxy ({count})',
   'proxy.unproxied.subtitle':
-    "Conteneurs hors VpsDeck détectés qui ne sont pas encore liés à un reverse proxy Nginx.",
+    "Conteneurs hors StackyDeck détectés qui ne sont pas encore liés à un reverse proxy Nginx.",
   'proxy.unproxied.dbBadge': 'BDD / Backend',
-  'proxy.unproxied.onNet': 'vpsdeck-net',
-  'proxy.unproxied.offNet': 'Hors vpsdeck-net',
+  'proxy.unproxied.onNet': 'stackydeck-net',
+  'proxy.unproxied.offNet': 'Hors stackydeck-net',
   'proxy.unproxied.portHint': 'Port {port}',
   'proxy.unproxied.configure': 'Assistant proxy',
   'proxy.assistant.title': 'Assistant Proxy & SSL',
@@ -294,7 +294,7 @@ export const fr: Record<TranslationKey, string> = {
   'proxy.assistant.targetLabel': 'Conteneur cible',
   'proxy.assistant.portLabel': 'Port interne',
   'proxy.assistant.detectedPorts': 'Ports détectés :',
-  'proxy.assistant.attachNet': 'Connecter automatiquement le conteneur au réseau vpsdeck-net',
+  'proxy.assistant.attachNet': 'Connecter automatiquement le conteneur au réseau stackydeck-net',
   'proxy.assistant.websockets': 'Activer le support WebSockets',
   'proxy.assistant.issueSsl': "Générer automatiquement le certificat SSL Let's Encrypt",
   'proxy.assistant.sslEmail': "Email Let's Encrypt",
@@ -409,7 +409,7 @@ export const fr: Record<TranslationKey, string> = {
     'Contient les fichiers compose.yaml et .env des stacks. Doit être dans le volume monté.',
   'settings.dirs.mountedRoot': 'Racine montée',
   'settings.dirs.notMountedWarning':
-    'Attention : « {dir} » est en dehors du volume actuellement monté (« {root} »). Mettez à jour VPSDECK_STACKS_DIR dans .env et lancez ./install.sh --reconfigure pour que VpsDeck puisse lire et éditer les stacks.',
+    'Attention : « {dir} » est en dehors du volume actuellement monté (« {root} »). Mettez à jour STACKYDECK_STACKS_DIR dans .env et lancez ./install.sh --reconfigure pour que StackyDeck puisse lire et éditer les stacks.',
   'settings.dirs.configsLabel': 'Dossier des configs (CONFIGS_DIR)',
   'settings.dirs.configsHelp':
     'Exposé via ${CONFIGS_DIR} dans les fichiers Compose pour les configs légères (ex. ${CONFIGS_DIR}/app:/config).',

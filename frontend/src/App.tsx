@@ -119,7 +119,7 @@ export default function App() {
   );
   const [updateError, setUpdateError] = useState<string | null>(null);
 
-  const UPDATE_CMD = 'cd /opt/vpsdeck && ./install.sh --update';
+  const UPDATE_CMD = 'cd /opt/stackydeck && ./install.sh --update';
   const isUpdating = updatePhase === 'applying' || updatePhase === 'restarting';
 
   const checkUpdate = async (force = false) => {
@@ -341,9 +341,9 @@ export default function App() {
         >
           <div className="mb-6 flex items-start justify-between gap-3">
             <div className="flex items-center gap-3">
-              <img src="/favicon.svg" alt="VpsDeck" className="h-10 w-10 rounded-xl shadow-lg" />
+              <img src="/favicon.svg" alt="StackyDeck" className="h-10 w-10 rounded-xl shadow-lg" />
               <div>
-                <h1 className="text-lg font-bold text-white">VpsDeck</h1>
+                <h1 className="text-lg font-bold text-white">StackyDeck</h1>
                 <p className="text-xs text-slate-400">
                   {auth.initialized
                     ? t('shell.auth.loginSubtitle')
@@ -419,9 +419,9 @@ export default function App() {
       <aside className="sticky top-0 z-30 flex w-full shrink-0 flex-col border-b border-slate-800 bg-slate-900/95 backdrop-blur-md md:static md:h-screen md:w-56 md:border-b-0 md:border-r md:bg-slate-900/60 md:backdrop-blur-none lg:w-60">
         <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-3.5 py-2.5 md:px-5 md:py-4">
           <div className="flex items-center gap-2.5">
-            <img src="/favicon.svg" alt="VpsDeck" className="h-8 w-8 rounded-lg" />
+            <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 rounded-lg" />
             <div>
-              <div className="text-sm font-bold text-white">VpsDeck</div>
+              <div className="text-sm font-bold text-white">StackyDeck</div>
               <div className="text-[11px] text-slate-400">{t('shell.subtitle')}</div>
             </div>
           </div>

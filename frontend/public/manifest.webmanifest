@@ -1,6 +1,6 @@
 {
-  "name": "VpsDeck",
-  "short_name": "VpsDeck",
+  "name": "StackyDeck",
+  "short_name": "StackyDeck",
   "description": "All-in-one lightweight VPS manager (Docker Compose, Nginx Proxy & SSL, Server Dashboard)",
   "start_url": "/",
   "display": "standalone",

@@ -1,6 +1,9 @@
 # Changelog
 
-All notable changes to VpsDeck are documented in this file.
+All notable changes to StackyDeck are documented in this file.
+
+## [v0.4.3]
+- **Full rename from VpsDeck to StackyDeck**: renames the project, Rust binary (`stackydeck`), containers (`stackydeck`, `stackydeck-nginx`, `stackydeck-certbot`, `stackydeck-updater`), Docker network (`stackydeck-net`), data volume (`stackydeck_data`), database (`stackydeck.db`), environment variables (`STACKYDECK_*`), default install path (`/opt/stackydeck`), GHCR image (`ghcr.io/abobier/stackydeck`), frontend branding, docs, and GitHub repository (`abobier/stackydeck`).
 
 ## [v0.4.2]
 - **Immutable `superadmin` role**: assigns the `superadmin` (Super Administrator) role to the account created during installation, initial setup, or CLI reset (and automatically promotes the initial admin account on existing SQLite databases via an idempotent migration). The `superadmin` account cannot be deleted, cannot have its role changed, cannot be created/assigned via the API, and cannot have its password modified by regular `admin` accounts. Displayed with a locked purple **Super Administrator** badge in Settings and sidebar.

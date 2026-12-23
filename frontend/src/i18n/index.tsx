@@ -4,7 +4,7 @@ import { fr } from './fr';
 
 export type Locale = 'en' | 'fr';
 
-const STORAGE_KEY = 'vpsdeck_locale';
+const STORAGE_KEY = 'stackydeck_locale';
 
 const DICTIONARIES: Record<Locale, Record<TranslationKey, string>> = {
   en,

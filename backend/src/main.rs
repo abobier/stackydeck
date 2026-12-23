@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "vpsdeck=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "stackydeck=info,tower_http=info".into()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -214,7 +214,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .layer(TraceLayer::new_for_http());
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen_addr).await?;
-    tracing::info!("VpsDeck listening on http://{}", cfg.listen_addr);
+    tracing::info!("StackyDeck listening on http://{}", cfg.listen_addr);
     axum::serve(listener, app).await?;
 
     Ok(())

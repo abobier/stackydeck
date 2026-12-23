@@ -94,7 +94,7 @@ fn validate_stack_name(name: &str) -> Result<(), Response> {
 }
 
 fn is_system_stack(name: &str) -> bool {
-    name.eq_ignore_ascii_case("vpsdeck")
+    name.eq_ignore_ascii_case("stackydeck")
 }
 
 fn check_not_system_stack(name: &str) -> Result<(), Response> {
@@ -102,7 +102,7 @@ fn check_not_system_stack(name: &str) -> Result<(), Response> {
         return Err((
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({
-                "error": "Stack 'vpsdeck' is a protected system stack and cannot be modified, stopped, or deleted."
+                "error": "Stack 'stackydeck' is a protected system stack and cannot be modified, stopped, or deleted."
             })),
         )
             .into_response());
@@ -129,10 +129,10 @@ fn extract_default_proxy_target(compose_yaml: &str, stack_name: &str) -> (String
         match svc.get("networks") {
             Some(serde_yaml::Value::Sequence(seq)) => seq
                 .iter()
-                .any(|v| v.as_str() == Some("vpsdeck-net")),
+                .any(|v| v.as_str() == Some("stackydeck-net")),
             Some(serde_yaml::Value::Mapping(map)) => map
                 .keys()
-                .any(|k| k.as_str() == Some("vpsdeck-net")),
+                .any(|k| k.as_str() == Some("stackydeck-net")),
             _ => false,
         }
     };
@@ -773,8 +773,8 @@ mod tests {
 
     #[test]
     fn identifies_protected_system_stack() {
-        assert!(is_system_stack("vpsdeck"));
-        assert!(is_system_stack("VpsDeck"));
+        assert!(is_system_stack("stackydeck"));
+        assert!(is_system_stack("StackyDeck"));
         assert!(!is_system_stack("my-app"));
     }
 
@@ -791,7 +791,7 @@ services:
       - "127.0.0.1:3005:3001"
     networks:
       - default
-      - vpsdeck-net
+      - stackydeck-net
 "#;
         assert_eq!(
             extract_default_proxy_target(yaml, "monitoring"),

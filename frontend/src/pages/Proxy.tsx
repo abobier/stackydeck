@@ -324,7 +324,7 @@ export default function Proxy({
     setAssistantTarget(c);
     setAssistantDomain(suggestContainerDomain(c, containers, baseDomain));
     setAssistantPort(String(recommended));
-    setAssistantAttachNet(!c.networks.includes('vpsdeck-net'));
+    setAssistantAttachNet(!c.networks.includes('stackydeck-net'));
     setAssistantWebsockets(true);
     setAssistantSslEmail(defaultEmail || '');
     setAssistantIssueSsl(Boolean(defaultEmail));
@@ -425,7 +425,7 @@ export default function Proxy({
           <h2 className="text-lg font-semibold text-white">{t('proxy.title')}</h2>
           <p className="text-xs text-slate-400">
             {t('proxy.subtitlePrefix')}{' '}
-            <code className="text-sky-400">vpsdeck-net</code> {t('proxy.subtitleSuffix')}
+            <code className="text-sky-400">stackydeck-net</code> {t('proxy.subtitleSuffix')}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -496,7 +496,7 @@ export default function Proxy({
             <div className="divide-y divide-slate-800/70 border-t border-amber-500/20">
               {unproxiedContainers.map((c) => {
                 const running = c.state === 'running';
-                const onProxyNet = c.networks.includes('vpsdeck-net');
+                const onProxyNet = c.networks.includes('stackydeck-net');
                 const isDb = isLikelyDatabaseContainer(c);
                 const { recommended } = detectContainerPorts(c);
                 return (
@@ -846,7 +846,7 @@ export default function Proxy({
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
                   />
                   <datalist id="docker-containers-list">
-                    <option value="vpsdeck" />
+                    <option value="stackydeck" />
                     <option value="host.docker.internal" />
                     {containers.map((c) => (
                       <option key={c.id} value={c.name} />

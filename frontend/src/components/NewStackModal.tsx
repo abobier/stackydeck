@@ -59,10 +59,10 @@ const DEFAULT_YAML = `services:
     image: nginx:alpine
     restart: unless-stopped
     networks:
-      - vpsdeck-net
+      - stackydeck-net
 
 networks:
-  vpsdeck-net:
+  stackydeck-net:
     external: true
 `;
 
@@ -301,14 +301,14 @@ function generateComposeYaml(services: WizardService[], stackName: string): stri
       usesProxyNet = true;
       lines.push('    networks:');
       lines.push('      - default');
-      lines.push('      - vpsdeck-net');
+      lines.push('      - stackydeck-net');
     }
   }
 
   if (usesProxyNet) {
     lines.push('');
     lines.push('networks:');
-    lines.push('  vpsdeck-net:');
+    lines.push('  stackydeck-net:');
     lines.push('    external: true');
   }
 
@@ -454,7 +454,7 @@ function extractComposePortOptions(yamlText: string): DetectedPortOption[] {
     // Inside a service section (ports / expose / networks)
     if (currentSection && indent > sectionIndent) {
       if (currentSection === 'networks') {
-        if (/(?:^-\s*['"]?vpsdeck-net['"]?\s*$|^['"]?vpsdeck-net['"]?\s*:)/.test(trimmed)) {
+        if (/(?:^-\s*['"]?stackydeck-net['"]?\s*$|^['"]?stackydeck-net['"]?\s*:)/.test(trimmed)) {
           currentSvc.onProxyNet = true;
         }
         continue;
@@ -519,7 +519,7 @@ function extractComposePortOptions(yamlText: string): DetectedPortOption[] {
     }
     if (/^networks\s*:\s*(.*)$/.test(trimmed)) {
       const rest = trimmed.replace(/^networks\s*:\s*/, '');
-      if (rest.includes('vpsdeck-net')) {
+      if (rest.includes('stackydeck-net')) {
         currentSvc.onProxyNet = true;
       } else if (!rest) {
         currentSection = 'networks';
@@ -1378,7 +1378,7 @@ export default function NewStackModal({
                 onChange={(e) => setDockerRunInput(e.target.value)}
                 spellCheck={false}
                 rows={9}
-                placeholder={`docker run -d \\\n  --name uptime-kuma \\\n  --restart unless-stopped \\\n  -v ./data:/app/data \\\n  -e TZ=UTC \\\n  --network vpsdeck-net \\\n  louislam/uptime-kuma:1`}
+                placeholder={`docker run -d \\\n  --name uptime-kuma \\\n  --restart unless-stopped \\\n  -v ./data:/app/data \\\n  -e TZ=UTC \\\n  --network stackydeck-net \\\n  louislam/uptime-kuma:1`}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100 focus:border-amber-500 focus:outline-none"
               />
               <div className="flex justify-end">

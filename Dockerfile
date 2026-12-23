@@ -24,18 +24,18 @@ RUN apk add --no-cache ca-certificates tzdata
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
 RUN /usr/local/bin/docker-compose version
 
-COPY --from=backend-builder /app/backend/target/release/vpsdeck /usr/local/bin/vpsdeck
+COPY --from=backend-builder /app/backend/target/release/stackydeck /usr/local/bin/stackydeck
 
-ARG VPSDECK_VERSION=""
-ENV VPSDECK_VERSION=${VPSDECK_VERSION}
-ENV VPSDECK_LISTEN=0.0.0.0:3001
-ENV VPSDECK_DATA_DIR=/data
-ENV VPSDECK_STACKS_DIR=/opt/stacks
-ENV VPSDECK_NGINX_CONF_DIR=/etc/nginx/conf.d
-ENV VPSDECK_LETSENCRYPT_DIR=/etc/letsencrypt
-ENV VPSDECK_NGINX_CONTAINER=vpsdeck-nginx
-ENV VPSDECK_CERTBOT_CONTAINER=vpsdeck-certbot
+ARG STACKYDECK_VERSION=""
+ENV STACKYDECK_VERSION=${STACKYDECK_VERSION}
+ENV STACKYDECK_LISTEN=0.0.0.0:3001
+ENV STACKYDECK_DATA_DIR=/data
+ENV STACKYDECK_STACKS_DIR=/opt/stacks
+ENV STACKYDECK_NGINX_CONF_DIR=/etc/nginx/conf.d
+ENV STACKYDECK_LETSENCRYPT_DIR=/etc/letsencrypt
+ENV STACKYDECK_NGINX_CONTAINER=stackydeck-nginx
+ENV STACKYDECK_CERTBOT_CONTAINER=stackydeck-certbot
 
 EXPOSE 3001
 
-CMD ["/usr/local/bin/vpsdeck"]
+CMD ["/usr/local/bin/stackydeck"]
