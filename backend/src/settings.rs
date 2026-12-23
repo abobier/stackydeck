@@ -207,6 +207,24 @@ pub fn effective_retention_hours(state: &AppState) -> i64 {
         .unwrap_or(state.config.metrics_retention_hours)
 }
 
+pub fn resolve_storage_mode(db: &DbPool) -> String {
+    match read_setting(db, "storage_mode").as_deref() {
+        Some("unified") => "unified".to_string(),
+        Some("separate") => "separate".to_string(),
+        _ => {
+            if read_setting(db, "configs_dir").is_some() || read_setting(db, "data_dir").is_some() {
+                "separate".to_string()
+            } else {
+                "unified".to_string()
+            }
+        }
+    }
+}
+
+pub fn effective_storage_mode(state: &AppState) -> String {
+    resolve_storage_mode(&state.db)
+}
+
 pub fn effective_stacks_dir(state: &AppState) -> PathBuf {
     read_setting(&state.db, "stacks_dir")
         .and_then(|s| normalize_abs_path(&s).ok())
@@ -279,13 +297,14 @@ pub struct DetectedEnvDefaults {
     pub uid: u32,
     pub gid: u32,
     pub stacks_dir: String,
-    pub configs_dir: String,
-    pub data_dir: String,
+    pub configs_dir: Option<String>,
+    pub data_dir: Option<String>,
     pub base_domain: Option<String>,
 }
 
 pub fn detect_env_defaults(state: &AppState) -> DetectedEnvDefaults {
     let (uid, gid) = detect_uid_gid(&state.config.stacks_dir);
+    let is_separate = effective_storage_mode(state) == "separate";
     DetectedEnvDefaults {
         tz: detect_tz(),
         puid: uid,
@@ -293,8 +312,9 @@ pub fn detect_env_defaults(state: &AppState) -> DetectedEnvDefaults {
         uid,
         gid,
         stacks_dir: effective_stacks_dir(state).to_string_lossy().to_string(),
-        configs_dir: effective_configs_dir(state).to_string_lossy().to_string(),
-        data_dir: effective_data_dir(state).to_string_lossy().to_string(),
+        configs_dir: is_separate
+            .then(|| effective_configs_dir(state).to_string_lossy().to_string()),
+        data_dir: is_separate.then(|| effective_data_dir(state).to_string_lossy().to_string()),
         base_domain: effective_base_domain(state),
     }
 }
@@ -310,9 +330,17 @@ pub fn build_effective_global_env_content(
         ("UID".to_string(), defaults.uid.to_string()),
         ("GID".to_string(), defaults.gid.to_string()),
         ("STACKS_DIR".to_string(), defaults.stacks_dir.clone()),
-        ("CONFIGS_DIR".to_string(), defaults.configs_dir.clone()),
-        ("DATA_DIR".to_string(), defaults.data_dir.clone()),
     ];
+    if let Some(configs_dir) = defaults.configs_dir.as_deref() {
+        if !configs_dir.trim().is_empty() {
+            entries.push(("CONFIGS_DIR".to_string(), configs_dir.trim().to_string()));
+        }
+    }
+    if let Some(data_dir) = defaults.data_dir.as_deref() {
+        if !data_dir.trim().is_empty() {
+            entries.push(("DATA_DIR".to_string(), data_dir.trim().to_string()));
+        }
+    }
     if let Some(domain) = defaults.base_domain.as_deref() {
         if !domain.trim().is_empty() {
             entries.push(("BASE_DOMAIN".to_string(), domain.trim().to_string()));
@@ -369,6 +397,7 @@ pub struct SettingsResponse {
     pub metrics_retention_hours: i64,
     pub app_version: String,
     pub github_repo: String,
+    pub storage_mode: String,
     pub stacks_dir: String,
     pub mounted_stacks_root: String,
     pub stacks_dir_mounted: bool,
@@ -384,6 +413,7 @@ pub struct UpdateSettingsPayload {
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
+    pub storage_mode: Option<String>,
     pub stacks_dir: Option<String>,
     pub configs_dir: Option<String>,
     pub data_dir: Option<String>,
@@ -408,6 +438,7 @@ fn build_response(state: &AppState) -> SettingsResponse {
         metrics_retention_hours: effective_retention_hours(state),
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
+        storage_mode: effective_storage_mode(state),
         stacks_dir: eff_stacks.to_string_lossy().to_string(),
         mounted_stacks_root: state.config.stacks_dir.to_string_lossy().to_string(),
         stacks_dir_mounted,
@@ -442,6 +473,12 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
     if let Some(hours) = p.metrics_retention_hours {
         if !(24..=720).contains(&hours) {
             return Err("Metrics retention must be between 24 and 720 hours.".to_string());
+        }
+    }
+    if let Some(mode) = p.storage_mode.as_deref() {
+        let t = mode.trim();
+        if t != "unified" && t != "separate" {
+            return Err("Invalid storage mode (expected 'unified' or 'separate').".to_string());
         }
     }
     if let Some(dir) = p.stacks_dir.as_deref() {
@@ -523,6 +560,17 @@ pub async fn update_settings(
         }
     }
 
+    if let Some(mode) = payload.storage_mode.as_deref() {
+        let normalized = mode.trim();
+        if let Err(e) = write_setting(&state.db, "storage_mode", normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
     if let Some(dir) = payload.stacks_dir.as_deref() {
         let normalized = normalize_abs_path(dir).unwrap_or_default();
         if let Err(e) = write_setting(&state.db, "stacks_dir", &normalized) {
@@ -567,11 +615,12 @@ pub async fn update_settings(
     }
 
     // Create configured subdirectories automatically when inside the mounted stacks root
-    for dir in [
-        effective_stacks_dir(&state),
-        effective_configs_dir(&state),
-        effective_data_dir(&state),
-    ] {
+    let mut dirs_to_create = vec![effective_stacks_dir(&state)];
+    if effective_storage_mode(&state) == "separate" {
+        dirs_to_create.push(effective_configs_dir(&state));
+        dirs_to_create.push(effective_data_dir(&state));
+    }
+    for dir in dirs_to_create {
         if dir.starts_with(&state.config.stacks_dir) {
             let _ = std::fs::create_dir_all(&dir);
         }
@@ -612,6 +661,7 @@ mod tests {
             base_domain: Some("example.be".to_string()),
             ssl_email: Some("admin@example.be".to_string()),
             metrics_retention_hours: Some(168),
+            storage_mode: Some("separate".to_string()),
             stacks_dir: Some("/opt/stacks".to_string()),
             configs_dir: Some("/opt/configs".to_string()),
             data_dir: Some("/opt/data".to_string()),
@@ -624,6 +674,7 @@ mod tests {
             base_domain: Some("".to_string()),
             ssl_email: Some("".to_string()),
             metrics_retention_hours: Some(72),
+            storage_mode: Some("unified".to_string()),
             stacks_dir: Some("".to_string()),
             configs_dir: Some("".to_string()),
             data_dir: Some("".to_string()),
@@ -633,9 +684,23 @@ mod tests {
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
             server_name: None,
+            base_domain: None,
+            ssl_email: None,
+            metrics_retention_hours: None,
+            storage_mode: Some("invalid".to_string()),
+            stacks_dir: None,
+            configs_dir: None,
+            data_dir: None,
+            global_env: None,
+        })
+        .is_err());
+
+        assert!(validate_settings_payload(&UpdateSettingsPayload {
+            server_name: None,
             base_domain: Some("not a domain".to_string()),
             ssl_email: None,
             metrics_retention_hours: None,
+            storage_mode: None,
             stacks_dir: None,
             configs_dir: None,
             data_dir: None,
@@ -648,6 +713,7 @@ mod tests {
             base_domain: None,
             ssl_email: Some("bad-email".to_string()),
             metrics_retention_hours: None,
+            storage_mode: None,
             stacks_dir: None,
             configs_dir: None,
             data_dir: None,
@@ -660,6 +726,7 @@ mod tests {
             base_domain: None,
             ssl_email: None,
             metrics_retention_hours: Some(5),
+            storage_mode: None,
             stacks_dir: None,
             configs_dir: None,
             data_dir: None,
@@ -689,19 +756,19 @@ mod tests {
 
     #[test]
     fn builds_effective_global_env_with_overrides() {
-        let defaults = DetectedEnvDefaults {
+        let separate_defaults = DetectedEnvDefaults {
             tz: "UTC".to_string(),
             puid: 1000,
             pgid: 1000,
             uid: 1000,
             gid: 1000,
             stacks_dir: "/opt/stacks".to_string(),
-            configs_dir: "/opt/configs".to_string(),
-            data_dir: "/opt/data".to_string(),
+            configs_dir: Some("/opt/configs".to_string()),
+            data_dir: Some("/opt/data".to_string()),
             base_domain: Some("example.be".to_string()),
         };
         let out = build_effective_global_env_content(
-            &defaults,
+            &separate_defaults,
             "# custom\nTZ=Europe/Brussels\nPUID=1001\nCUSTOM_VAR=hello=world\n",
         );
         assert!(out.contains("TZ=Europe/Brussels\n"));
@@ -709,9 +776,36 @@ mod tests {
         assert!(out.contains("PUID=1001\n"));
         assert!(out.contains("PGID=1000\n"));
         assert!(out.contains("STACKS_DIR=/opt/stacks\n"));
+        assert!(out.contains("CONFIGS_DIR=/opt/configs\n"));
+        assert!(out.contains("DATA_DIR=/opt/data\n"));
         assert!(out.contains("BASE_DOMAIN=example.be\n"));
         assert!(out.contains("CUSTOM_VAR=hello=world\n"));
         assert_eq!(out.matches("TZ=").count(), 1);
+
+        let unified_defaults = DetectedEnvDefaults {
+            configs_dir: None,
+            data_dir: None,
+            ..separate_defaults
+        };
+        let unified_out = build_effective_global_env_content(&unified_defaults, "");
+        assert!(unified_out.contains("STACKS_DIR=/opt/stacks\n"));
+        assert!(!unified_out.contains("CONFIGS_DIR="));
+        assert!(!unified_out.contains("DATA_DIR="));
+    }
+
+    #[test]
+    fn resolves_default_and_persisted_storage_mode() {
+        let pool = db::init_db(Path::new(":memory:")).expect("in-memory db");
+        assert_eq!(resolve_storage_mode(&pool), "unified");
+
+        write_setting(&pool, "configs_dir", "/opt/configs").unwrap();
+        assert_eq!(resolve_storage_mode(&pool), "separate");
+
+        write_setting(&pool, "storage_mode", "unified").unwrap();
+        assert_eq!(resolve_storage_mode(&pool), "unified");
+
+        write_setting(&pool, "storage_mode", "separate").unwrap();
+        assert_eq!(resolve_storage_mode(&pool), "separate");
     }
 
     #[test]

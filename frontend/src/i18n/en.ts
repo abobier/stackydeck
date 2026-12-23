@@ -132,13 +132,15 @@ export const en = {
   'dashboard.security.fw.logLevel': 'Log: {level}',
 
   // Stacks
+  'stacks.title': 'Compose Stacks',
+  'stacks.subtitle': 'Manage, edit, and deploy your Docker Compose stacks on your VPS.',
   'stacks.newStack': 'New stack',
   'stacks.yamlTooltip': 'Paste YAML directly',
   'stacks.wizardTooltip': 'Guided creation wizard',
   'stacks.convertTooltip': 'Convert a docker run command',
   'stacks.emptyListPrefix': 'No stacks in',
   'stacks.emptyListSuffix': 'Create your first stack!',
-  'stacks.emptyStateTitle': 'Select a stack on the left or create a new one:',
+  'stacks.emptyStateTitle': 'Select a stack on the left or create a new one.',
   'stacks.emptyAction.yaml': 'Paste YAML',
   'stacks.emptyAction.wizard': 'Guided wizard',
   'stacks.emptyAction.dockerRun': 'From docker run',
@@ -394,12 +396,21 @@ export const en = {
     'Access to Dashboard, Applications launcher, and own password in Settings.',
   'settings.dirs.title': 'Directories & Storage Paths',
   'settings.dirs.subtitle':
-    'Separate Compose stacks, app configurations, and persistent data on your VPS.',
+    'Use a single STACKS_DIR for everything by default, or separate configs and persistent data.',
+  'settings.dirs.modeUnifiedTitle': 'Unified (STACKS_DIR)',
+  'settings.dirs.modeUnifiedBadge': 'Default',
+  'settings.dirs.modeUnifiedDesc':
+    'Store Compose stacks and their app data together inside STACKS_DIR.',
+  'settings.dirs.modeSeparateTitle': 'Separated (CONFIGS_DIR & DATA_DIR)',
+  'settings.dirs.modeSeparateDesc':
+    'Split Compose files (STACKS_DIR), app configs (CONFIGS_DIR), and persistent data (DATA_DIR).',
   'settings.dirs.presetSeparate': 'Separate (/opt/stacks, /opt/configs, /opt/data)',
   'settings.dirs.presetGrouped': 'Under mounted root ({root}/...)',
   'settings.dirs.stacksLabel': 'Stacks directory (STACKS_DIR)',
   'settings.dirs.stacksHelp':
     'Contains compose.yaml and per-stack .env files. Must be inside the mounted root volume.',
+  'settings.dirs.stacksHelpUnified':
+    'Contains compose.yaml, .env, and persistent stack data (e.g. ./data or ${STACKS_DIR}/app). Must be inside the mounted root volume.',
   'settings.dirs.mountedRoot': 'Mounted root',
   'settings.dirs.notMountedWarning':
     'Warning: "{dir}" is outside the currently mounted volume ("{root}"). Update STACKYDECK_STACKS_DIR in .env and run ./install.sh --reconfigure so StackyDeck can read and edit stack files.',
@@ -420,7 +431,7 @@ export const en = {
   'settings.globalEnv.help':
     'Format: KEY=VALUE (one per line, # for comments). Saved to SQLite and materialized as global.env (chmod 600) with --env-file priority: detected defaults → global .env → stack .env.',
   'stacks.globalEnvHint':
-    'Global .env variables from Settings (TZ, PUID, PGID, STACKS_DIR, CONFIGS_DIR, DATA_DIR, …) are automatically loaded. Any variable set here overrides the global value.',
+    'Global .env variables from Settings (TZ, PUID, PGID, STACKS_DIR, …) are automatically loaded. Any variable set here overrides the global value.',
 
   // Applications Launcher
   'apps.title': 'Applications',

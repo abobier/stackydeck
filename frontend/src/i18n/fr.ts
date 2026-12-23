@@ -135,13 +135,15 @@ export const fr: Record<TranslationKey, string> = {
   'dashboard.security.fw.logLevel': 'Logs : {level}',
 
   // Stacks
+  'stacks.title': 'Stacks Compose',
+  'stacks.subtitle': 'Gérez, éditez et déployez vos stacks Docker Compose sur votre VPS.',
   'stacks.newStack': 'Nouvelle stack',
   'stacks.yamlTooltip': 'Coller un YAML directement',
   'stacks.wizardTooltip': 'Assistant de création guidé',
   'stacks.convertTooltip': 'Convertir une commande docker run',
   'stacks.emptyListPrefix': 'Aucune stack dans',
   'stacks.emptyListSuffix': 'Créez votre première stack !',
-  'stacks.emptyStateTitle': 'Sélectionnez une stack à gauche ou créez-en une nouvelle :',
+  'stacks.emptyStateTitle': 'Sélectionnez une stack à gauche ou créez-en une nouvelle.',
   'stacks.emptyAction.yaml': 'Coller un YAML',
   'stacks.emptyAction.wizard': 'Assistant guidé',
   'stacks.emptyAction.dockerRun': 'Depuis docker run',
@@ -401,12 +403,21 @@ export const fr: Record<TranslationKey, string> = {
     'Accès au Dashboard, à la page Applications et à son propre mot de passe.',
   'settings.dirs.title': 'Dossiers & Chemins de stockage',
   'settings.dirs.subtitle':
-    'Séparez les stacks Compose, les fichiers de configuration et les données persistantes sur le VPS.',
+    'Utilisez un dossier STACKS_DIR unique par défaut, ou séparez les configurations et les données persistantes.',
+  'settings.dirs.modeUnifiedTitle': 'Unifié (STACKS_DIR)',
+  'settings.dirs.modeUnifiedBadge': 'Par défaut',
+  'settings.dirs.modeUnifiedDesc':
+    'Regroupe les stacks Compose et leurs données dans le dossier STACKS_DIR.',
+  'settings.dirs.modeSeparateTitle': 'Séparé (CONFIGS_DIR & DATA_DIR)',
+  'settings.dirs.modeSeparateDesc':
+    'Sépare les fichiers Compose (STACKS_DIR), les configs (CONFIGS_DIR) et les données persistantes (DATA_DIR).',
   'settings.dirs.presetSeparate': 'Séparés (/opt/stacks, /opt/configs, /opt/data)',
   'settings.dirs.presetGrouped': 'Sous la racine montée ({root}/...)',
   'settings.dirs.stacksLabel': 'Dossier des stacks (STACKS_DIR)',
   'settings.dirs.stacksHelp':
     'Contient les fichiers compose.yaml et .env des stacks. Doit être dans le volume monté.',
+  'settings.dirs.stacksHelpUnified':
+    'Contient les fichiers compose.yaml, .env et les données des stacks (ex. ./data ou ${STACKS_DIR}/app). Doit être dans le volume monté.',
   'settings.dirs.mountedRoot': 'Racine montée',
   'settings.dirs.notMountedWarning':
     'Attention : « {dir} » est en dehors du volume actuellement monté (« {root} »). Mettez à jour STACKYDECK_STACKS_DIR dans .env et lancez ./install.sh --reconfigure pour que StackyDeck puisse lire et éditer les stacks.',
@@ -427,7 +438,7 @@ export const fr: Record<TranslationKey, string> = {
   'settings.globalEnv.help':
     'Format : CLE=VALEUR (une par ligne, # pour les commentaires). Sauvegardé dans SQLite et écrit dans global.env (chmod 600) avec ordre de priorité : valeurs détectées → .env global → .env de la stack.',
   'stacks.globalEnvHint':
-    'Les variables du .env global configurées dans Paramètres (TZ, PUID, PGID, STACKS_DIR, CONFIGS_DIR, DATA_DIR, …) sont chargées automatiquement. Toute variable définie ici remplace la valeur globale.',
+    'Les variables du .env global configurées dans Paramètres (TZ, PUID, PGID, STACKS_DIR, …) sont chargées automatiquement. Toute variable définie ici remplace la valeur globale.',
 
   // Applications Launcher
   'apps.title': 'Applications',

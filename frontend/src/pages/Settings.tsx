@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useI18n } from '../i18n';
-import type { AppSettings, UpdateInfo, UserAccount } from '../types';
+import type { AppSettings, StorageMode, UpdateInfo, UserAccount } from '../types';
 
 function SecretInput({
   value,
@@ -97,6 +97,7 @@ export default function Settings({
   const [baseDomain, setBaseDomain] = useState('');
   const [sslEmail, setSslEmail] = useState('');
   const [retentionHours, setRetentionHours] = useState(168);
+  const [storageMode, setStorageMode] = useState<StorageMode>('unified');
   const [stacksDir, setStacksDir] = useState('');
   const [configsDir, setConfigsDir] = useState('');
   const [dataDir, setDataDir] = useState('');
@@ -125,6 +126,7 @@ export default function Settings({
       setBaseDomain(data.base_domain);
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
+      setStorageMode(data.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(data.stacks_dir);
       setConfigsDir(data.configs_dir);
       setDataDir(data.data_dir);
@@ -284,24 +286,29 @@ export default function Settings({
     setBusy(true);
     setFeedback(null);
     try {
+      const payload: Record<string, unknown> = {
+        server_name: serverName,
+        base_domain: baseDomain,
+        ssl_email: sslEmail,
+        metrics_retention_hours: Number(retentionHours),
+        storage_mode: storageMode,
+        stacks_dir: stacksDir,
+        global_env: globalEnv,
+      };
+      if (storageMode === 'separate') {
+        payload.configs_dir = configsDir;
+        payload.data_dir = dataDir;
+      }
       const updated = await apiRequest<AppSettings>('/api/settings', {
         method: 'PUT',
-        body: JSON.stringify({
-          server_name: serverName,
-          base_domain: baseDomain,
-          ssl_email: sslEmail,
-          metrics_retention_hours: Number(retentionHours),
-          stacks_dir: stacksDir,
-          configs_dir: configsDir,
-          data_dir: dataDir,
-          global_env: globalEnv,
-        }),
+        body: JSON.stringify(payload),
       });
       setSettings(updated);
       setServerName(updated.server_name);
       setBaseDomain(updated.base_domain);
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
+      setStorageMode(updated.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(updated.stacks_dir);
       setConfigsDir(updated.configs_dir);
       setDataDir(updated.data_dir);
@@ -833,7 +840,7 @@ export default function Settings({
                 </h3>
                 <p className="mt-0.5 text-[11px] text-slate-400">{t('settings.dirs.subtitle')}</p>
               </div>
-              {settings && (
+              {settings && storageMode === 'separate' && (
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
@@ -862,7 +869,66 @@ export default function Settings({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => setStorageMode('unified')}
+                aria-pressed={storageMode === 'unified'}
+                className={`rounded-lg border p-3 text-left transition ${
+                  storageMode === 'unified'
+                    ? 'border-sky-500/60 bg-sky-500/10'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full border ${
+                      storageMode === 'unified'
+                        ? 'border-sky-400 bg-sky-400'
+                        : 'border-slate-600 bg-transparent'
+                    }`}
+                  />
+                  <span className="text-xs font-semibold text-white">
+                    {t('settings.dirs.modeUnifiedTitle')}
+                  </span>
+                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                    {t('settings.dirs.modeUnifiedBadge')}
+                  </span>
+                </div>
+                <p className="mt-1 pl-4 text-[11px] text-slate-400">
+                  {t('settings.dirs.modeUnifiedDesc')}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStorageMode('separate')}
+                aria-pressed={storageMode === 'separate'}
+                className={`rounded-lg border p-3 text-left transition ${
+                  storageMode === 'separate'
+                    ? 'border-sky-500/60 bg-sky-500/10'
+                    : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                }`}
+              >
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full border ${
+                      storageMode === 'separate'
+                        ? 'border-sky-400 bg-sky-400'
+                        : 'border-slate-600 bg-transparent'
+                    }`}
+                  />
+                  <span className="text-xs font-semibold text-white">
+                    {t('settings.dirs.modeSeparateTitle')}
+                  </span>
+                </div>
+                <p className="mt-1 pl-4 text-[11px] text-slate-400">
+                  {t('settings.dirs.modeSeparateDesc')}
+                </p>
+              </button>
+            </div>
+
+            {storageMode === 'unified' ? (
               <div>
                 <label className="mb-1 block text-xs text-slate-300">
                   {t('settings.dirs.stacksLabel')}
@@ -873,33 +939,52 @@ export default function Settings({
                   placeholder="/opt/stacks"
                   className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
                 />
-                <p className="mt-1 text-[11px] text-slate-400">{t('settings.dirs.stacksHelp')}</p>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t('settings.dirs.stacksHelpUnified')}
+                </p>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  {t('settings.dirs.configsLabel')}
-                </label>
-                <input
-                  value={configsDir}
-                  onChange={(e) => setConfigsDir(e.target.value)}
-                  placeholder="/opt/configs"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
-                />
-                <p className="mt-1 text-[11px] text-slate-400">{t('settings.dirs.configsHelp')}</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    {t('settings.dirs.stacksLabel')}
+                  </label>
+                  <input
+                    value={stacksDir}
+                    onChange={(e) => setStacksDir(e.target.value)}
+                    placeholder="/opt/stacks"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">{t('settings.dirs.stacksHelp')}</p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    {t('settings.dirs.configsLabel')}
+                  </label>
+                  <input
+                    value={configsDir}
+                    onChange={(e) => setConfigsDir(e.target.value)}
+                    placeholder="/opt/configs"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {t('settings.dirs.configsHelp')}
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    {t('settings.dirs.dataLabel')}
+                  </label>
+                  <input
+                    value={dataDir}
+                    onChange={(e) => setDataDir(e.target.value)}
+                    placeholder="/opt/data"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">{t('settings.dirs.dataHelp')}</p>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-xs text-slate-300">
-                  {t('settings.dirs.dataLabel')}
-                </label>
-                <input
-                  value={dataDir}
-                  onChange={(e) => setDataDir(e.target.value)}
-                  placeholder="/opt/data"
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
-                />
-                <p className="mt-1 text-[11px] text-slate-400">{t('settings.dirs.dataHelp')}</p>
-              </div>
-            </div>
+            )}
 
             {settings && (
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -971,16 +1056,20 @@ export default function Settings({
                     STACKS_DIR=
                     <strong className="text-emerald-300">{settings.detected_env.stacks_dir}</strong>
                   </span>
-                  <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">
-                    CONFIGS_DIR=
-                    <strong className="text-emerald-300">
-                      {settings.detected_env.configs_dir}
-                    </strong>
-                  </span>
-                  <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">
-                    DATA_DIR=
-                    <strong className="text-emerald-300">{settings.detected_env.data_dir}</strong>
-                  </span>
+                  {settings.detected_env.configs_dir && (
+                    <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">
+                      CONFIGS_DIR=
+                      <strong className="text-emerald-300">
+                        {settings.detected_env.configs_dir}
+                      </strong>
+                    </span>
+                  )}
+                  {settings.detected_env.data_dir && (
+                    <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">
+                      DATA_DIR=
+                      <strong className="text-emerald-300">{settings.detected_env.data_dir}</strong>
+                    </span>
+                  )}
                   {settings.detected_env.base_domain && (
                     <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">
                       BASE_DOMAIN=

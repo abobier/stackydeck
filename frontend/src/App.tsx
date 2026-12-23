@@ -12,6 +12,7 @@ import {
   Layers,
   Box,
   Globe,
+  KeyRound,
   LogOut,
   RefreshCw,
   Settings as SettingsIcon,
@@ -110,6 +111,11 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false);
 
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [showPwdModal, setShowPwdModal] = useState(false);
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdBusy, setPwdBusy] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -241,6 +247,7 @@ export default function App() {
   useEffect(() => {
     const handleAuthRequired = () => {
       setShowUpdateModal(false);
+      setShowPwdModal(false);
       setAuth((prev) => ({
         initialized: prev?.initialized ?? true,
         authenticated: false,
@@ -319,9 +326,46 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    setShowPwdModal(false);
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUpdateInfo(null);
     await checkAuth();
+  };
+
+  const openPwdModal = () => {
+    setNewPwd('');
+    setConfirmPwd('');
+    setPwdMsg(null);
+    setShowPwdModal(true);
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdMsg(null);
+    if (newPwd.length < 8) {
+      setPwdMsg({ type: 'err', text: t('shell.auth.passwordTooShort') });
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdMsg({ type: 'err', text: t('shell.auth.passwordMismatch') });
+      return;
+    }
+    setPwdBusy(true);
+    try {
+      await apiRequest('/api/auth/password', {
+        method: 'POST',
+        body: JSON.stringify({ new_password: newPwd, confirm_password: confirmPwd }),
+      });
+      setNewPwd('');
+      setConfirmPwd('');
+      setPwdMsg(null);
+      setShowPwdModal(false);
+      await checkAuth();
+    } catch (err: any) {
+      setPwdMsg({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setPwdBusy(false);
+    }
   };
 
   if (!auth) {
@@ -651,7 +695,8 @@ export default function App() {
                 <span>{t('shell.auth.defaultPasswordBanner')}</span>
               </div>
               <button
-                onClick={() => setPage('settings')}
+                type="button"
+                onClick={openPwdModal}
                 className="rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
               >
                 {t('shell.auth.changePassword')}
@@ -709,6 +754,73 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {/* Change Password Modal */}
+      {showPwdModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <form
+            onSubmit={handlePasswordChange}
+            className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <KeyRound className="h-4 w-4 text-amber-400" />
+                {t('shell.auth.changePassword')}
+              </h3>
+              <button
+                type="button"
+                disabled={pwdBusy}
+                onClick={() => setShowPwdModal(false)}
+                className="text-slate-400 hover:text-white disabled:opacity-40"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {pwdMsg && (
+              <div
+                className={`mb-3 rounded-lg border p-2 text-xs ${
+                  pwdMsg.type === 'ok'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                }`}
+              >
+                {pwdMsg.text}
+              </div>
+            )}
+            <div className="space-y-3">
+              <PasswordInput
+                autoComplete="new-password"
+                placeholder={t('shell.auth.newPassword')}
+                value={newPwd}
+                onChange={(e) => setNewPwd(e.target.value)}
+              />
+              <PasswordInput
+                autoComplete="new-password"
+                placeholder={t('shell.auth.confirmPassword')}
+                value={confirmPwd}
+                onChange={(e) => setConfirmPwd(e.target.value)}
+              />
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={pwdBusy}
+                onClick={() => setShowPwdModal(false)}
+                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+              >
+                {t('common.close')}
+              </button>
+              <button
+                type="submit"
+                disabled={pwdBusy}
+                className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {t('common.update')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Update Info Modal */}
       {isAdmin && showUpdateModal && updateInfo && (

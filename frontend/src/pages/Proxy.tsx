@@ -420,16 +420,20 @@ export default function Proxy({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-white">{t('proxy.title')}</h2>
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
+            <Globe className="h-5 w-5 text-sky-400" />
+            {t('proxy.title')}
+          </h2>
           <p className="text-xs text-slate-400">
             {t('proxy.subtitlePrefix')}{' '}
             <code className="text-sky-400">stackydeck-net</code> {t('proxy.subtitleSuffix')}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             disabled={busy}
             onClick={handleReload}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
@@ -438,6 +442,7 @@ export default function Proxy({
             {t('proxy.reloadBtn')}
           </button>
           <button
+            type="button"
             disabled={busy}
             onClick={handleRenewAll}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
@@ -446,10 +451,11 @@ export default function Proxy({
             {t('proxy.renewBtn')}
           </button>
           <button
+            type="button"
             onClick={openCreate}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" />
             {t('proxy.newHostBtn')}
           </button>
         </div>
@@ -542,7 +548,7 @@ export default function Proxy({
                       type="button"
                       disabled={busy}
                       onClick={() => openAssistant(c)}
-                      className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 sm:w-auto sm:py-1.5"
+                      className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 sm:w-auto sm:py-1.5"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       {t('proxy.unproxied.configure')}
@@ -1010,12 +1016,12 @@ export default function Proxy({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={handleAssistantSubmit}
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-emerald-500/30 bg-slate-900 p-4 shadow-2xl sm:p-5"
+            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5"
           >
             <div className="mb-3 flex items-center justify-between">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-semibold text-white">
-                  <Sparkles className="h-4 w-4 text-emerald-400" />
+                  <Sparkles className="h-4 w-4 text-sky-400" />
                   {t('proxy.assistant.title')}
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-400">
@@ -1048,7 +1054,7 @@ export default function Proxy({
                   value={assistantDomain}
                   onChange={(e) => setAssistantDomain(e.target.value)}
                   placeholder={t('proxy.assistant.domainPlaceholder')}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none"
                 />
               </div>
 
@@ -1074,7 +1080,7 @@ export default function Proxy({
                     max={65535}
                     value={assistantPort}
                     onChange={(e) => setAssistantPort(e.target.value)}
-                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-emerald-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
                   />
                 </div>
               </div>
@@ -1089,7 +1095,7 @@ export default function Proxy({
                       onClick={() => setAssistantPort(String(p))}
                       className={`rounded px-2 py-0.5 font-mono transition ${
                         String(p) === assistantPort
-                          ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                          ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
                           : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
                       }`}
                     >
@@ -1141,7 +1147,7 @@ export default function Proxy({
                         value={assistantSslEmail}
                         onChange={(e) => setAssistantSslEmail(e.target.value)}
                         placeholder={t('proxy.ssl.emailPlaceholder')}
-                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none"
                       />
                     </div>
                     <label className="flex items-center gap-2 text-[11px] text-slate-300">
@@ -1169,7 +1175,7 @@ export default function Proxy({
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 {busy

@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.4.4]
+- **Selectable storage mode in Settings (`STACKS_DIR` unified vs separated)**: adds a 2-option selector under **Directories & Storage Paths**, defaulting to **Unified (`STACKS_DIR`)** (single directory for Compose files and stack data, omitting `CONFIGS_DIR` and `DATA_DIR` from generated `global.env` defaults) while letting admins switch to **Separated (`CONFIGS_DIR` & `DATA_DIR`)** with quick presets and automatic directory creation. Preserves backward compatibility for existing databases that already configured `configs_dir` or `data_dir`.
+- **Harmonized Compose Stacks & Nginx Proxy & SSL pages**: adds a matching header (icon, title, subtitle, Refresh + primary sky button) to **Compose Stacks**, removes the extra inline YAML and `docker run` buttons next to **New stack** (and in the empty state), moves feedback banners full-width under the header, adds a border to the Restart button, and aligns primary CTA and Proxy & SSL Assistant accents to `sky`.
+- **Standalone Change Password modal on first login**: restores the dedicated Change Password modal (`KeyRound`, double password input with visibility toggle, auto-close on success) and wires the `must_change_password` warning banner button to open it directly while keeping the inline password change form inside Settings.
+
 ## [v0.4.3]
 - **Full rename from VpsDeck to StackyDeck**: renames the project, Rust binary (`stackydeck`), containers (`stackydeck`, `stackydeck-nginx`, `stackydeck-certbot`, `stackydeck-updater`), Docker network (`stackydeck-net`), data volume (`stackydeck_data`), database (`stackydeck.db`), environment variables (`STACKYDECK_*`), default install path (`/opt/stackydeck`), GHCR image (`ghcr.io/abobier/stackydeck`), frontend branding, docs, and GitHub repository (`abobier/stackydeck`).
 

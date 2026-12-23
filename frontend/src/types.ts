@@ -138,6 +138,8 @@ export interface UpdateInfo {
   error: string | null;
 }
 
+export type StorageMode = 'unified' | 'separate';
+
 export interface DetectedEnvDefaults {
   tz: string;
   puid: number;
@@ -145,8 +147,8 @@ export interface DetectedEnvDefaults {
   uid: number;
   gid: number;
   stacks_dir: string;
-  configs_dir: string;
-  data_dir: string;
+  configs_dir: string | null;
+  data_dir: string | null;
   base_domain: string | null;
 }
 
@@ -161,6 +163,7 @@ export interface AppSettings {
   metrics_retention_hours: number;
   app_version: string;
   github_repo: string;
+  storage_mode: StorageMode;
   stacks_dir: string;
   mounted_stacks_root: string;
   stacks_dir_mounted: boolean;
