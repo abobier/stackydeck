@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.5.2]
+- **Configurable `docker compose up` and `down` options**: replaces the plain Up/Down buttons in Compose Stacks with split buttons (**Deploy (Up)** / **Stop (Down)**) offering one-click default execution plus a dropdown chevron opening an options modal with live command preview:
+  - **Up options**: `--remove-orphans` (default on), `--force-recreate`, `--no-recreate` (mutually exclusive with `--force-recreate`), `--build`, and `--pull always`.
+  - **Down options**: `--remove-orphans` (default on), `--volumes` (with danger highlight), and `--rmi` (`none` / `local` / `all`).
+  - Backend validation in `backend/src/stacks.rs` returns the formatted `command` and remains backward-compatible with payloads without `options`.
+- **Execution Output Modal**: displays all Compose stack execution results (`up`, `down`, `restart`, `update`, **Create & Deploy**, and **Save & Redeploy**) in a dedicated modal showing live running state, executed command, scrollable dark terminal output, status badge (`Running` / `Completed` / `Failed`), copy-to-clipboard button, and close button (`Escape`/backdrop click once finished). Keeps a dismissible inline banner for short non-execution notifications (`Save`, `Delete`, create without deploy, load errors).
+- **Tests & translations**: adds unit tests in `backend/src/stacks.rs` and `frontend/src/composeActions.test.ts` plus full EN/FR translations and 100% tooltip coverage (`533 / 533` i18n keys).
+
 ## [v0.5.1]
 - **Test fix**: fixes the offline fallback assertion in `dashboardIcons.test.ts` to match `collectCandidateSlugs`'s minimum length rule (`firstPart.length >= 3`), superseding the unbuilt `v0.5.0` tag.
 - **Includes all `v0.5.0` features**:

@@ -13,8 +13,26 @@ import {
   Terminal,
   FileCode2,
   KeyRound,
+  ChevronDown,
+  X,
+  CheckCircle2,
+  XCircle,
+  Loader2,
+  Copy,
+  Check,
+  AlertTriangle,
 } from 'lucide-react';
 import { apiRequest, wsUrl } from '../api';
+import {
+  DEFAULT_DOWN_OPTIONS,
+  DEFAULT_UP_OPTIONS,
+  buildComposeCommandPreview,
+  type StackAction,
+  type StackActionOptions,
+  type StackDownOptions,
+  type StackRmiMode,
+  type StackUpOptions,
+} from '../composeActions';
 import { useI18n } from '../i18n';
 import type { StackDetail, StackSummary } from '../types';
 import NewStackModal, {
@@ -22,6 +40,14 @@ import NewStackModal, {
   type NewStackMode,
   type ParsedWizardCompose,
 } from '../components/NewStackModal';
+
+interface ExecModalState {
+  stackName: string;
+  action: StackAction;
+  command: string;
+  status: 'running' | 'ok' | 'err';
+  output: string;
+}
 
 export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const { t } = useI18n();
@@ -34,6 +60,9 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const [logs, setLogs] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [optionsModal, setOptionsModal] = useState<'up' | 'down' | null>(null);
+  const [execModal, setExecModal] = useState<ExecModalState | null>(null);
 
   const [newModalMode, setNewModalMode] = useState<NewStackMode | null>(null);
   const [editWizardData, setEditWizardData] = useState<EditStackInitial | null>(null);
@@ -156,32 +185,60 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     }
   };
 
-  const handleAction = async (action: 'up' | 'down' | 'restart' | 'update') => {
+  const handleAction = async (action: StackAction, options?: StackActionOptions) => {
     if (!selectedName) return;
+    const targetName = selectedName;
+    const effectiveOptions =
+      options ??
+      (action === 'up'
+        ? DEFAULT_UP_OPTIONS
+        : action === 'down'
+          ? DEFAULT_DOWN_OPTIONS
+          : undefined);
+    const commandPreview = buildComposeCommandPreview(action, effectiveOptions);
+
+    setOptionsModal(null);
     setBusy(true);
     setFeedback(null);
+    setExecModal({
+      stackName: targetName,
+      action,
+      command: commandPreview,
+      status: 'running',
+      output: '',
+    });
+
     try {
       if (action === 'up' || action === 'update') {
-        await apiRequest(`/api/stacks/${encodeURIComponent(selectedName)}`, {
+        await apiRequest(`/api/stacks/${encodeURIComponent(targetName)}`, {
           method: 'PUT',
           body: JSON.stringify({ compose_yaml: composeYaml, env_content: envContent }),
         });
       }
-      const res = await apiRequest<{ ok: boolean; output: string }>(
-        `/api/stacks/${encodeURIComponent(selectedName)}/action`,
+      const res = await apiRequest<{ ok: boolean; command?: string; output: string }>(
+        `/api/stacks/${encodeURIComponent(targetName)}/action`,
         {
           method: 'POST',
-          body: JSON.stringify({ action }),
+          body: JSON.stringify({ action, options: effectiveOptions }),
         }
       );
-      setFeedback({
-        type: 'ok',
-        text: res.output || t('stacks.actionDone', { action }),
+      setExecModal({
+        stackName: targetName,
+        action,
+        command: res.command || commandPreview,
+        status: 'ok',
+        output: res.output || '',
       });
       await loadStacks();
-      await loadDetail(selectedName);
+      await loadDetail(targetName);
     } catch (e: any) {
-      setFeedback({ type: 'err', text: e.message });
+      setExecModal({
+        stackName: targetName,
+        action,
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
     } finally {
       setBusy(false);
     }
@@ -243,13 +300,22 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
 
       {feedback && (
         <div
-          className={`whitespace-pre-wrap rounded-xl border p-3 font-mono text-xs ${
+          className={`flex items-start justify-between gap-3 rounded-xl border p-3 font-mono text-xs ${
             feedback.type === 'ok'
               ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
               : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
           }`}
         >
-          {feedback.text}
+          <span className="whitespace-pre-wrap">{feedback.text}</span>
+          <button
+            type="button"
+            title={t('stacks.tooltip.dismissFeedback')}
+            aria-label={t('stacks.tooltip.dismissFeedback')}
+            onClick={() => setFeedback(null)}
+            className="shrink-0 rounded p-0.5 opacity-75 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 
@@ -325,16 +391,30 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
+                <div className="inline-flex overflow-hidden rounded-lg bg-emerald-600 text-white">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={t('stacks.tooltip.up')}
+                    onClick={() => handleAction('up', DEFAULT_UP_OPTIONS)}
+                    className="inline-flex items-center gap-1.5 bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {t('stacks.action.up')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={t('stacks.tooltip.upOptions')}
+                    aria-label={t('stacks.tooltip.upOptions')}
+                    onClick={() => setOptionsModal('up')}
+                    className="inline-flex items-center border-l border-emerald-500/50 bg-emerald-600 px-2 py-1.5 text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <button
-                  disabled={busy}
-                  title={t('stacks.tooltip.up')}
-                  onClick={() => handleAction('up')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  {t('stacks.action.up')}
-                </button>
-                <button
+                  type="button"
                   disabled={busy}
                   title={t('stacks.tooltip.update')}
                   onClick={() => handleAction('update')}
@@ -344,6 +424,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                   {t('stacks.action.update')}
                 </button>
                 <button
+                  type="button"
                   disabled={busy}
                   title={t('stacks.tooltip.restart')}
                   onClick={() => handleAction('restart')}
@@ -352,16 +433,30 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                   <RotateCw className="h-3.5 w-3.5" />
                   {t('stacks.action.restart')}
                 </button>
+                <div className="inline-flex overflow-hidden rounded-lg border border-amber-500/30 bg-amber-600/20 text-amber-300">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={t('stacks.tooltip.down')}
+                    onClick={() => handleAction('down', DEFAULT_DOWN_OPTIONS)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-600/30 disabled:opacity-50"
+                  >
+                    <Square className="h-3.5 w-3.5" />
+                    {t('stacks.action.down')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    title={t('stacks.tooltip.downOptions')}
+                    aria-label={t('stacks.tooltip.downOptions')}
+                    onClick={() => setOptionsModal('down')}
+                    className="inline-flex items-center border-l border-amber-500/30 px-2 py-1.5 text-amber-300 hover:bg-amber-600/30 disabled:opacity-50"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 <button
-                  disabled={busy}
-                  title={t('stacks.tooltip.down')}
-                  onClick={() => handleAction('down')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600/20 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-600/30 disabled:opacity-50"
-                >
-                  <Square className="h-3.5 w-3.5" />
-                  {t('stacks.action.down')}
-                </button>
-                <button
+                  type="button"
                   disabled={busy}
                   title={t('stacks.tooltip.save')}
                   onClick={handleSave}
@@ -371,6 +466,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                   {t('stacks.action.save')}
                 </button>
                 <button
+                  type="button"
                   disabled={busy}
                   title={t('stacks.tooltip.delete')}
                   aria-label={t('stacks.tooltip.delete')}
@@ -484,7 +580,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           initialMode={newModalMode}
           baseDomain={baseDomain}
           onClose={() => setNewModalMode(null)}
-          onCreated={async (createdName, deployed, proxyDomain, proxyWarning) => {
+          onCreated={async (createdName, deployed, proxyDomain, proxyWarning, output) => {
             setNewModalMode(null);
             await loadStacks();
             setSelectedName(createdName);
@@ -499,10 +595,22 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
             if (proxyWarning) {
               parts.push(t('stacks.proxyWarning', { warning: proxyWarning }));
             }
-            setFeedback({
-              type: 'ok',
-              text: parts.join('\n'),
-            });
+            if (deployed) {
+              const modalLines = [...parts];
+              if (output) modalLines.push('', output);
+              setExecModal({
+                stackName: createdName,
+                action: 'up',
+                command: buildComposeCommandPreview('up', DEFAULT_UP_OPTIONS),
+                status: 'ok',
+                output: modalLines.join('\n'),
+              });
+            } else {
+              setFeedback({
+                type: 'ok',
+                text: parts.join('\n'),
+              });
+            }
           }}
         />
       )}
@@ -522,18 +630,42 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
             setEditWizardData(null);
             await loadStacks();
             await loadDetail(savedName);
-            const parts = [
-              deployed
-                ? t('stacks.savedAndDeployed', { name: savedName })
-                : t('stacks.saved'),
-            ];
-            if (output) {
-              parts.push(output);
+            if (deployed) {
+              const modalLines = [t('stacks.savedAndDeployed', { name: savedName })];
+              if (output) modalLines.push('', output);
+              setExecModal({
+                stackName: savedName,
+                action: 'up',
+                command: buildComposeCommandPreview('up', DEFAULT_UP_OPTIONS),
+                status: 'ok',
+                output: modalLines.join('\n'),
+              });
+            } else {
+              setFeedback({
+                type: 'ok',
+                text: t('stacks.saved'),
+              });
             }
-            setFeedback({
-              type: 'ok',
-              text: parts.join('\n'),
-            });
+          }}
+        />
+      )}
+
+      {optionsModal && selectedName && (
+        <ComposeOptionsModal
+          mode={optionsModal}
+          stackName={selectedName}
+          onClose={() => setOptionsModal(null)}
+          onExecute={(opts) => handleAction(optionsModal, opts)}
+        />
+      )}
+
+      {execModal && (
+        <ExecutionOutputModal
+          state={execModal}
+          onClose={() => {
+            if (execModal.status !== 'running') {
+              setExecModal(null);
+            }
           }}
         />
       )}
@@ -608,5 +740,355 @@ function TabBtn({
       {icon}
       {label}
     </button>
+  );
+}
+
+function ComposeOptionsModal({
+  mode,
+  stackName,
+  onClose,
+  onExecute,
+}: {
+  mode: 'up' | 'down';
+  stackName: string;
+  onClose: () => void;
+  onExecute: (options: StackActionOptions) => void;
+}) {
+  const { t } = useI18n();
+  const [upOpts, setUpOpts] = useState<StackUpOptions>({ ...DEFAULT_UP_OPTIONS });
+  const [downOpts, setDownOpts] = useState<StackDownOptions>({ ...DEFAULT_DOWN_OPTIONS });
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const currentOpts: StackActionOptions = mode === 'up' ? upOpts : downOpts;
+  const preview = buildComposeCommandPreview(mode, currentOpts);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose();
+      }}
+    >
+      <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            {mode === 'up' ? (
+              <Play className="h-4 w-4 text-emerald-400" />
+            ) : (
+              <Square className="h-4 w-4 text-amber-400" />
+            )}
+            <h3 className="text-sm font-semibold text-white">
+              {mode === 'up'
+                ? t('stacks.options.upTitle', { name: stackName })
+                : t('stacks.options.downTitle', { name: stackName })}
+            </h3>
+          </div>
+          <button
+            type="button"
+            title={t('common.close')}
+            aria-label={t('common.close')}
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3 p-5">
+          {mode === 'up' ? (
+            <div className="space-y-2.5">
+              <OptionCheckbox
+                checked={upOpts.remove_orphans}
+                onChange={(checked) => setUpOpts((p) => ({ ...p, remove_orphans: checked }))}
+                label={t('stacks.options.removeOrphans')}
+                description={t('stacks.options.removeOrphansDesc')}
+              />
+              <OptionCheckbox
+                checked={upOpts.force_recreate}
+                onChange={(checked) =>
+                  setUpOpts((p) => ({
+                    ...p,
+                    force_recreate: checked,
+                    no_recreate: checked ? false : p.no_recreate,
+                  }))
+                }
+                label={t('stacks.options.forceRecreate')}
+                description={t('stacks.options.forceRecreateDesc')}
+              />
+              <OptionCheckbox
+                checked={upOpts.no_recreate}
+                onChange={(checked) =>
+                  setUpOpts((p) => ({
+                    ...p,
+                    no_recreate: checked,
+                    force_recreate: checked ? false : p.force_recreate,
+                  }))
+                }
+                label={t('stacks.options.noRecreate')}
+                description={t('stacks.options.noRecreateDesc')}
+              />
+              <OptionCheckbox
+                checked={upOpts.build}
+                onChange={(checked) => setUpOpts((p) => ({ ...p, build: checked }))}
+                label={t('stacks.options.build')}
+                description={t('stacks.options.buildDesc')}
+              />
+              <OptionCheckbox
+                checked={upOpts.pull_always}
+                onChange={(checked) => setUpOpts((p) => ({ ...p, pull_always: checked }))}
+                label={t('stacks.options.pullAlways')}
+                description={t('stacks.options.pullAlwaysDesc')}
+              />
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              <OptionCheckbox
+                checked={downOpts.remove_orphans}
+                onChange={(checked) => setDownOpts((p) => ({ ...p, remove_orphans: checked }))}
+                label={t('stacks.options.removeOrphans')}
+                description={t('stacks.options.removeOrphansDesc')}
+              />
+              <OptionCheckbox
+                checked={downOpts.volumes}
+                danger
+                onChange={(checked) => setDownOpts((p) => ({ ...p, volumes: checked }))}
+                label={t('stacks.options.volumes')}
+                description={t('stacks.options.volumesDesc')}
+              />
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+                <label className="mb-1.5 block text-xs font-medium text-slate-200">
+                  {t('stacks.options.rmi')}
+                </label>
+                <select
+                  value={downOpts.rmi}
+                  onChange={(e) =>
+                    setDownOpts((p) => ({ ...p, rmi: e.target.value as StackRmiMode }))
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="none">{t('stacks.options.rmiNone')}</option>
+                  <option value="local">{t('stacks.options.rmiLocal')}</option>
+                  <option value="all">{t('stacks.options.rmiAll')}</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium text-slate-400">
+              {t('stacks.options.commandPreview')}
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-xs text-emerald-300">
+              $ {preview}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+          <button
+            type="button"
+            title={t('common.cancel')}
+            onClick={onClose}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            title={mode === 'up' ? t('stacks.options.runUp') : t('stacks.options.runDown')}
+            onClick={() => onExecute(currentOpts)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white ${
+              mode === 'up'
+                ? 'bg-emerald-600 hover:bg-emerald-500'
+                : 'bg-amber-600 hover:bg-amber-500'
+            }`}
+          >
+            {mode === 'up' ? (
+              <Play className="h-3.5 w-3.5" />
+            ) : (
+              <Square className="h-3.5 w-3.5" />
+            )}
+            {mode === 'up' ? t('stacks.options.runUp') : t('stacks.options.runDown')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function OptionCheckbox({
+  checked,
+  onChange,
+  label,
+  description,
+  danger,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description: string;
+  danger?: boolean;
+}) {
+  return (
+    <label
+      className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 text-xs transition ${
+        danger && checked
+          ? 'border-rose-500/40 bg-rose-500/10'
+          : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+      }`}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 shrink-0"
+      />
+      <div className="min-w-0">
+        <div
+          className={`flex items-center gap-1.5 font-medium ${
+            danger && checked ? 'text-rose-300' : 'text-slate-200'
+          }`}
+        >
+          {danger && checked && <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
+          <span>{label}</span>
+        </div>
+        <p className="mt-0.5 text-[11px] text-slate-400">{description}</p>
+      </div>
+    </label>
+  );
+}
+
+function ExecutionOutputModal({
+  state,
+  onClose,
+}: {
+  state: ExecModalState;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape' && state.status !== 'running') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose, state.status]);
+
+  const statusLabel =
+    state.status === 'running'
+      ? t('stacks.execModal.running')
+      : state.status === 'ok'
+        ? t('stacks.execModal.success')
+        : t('stacks.execModal.error');
+
+  const statusStyle =
+    state.status === 'running'
+      ? 'bg-sky-500/15 text-sky-400'
+      : state.status === 'ok'
+        ? 'bg-emerald-500/15 text-emerald-400'
+        : 'bg-rose-500/15 text-rose-400';
+
+  const actionLabel = t(`stacks.action.${state.action}`);
+
+  const handleCopy = async () => {
+    try {
+      const content = state.output || t('stacks.execModal.noOutput');
+      await navigator.clipboard.writeText(`$ ${state.command}\n\n${content}`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget && state.status !== 'running') {
+          onClose();
+        }
+      }}
+    >
+      <div className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {state.status === 'running' ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
+            ) : state.status === 'ok' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            ) : (
+              <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
+            )}
+            <h3 className="truncate text-sm font-semibold text-white">
+              {state.stackName} — {actionLabel}
+            </h3>
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${statusStyle}`}>
+              {statusLabel}
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={state.status === 'running'}
+            title={t('stacks.execModal.tooltip.close')}
+            aria-label={t('stacks.execModal.tooltip.close')}
+            onClick={onClose}
+            className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3 overflow-y-auto p-5">
+          <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-xs text-sky-300">
+            $ {state.command}
+          </div>
+
+          <div className="max-h-[50dvh] min-h-[140px] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
+            {state.status === 'running'
+              ? t('stacks.execModal.runningHint')
+              : state.output || t('stacks.execModal.noOutput')}
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+          {state.status !== 'running' && (
+            <button
+              type="button"
+              title={t('stacks.execModal.tooltip.copy')}
+              onClick={handleCopy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copied ? t('stacks.execModal.copied') : t('stacks.execModal.copy')}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={state.status === 'running'}
+            title={t('stacks.execModal.tooltip.close')}
+            onClick={onClose}
+            className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+          >
+            {t('common.close')}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

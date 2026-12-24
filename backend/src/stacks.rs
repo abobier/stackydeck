@@ -65,9 +65,22 @@ pub struct CreateStackPayload {
     pub proxy: Option<StackProxyConfig>,
 }
 
+#[derive(Deserialize, Default, Debug, Clone)]
+pub struct StackActionOptions {
+    pub remove_orphans: Option<bool>,
+    pub force_recreate: Option<bool>,
+    pub no_recreate: Option<bool>,
+    pub build: Option<bool>,
+    pub pull_always: Option<bool>,
+    pub volumes: Option<bool>,
+    pub rmi: Option<String>,
+}
+
 #[derive(Deserialize)]
 pub struct StackActionPayload {
     pub action: String, // up | down | restart | pull | update
+    #[serde(default)]
+    pub options: StackActionOptions,
 }
 
 #[derive(Deserialize)]
@@ -604,6 +617,86 @@ pub async fn delete_stack(State(state): State<AppState>, Path(name): Path<String
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
+fn build_compose_args(
+    action: &str,
+    opts: &StackActionOptions,
+) -> Result<Vec<Vec<String>>, String> {
+    match action {
+        "up" => {
+            let force_recreate = opts.force_recreate.unwrap_or(false);
+            let no_recreate = opts.no_recreate.unwrap_or(false);
+            if force_recreate && no_recreate {
+                return Err(
+                    "Options --force-recreate and --no-recreate cannot be used together."
+                        .to_string(),
+                );
+            }
+            let mut args = vec!["up".to_string(), "-d".to_string()];
+            if opts.remove_orphans.unwrap_or(true) {
+                args.push("--remove-orphans".to_string());
+            }
+            if force_recreate {
+                args.push("--force-recreate".to_string());
+            }
+            if no_recreate {
+                args.push("--no-recreate".to_string());
+            }
+            if opts.build.unwrap_or(false) {
+                args.push("--build".to_string());
+            }
+            if opts.pull_always.unwrap_or(false) {
+                args.push("--pull".to_string());
+                args.push("always".to_string());
+            }
+            Ok(vec![args])
+        }
+        "down" => {
+            let mut args = vec!["down".to_string()];
+            if opts.remove_orphans.unwrap_or(true) {
+                args.push("--remove-orphans".to_string());
+            }
+            if opts.volumes.unwrap_or(false) {
+                args.push("--volumes".to_string());
+            }
+            if let Some(rmi_raw) = opts.rmi.as_deref() {
+                let rmi = rmi_raw.trim().to_ascii_lowercase();
+                match rmi.as_str() {
+                    "" | "none" => {}
+                    "local" | "all" => {
+                        args.push("--rmi".to_string());
+                        args.push(rmi);
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Invalid rmi option '{rmi_raw}'. Expected 'none', 'local', or 'all'."
+                        ));
+                    }
+                }
+            }
+            Ok(vec![args])
+        }
+        "restart" => Ok(vec![vec!["restart".to_string()]]),
+        "pull" => Ok(vec![vec!["pull".to_string()]]),
+        "update" => Ok(vec![
+            vec!["pull".to_string()],
+            vec![
+                "up".to_string(),
+                "-d".to_string(),
+                "--remove-orphans".to_string(),
+            ],
+        ]),
+        other => Err(format!("Unknown action: {other}")),
+    }
+}
+
+fn format_compose_commands(steps: &[Vec<String>]) -> String {
+    steps
+        .iter()
+        .map(|args| format!("docker compose {}", args.join(" ")))
+        .collect::<Vec<_>>()
+        .join(" && ")
+}
+
 pub async fn stack_action(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -624,35 +717,46 @@ pub async fn stack_action(
             .into_response();
     }
 
-    let result = match payload.action.as_str() {
-        "up" => run_compose_cmd(&state, &dir, &name, &["up", "-d", "--remove-orphans"]).await,
-        "down" => run_compose_cmd(&state, &dir, &name, &["down", "--remove-orphans"]).await,
-        "restart" => run_compose_cmd(&state, &dir, &name, &["restart"]).await,
-        "pull" => run_compose_cmd(&state, &dir, &name, &["pull"]).await,
-        "update" => match run_compose_cmd(&state, &dir, &name, &["pull"]).await {
-            Ok(pull_out) => match run_compose_cmd(&state, &dir, &name, &["up", "-d", "--remove-orphans"]).await {
-                Ok(up_out) => Ok(format!("{pull_out}\n{up_out}")),
-                Err(e) => Err(e),
-            },
-            Err(e) => Err(e),
-        },
-        other => {
+    let steps = match build_compose_args(payload.action.as_str(), &payload.options) {
+        Ok(s) => s,
+        Err(err) => {
             return (
                 StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({ "error": format!("Unknown action: {other}") })),
+                Json(serde_json::json!({ "error": err })),
             )
                 .into_response();
         }
     };
+    let command_display = format_compose_commands(&steps);
 
-    match result {
-        Ok(output) => Json(serde_json::json!({ "ok": true, "output": output })).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
+    let mut outputs = Vec::new();
+    for step in &steps {
+        let arg_refs: Vec<&str> = step.iter().map(String::as_str).collect();
+        match run_compose_cmd(&state, &dir, &name, &arg_refs).await {
+            Ok(out) => {
+                if !out.trim().is_empty() {
+                    outputs.push(out);
+                }
+            }
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": err,
+                        "command": command_display,
+                    })),
+                )
+                    .into_response();
+            }
+        }
     }
+
+    Json(serde_json::json!({
+        "ok": true,
+        "command": command_display,
+        "output": outputs.join("\n"),
+    }))
+    .into_response()
 }
 
 pub async fn convert_run_endpoint(Json(payload): Json<ConvertRunPayload>) -> Response {
@@ -1474,5 +1578,82 @@ networks:
         assert_eq!(compute_status(2, 2), "running");
         assert_eq!(compute_status(1, 2), "partial");
         assert_eq!(compute_status(0, 2), "stopped");
+    }
+
+    #[test]
+    fn builds_compose_up_and_down_options_and_validates_conflicts() {
+        let default_up = build_compose_args("up", &StackActionOptions::default()).unwrap();
+        assert_eq!(
+            format_compose_commands(&default_up),
+            "docker compose up -d --remove-orphans"
+        );
+
+        let custom_up = build_compose_args(
+            "up",
+            &StackActionOptions {
+                remove_orphans: Some(false),
+                force_recreate: Some(true),
+                no_recreate: Some(false),
+                build: Some(true),
+                pull_always: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            format_compose_commands(&custom_up),
+            "docker compose up -d --force-recreate --build --pull always"
+        );
+
+        let conflict = build_compose_args(
+            "up",
+            &StackActionOptions {
+                force_recreate: Some(true),
+                no_recreate: Some(true),
+                ..Default::default()
+            },
+        );
+        assert!(conflict.is_err());
+
+        let default_down = build_compose_args("down", &StackActionOptions::default()).unwrap();
+        assert_eq!(
+            format_compose_commands(&default_down),
+            "docker compose down --remove-orphans"
+        );
+
+        let custom_down = build_compose_args(
+            "down",
+            &StackActionOptions {
+                remove_orphans: Some(false),
+                volumes: Some(true),
+                rmi: Some("local".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            format_compose_commands(&custom_down),
+            "docker compose down --volumes --rmi local"
+        );
+
+        let bad_rmi = build_compose_args(
+            "down",
+            &StackActionOptions {
+                rmi: Some("invalid".to_string()),
+                ..Default::default()
+            },
+        );
+        assert!(bad_rmi.is_err());
+
+        let restart = build_compose_args("restart", &StackActionOptions::default()).unwrap();
+        assert_eq!(format_compose_commands(&restart), "docker compose restart");
+
+        let update = build_compose_args("update", &StackActionOptions::default()).unwrap();
+        assert_eq!(
+            format_compose_commands(&update),
+            "docker compose pull && docker compose up -d --remove-orphans"
+        );
+
+        assert!(build_compose_args("unknown", &StackActionOptions::default()).is_err());
     }
 }

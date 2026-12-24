@@ -759,7 +759,8 @@ interface NewStackModalProps {
     stackName: string,
     deployed: boolean,
     proxyDomain?: string,
-    proxyWarning?: string
+    proxyWarning?: string,
+    output?: string
   ) => void;
   onSaved?: (stackName: string, deployed: boolean, output?: string) => void;
   onApplyToEditor?: (yaml: string, env: string) => void;
@@ -1057,6 +1058,7 @@ export default function NewStackModal({
       const res = await apiRequest<{
         ok: boolean;
         name: string;
+        output?: string;
         proxy_host?: { domains?: string[] } | null;
         proxy_warning?: string | null;
       }>('/api/stacks', {
@@ -1079,7 +1081,8 @@ export default function NewStackModal({
         finalName,
         deploy,
         res.proxy_host?.domains?.[0],
-        res.proxy_warning ?? undefined
+        res.proxy_warning ?? undefined,
+        res.output || undefined
       );
     } catch (e: any) {
       setError(e.message);
