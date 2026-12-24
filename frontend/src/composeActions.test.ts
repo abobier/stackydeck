@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DOWN_OPTIONS,
+  DEFAULT_STACK_LOGS_REFRESH_SECS,
   DEFAULT_UP_OPTIONS,
   buildComposeCommandPreview,
+  normalizeLogsRefreshSecs,
 } from './composeActions';
 
 describe('composeActions helpers', () => {
@@ -46,5 +48,18 @@ describe('composeActions helpers', () => {
     expect(buildComposeCommandPreview('update')).toBe(
       'docker compose pull && docker compose up -d --remove-orphans'
     );
+  });
+
+  it('normalizes stack logs refresh intervals safely', () => {
+    expect(normalizeLogsRefreshSecs(0)).toBe(0);
+    expect(normalizeLogsRefreshSecs(2)).toBe(2);
+    expect(normalizeLogsRefreshSecs(10)).toBe(10);
+    expect(normalizeLogsRefreshSecs(300)).toBe(300);
+    expect(normalizeLogsRefreshSecs('15')).toBe(15);
+    expect(normalizeLogsRefreshSecs(1)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
+    expect(normalizeLogsRefreshSecs(-5)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
+    expect(normalizeLogsRefreshSecs(301)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
+    expect(normalizeLogsRefreshSecs(Number.NaN)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
+    expect(normalizeLogsRefreshSecs(undefined)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
   });
 });

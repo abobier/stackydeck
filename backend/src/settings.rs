@@ -200,6 +200,15 @@ pub fn effective_ssl_email(state: &AppState) -> Option<String> {
     read_setting(&state.db, "ssl_email").or_else(|| state.config.admin_email.clone())
 }
 
+pub const DEFAULT_STACK_LOGS_REFRESH_SECS: i64 = 10;
+
+pub fn effective_stack_logs_refresh_secs(state: &AppState) -> i64 {
+    read_setting(&state.db, "stack_logs_refresh_secs")
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|s| *s == 0 || (2..=300).contains(s))
+        .unwrap_or(DEFAULT_STACK_LOGS_REFRESH_SECS)
+}
+
 pub fn effective_retention_hours(state: &AppState) -> i64 {
     read_setting(&state.db, "metrics_retention_hours")
         .and_then(|v| v.parse::<i64>().ok())
@@ -395,6 +404,7 @@ pub struct SettingsResponse {
     pub ssl_email: String,
     pub effective_ssl_email: Option<String>,
     pub metrics_retention_hours: i64,
+    pub stack_logs_refresh_secs: i64,
     pub app_version: String,
     pub github_repo: String,
     pub storage_mode: String,
@@ -407,12 +417,13 @@ pub struct SettingsResponse {
     pub detected_env: DetectedEnvDefaults,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct UpdateSettingsPayload {
     pub server_name: Option<String>,
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
+    pub stack_logs_refresh_secs: Option<i64>,
     pub storage_mode: Option<String>,
     pub stacks_dir: Option<String>,
     pub configs_dir: Option<String>,
@@ -436,6 +447,7 @@ fn build_response(state: &AppState) -> SettingsResponse {
         ssl_email: read_setting(&state.db, "ssl_email").unwrap_or_default(),
         effective_ssl_email: effective_ssl_email(state),
         metrics_retention_hours: effective_retention_hours(state),
+        stack_logs_refresh_secs: effective_stack_logs_refresh_secs(state),
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
         storage_mode: effective_storage_mode(state),
@@ -473,6 +485,14 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
     if let Some(hours) = p.metrics_retention_hours {
         if !(24..=720).contains(&hours) {
             return Err("Metrics retention must be between 24 and 720 hours.".to_string());
+        }
+    }
+    if let Some(secs) = p.stack_logs_refresh_secs {
+        if !(secs == 0 || (2..=300).contains(&secs)) {
+            return Err(
+                "Stack logs refresh interval must be 0 (manual) or between 2 and 300 seconds."
+                    .to_string(),
+            );
         }
     }
     if let Some(mode) = p.storage_mode.as_deref() {
@@ -552,6 +572,16 @@ pub async fn update_settings(
 
     if let Some(hours) = payload.metrics_retention_hours {
         if let Err(e) = write_setting(&state.db, "metrics_retention_hours", &hours.to_string()) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(secs) = payload.stack_logs_refresh_secs {
+        if let Err(e) = write_setting(&state.db, "stack_logs_refresh_secs", &secs.to_string()) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e })),
@@ -661,6 +691,7 @@ mod tests {
             base_domain: Some("example.be".to_string()),
             ssl_email: Some("admin@example.be".to_string()),
             metrics_retention_hours: Some(168),
+            stack_logs_refresh_secs: Some(10),
             storage_mode: Some("separate".to_string()),
             stacks_dir: Some("/opt/stacks".to_string()),
             configs_dir: Some("/opt/configs".to_string()),
@@ -674,6 +705,7 @@ mod tests {
             base_domain: Some("".to_string()),
             ssl_email: Some("".to_string()),
             metrics_retention_hours: Some(72),
+            stack_logs_refresh_secs: Some(0),
             storage_mode: Some("unified".to_string()),
             stacks_dir: Some("".to_string()),
             configs_dir: Some("".to_string()),
@@ -683,56 +715,42 @@ mod tests {
         .is_ok());
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
-            server_name: None,
-            base_domain: None,
-            ssl_email: None,
-            metrics_retention_hours: None,
             storage_mode: Some("invalid".to_string()),
-            stacks_dir: None,
-            configs_dir: None,
-            data_dir: None,
-            global_env: None,
+            ..Default::default()
         })
         .is_err());
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
-            server_name: None,
             base_domain: Some("not a domain".to_string()),
-            ssl_email: None,
-            metrics_retention_hours: None,
-            storage_mode: None,
-            stacks_dir: None,
-            configs_dir: None,
-            data_dir: None,
-            global_env: None,
+            ..Default::default()
         })
         .is_err());
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
-            server_name: None,
-            base_domain: None,
             ssl_email: Some("bad-email".to_string()),
-            metrics_retention_hours: None,
-            storage_mode: None,
-            stacks_dir: None,
-            configs_dir: None,
-            data_dir: None,
-            global_env: None,
+            ..Default::default()
         })
         .is_err());
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
-            server_name: None,
-            base_domain: None,
-            ssl_email: None,
             metrics_retention_hours: Some(5),
-            storage_mode: None,
-            stacks_dir: None,
-            configs_dir: None,
-            data_dir: None,
-            global_env: None,
+            ..Default::default()
         })
         .is_err());
+
+        assert!(validate_settings_payload(&UpdateSettingsPayload {
+            stack_logs_refresh_secs: Some(300),
+            ..Default::default()
+        })
+        .is_ok());
+
+        for bad in [-1, 1, 301] {
+            assert!(validate_settings_payload(&UpdateSettingsPayload {
+                stack_logs_refresh_secs: Some(bad),
+                ..Default::default()
+            })
+            .is_err());
+        }
     }
 
     #[test]

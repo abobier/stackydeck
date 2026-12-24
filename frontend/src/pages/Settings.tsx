@@ -24,6 +24,7 @@ import {
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import { DEFAULT_STACK_LOGS_REFRESH_SECS, STACK_LOGS_REFRESH_PRESETS } from '../composeActions';
 import { useI18n } from '../i18n';
 import { useTheme, type ThemeMode } from '../theme';
 import type { AppSettings, StorageMode, UpdateInfo, UserAccount } from '../types';
@@ -102,6 +103,9 @@ export default function Settings({
   const [baseDomain, setBaseDomain] = useState('');
   const [sslEmail, setSslEmail] = useState('');
   const [retentionHours, setRetentionHours] = useState(168);
+  const [stackLogsRefreshSecs, setStackLogsRefreshSecs] = useState(
+    DEFAULT_STACK_LOGS_REFRESH_SECS
+  );
   const [storageMode, setStorageMode] = useState<StorageMode>('unified');
   const [stacksDir, setStacksDir] = useState('');
   const [configsDir, setConfigsDir] = useState('');
@@ -131,6 +135,7 @@ export default function Settings({
       setBaseDomain(data.base_domain);
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
+      setStackLogsRefreshSecs(data.stack_logs_refresh_secs ?? DEFAULT_STACK_LOGS_REFRESH_SECS);
       setStorageMode(data.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(data.stacks_dir);
       setConfigsDir(data.configs_dir);
@@ -296,6 +301,7 @@ export default function Settings({
         base_domain: baseDomain,
         ssl_email: sslEmail,
         metrics_retention_hours: Number(retentionHours),
+        stack_logs_refresh_secs: Number(stackLogsRefreshSecs),
         storage_mode: storageMode,
         stacks_dir: stacksDir,
         global_env: globalEnv,
@@ -313,6 +319,7 @@ export default function Settings({
       setBaseDomain(updated.base_domain);
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
+      setStackLogsRefreshSecs(updated.stack_logs_refresh_secs ?? DEFAULT_STACK_LOGS_REFRESH_SECS);
       setStorageMode(updated.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(updated.stacks_dir);
       setConfigsDir(updated.configs_dir);
@@ -844,6 +851,47 @@ export default function Settings({
               </select>
               <p className="mt-1 text-[11px] text-slate-400">
                 {t('settings.metrics.retentionHelp')}
+              </p>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">
+                {t('settings.metrics.logsRefreshLabel')}
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="number"
+                  min={0}
+                  max={300}
+                  step={1}
+                  value={stackLogsRefreshSecs}
+                  onChange={(e) => setStackLogsRefreshSecs(Number(e.target.value))}
+                  className="w-24 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-sm text-white focus:border-sky-500 focus:outline-none"
+                />
+                <div className="flex flex-wrap gap-1">
+                  {STACK_LOGS_REFRESH_PRESETS.map((preset) => {
+                    const label =
+                      preset === 0 ? t('settings.metrics.logsRefreshManual') : `${preset}s`;
+                    const active = Number(stackLogsRefreshSecs) === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        title={t('settings.metrics.logsRefreshPresetTooltip', { value: label })}
+                        onClick={() => setStackLogsRefreshSecs(preset)}
+                        className={`rounded-md border px-2 py-1 text-[11px] font-medium transition ${
+                          active
+                            ? 'border-sky-500/50 bg-sky-500/20 text-sky-300'
+                            : 'border-slate-700 bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <p className="mt-1 text-[11px] text-slate-400">
+                {t('settings.metrics.logsRefreshHelp')}
               </p>
             </div>
           </div>

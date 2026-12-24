@@ -3,7 +3,7 @@ use crate::state::AppState;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, State,
+        Path, Query, State,
     },
     http::StatusCode,
     response::{IntoResponse, Response},
@@ -1300,6 +1300,44 @@ async fn run_compose_cmd(
         } else {
             combined
         })
+    }
+}
+
+#[derive(Deserialize)]
+pub struct StackLogsQuery {
+    pub tail: Option<usize>,
+}
+
+pub async fn get_stack_logs(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<StackLogsQuery>,
+) -> Response {
+    if let Err(resp) = validate_stack_name(&name) {
+        return resp;
+    }
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
+    if !dir.is_dir() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Stack not found." })),
+        )
+            .into_response();
+    }
+
+    let tail = query.tail.unwrap_or(200).clamp(10, 2000).to_string();
+    match run_compose_cmd(&state, &dir, &name, &["logs", "--tail", &tail, "--no-color"]).await {
+        Ok(output) => Json(serde_json::json!({
+            "ok": true,
+            "logs": output,
+            "updated_at": chrono::Utc::now().timestamp(),
+        }))
+        .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
     }
 }
 

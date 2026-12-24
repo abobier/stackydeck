@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.5.3]
+- **Auto-refreshing Compose live logs (10s default, configurable)**: replaces the lingering WebSocket stream on the **Live logs** tab with a lightweight, visibility-aware polling endpoint (`GET /api/stacks/:name/logs?tail=200`, keeping the WebSocket route for backward compatibility). Adds a persisted `stack_logs_refresh_secs` setting (`0` for manual, or `2–300` seconds, default `10`) editable both in **Settings → Metrics & Storage** and directly from the **Live logs** toolbar (status badge, last updated timestamp, interval selector, Pause/Resume, and manual Refresh). Auto-scroll preserves your position when scrolled up.
+- **Reordered Compose Stack action buttons & command tooltips**: moves **Stop (Down)** between **Deploy (Up)** and **Update** (`Deploy (Up)` → `Stop (Down)` → `Update` → `Restart` → `Save` → `Delete`) and includes the exact Docker Compose command in every button tooltip (`up`, `down`, `update`, `restart`, `delete`, and the options modal **Run Up / Run Down** button).
+- **Tests & translations**: updates backend unit/integration tests (`settings.rs`, `integration_tests.rs`) and frontend tests (`composeActions.test.ts`), keeping full EN/FR parity (`551 / 551` keys) and 100% tooltip coverage.
+
 ## [v0.5.2]
 - **Configurable `docker compose up` and `down` options**: replaces the plain Up/Down buttons in Compose Stacks with split buttons (**Deploy (Up)** / **Stop (Down)**) offering one-click default execution plus a dropdown chevron opening an options modal with live command preview:
   - **Up options**: `--remove-orphans` (default on), `--force-recreate`, `--no-recreate` (mutually exclusive with `--force-recreate`), `--build`, and `--pull always`.

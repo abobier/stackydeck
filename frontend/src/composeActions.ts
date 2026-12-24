@@ -64,3 +64,15 @@ export function buildComposeCommandPreview(
 
   return 'docker compose pull && docker compose up -d --remove-orphans';
 }
+
+export const DEFAULT_STACK_LOGS_REFRESH_SECS = 10;
+
+export const STACK_LOGS_REFRESH_PRESETS = [5, 10, 15, 30, 60, 0] as const;
+
+export function normalizeLogsRefreshSecs(raw: unknown): number {
+  const n = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+  if (Number.isInteger(n) && (n === 0 || (n >= 2 && n <= 300))) {
+    return n;
+  }
+  return DEFAULT_STACK_LOGS_REFRESH_SECS;
+}

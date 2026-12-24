@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Play,
+  Pause,
   Square,
   RotateCw,
   RefreshCw,
@@ -22,11 +23,14 @@ import {
   Check,
   AlertTriangle,
 } from 'lucide-react';
-import { apiRequest, wsUrl } from '../api';
+import { apiRequest } from '../api';
 import {
   DEFAULT_DOWN_OPTIONS,
+  DEFAULT_STACK_LOGS_REFRESH_SECS,
   DEFAULT_UP_OPTIONS,
+  STACK_LOGS_REFRESH_PRESETS,
   buildComposeCommandPreview,
+  normalizeLogsRefreshSecs,
   type StackAction,
   type StackActionOptions,
   type StackDownOptions,
@@ -34,7 +38,7 @@ import {
   type StackUpOptions,
 } from '../composeActions';
 import { useI18n } from '../i18n';
-import type { StackDetail, StackSummary } from '../types';
+import type { AppSettings, StackDetail, StackSummary } from '../types';
 import NewStackModal, {
   type EditStackInitial,
   type NewStackMode,
@@ -58,6 +62,11 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const [envContent, setEnvContent] = useState('');
   const [activeTab, setActiveTab] = useState<'compose' | 'env' | 'logs'>('compose');
   const [logs, setLogs] = useState('');
+  const [logsRefreshSecs, setLogsRefreshSecs] = useState(DEFAULT_STACK_LOGS_REFRESH_SECS);
+  const [logsPaused, setLogsPaused] = useState(false);
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [logsUpdatedAt, setLogsUpdatedAt] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -69,6 +78,8 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const [parsingWizard, setParsingWizard] = useState(false);
 
   const logsEndRef = useRef<HTMLDivElement>(null);
+  const logsContainerRef = useRef<HTMLDivElement>(null);
+  const logsFetchingRef = useRef(false);
 
   const loadStacks = async () => {
     try {
@@ -113,6 +124,13 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
 
   useEffect(() => {
     loadStacks();
+    apiRequest<AppSettings>('/api/settings')
+      .then((s) => {
+        setLogsRefreshSecs(normalizeLogsRefreshSecs(s.stack_logs_refresh_secs));
+      })
+      .catch(() => {
+        // Keep default 10s interval when settings cannot be loaded
+      });
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         loadStacks();
@@ -125,25 +143,77 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   useEffect(() => {
     if (selectedName) {
       setLogs('');
+      setLogsError(null);
+      setLogsUpdatedAt(null);
       loadDetail(selectedName);
     } else {
       setDetail(null);
     }
   }, [selectedName]);
 
-  useEffect(() => {
-    if (activeTab !== 'logs' || !selectedName) return;
-    setLogs('');
-    const ws = new WebSocket(wsUrl(`/api/ws/stacks/${encodeURIComponent(selectedName)}/logs`));
-    ws.onmessage = (ev) => {
-      setLogs((prev) => (prev + ev.data).slice(-60000));
-    };
-    return () => ws.close();
-  }, [activeTab, selectedName]);
+  const fetchStackLogs = async (name: string) => {
+    if (logsFetchingRef.current) return;
+    logsFetchingRef.current = true;
+    setLogsLoading(true);
+    const el = logsContainerRef.current;
+    const wasNearBottom =
+      !el || el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    try {
+      const res = await apiRequest<{ ok: boolean; logs: string; updated_at: number }>(
+        `/api/stacks/${encodeURIComponent(name)}/logs?tail=200`
+      );
+      setLogs((res.logs || '').slice(-60000));
+      setLogsUpdatedAt(res.updated_at || Math.floor(Date.now() / 1000));
+      setLogsError(null);
+      if (wasNearBottom) {
+        window.requestAnimationFrame(() => {
+          logsEndRef.current?.scrollIntoView({ behavior: 'auto' });
+        });
+      }
+    } catch (e: any) {
+      setLogsError(e?.message || String(e));
+    } finally {
+      logsFetchingRef.current = false;
+      setLogsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    logsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [logs]);
+    if (activeTab !== 'logs' || !selectedName) return;
+    fetchStackLogs(selectedName);
+    if (logsPaused || logsRefreshSecs <= 0) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchStackLogs(selectedName);
+      }
+    }, logsRefreshSecs * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchStackLogs(selectedName);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [activeTab, selectedName, logsPaused, logsRefreshSecs]);
+
+  const handleLogsIntervalChange = (nextRaw: number) => {
+    const next = normalizeLogsRefreshSecs(nextRaw);
+    setLogsRefreshSecs(next);
+    if (next > 0) {
+      setLogsPaused(false);
+    }
+    apiRequest('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ stack_logs_refresh_secs: next }),
+    }).catch(() => {
+      // ignore background persistence failure
+    });
+  };
 
   const handleOpenEditWizard = async () => {
     if (!detail) return;
@@ -413,26 +483,6 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                     <ChevronDown className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('stacks.tooltip.update')}
-                  onClick={() => handleAction('update')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {t('stacks.action.update')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('stacks.tooltip.restart')}
-                  onClick={() => handleAction('restart')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                >
-                  <RotateCw className="h-3.5 w-3.5" />
-                  {t('stacks.action.restart')}
-                </button>
                 <div className="inline-flex overflow-hidden rounded-lg border border-amber-500/30 bg-amber-600/20 text-amber-300">
                   <button
                     type="button"
@@ -455,6 +505,26 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                     <ChevronDown className="h-3.5 w-3.5" />
                   </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.update')}
+                  onClick={() => handleAction('update')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('stacks.action.update')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.restart')}
+                  onClick={() => handleAction('restart')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  {t('stacks.action.restart')}
+                </button>
                 <button
                   type="button"
                   disabled={busy}
@@ -550,12 +620,116 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                   />
                 </div>
               )}
-              {activeTab === 'logs' && (
-                <div className="h-[55dvh] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap sm:h-[460px]">
-                  {logs || t('stacks.waitingLogs')}
-                  <div ref={logsEndRef} />
-                </div>
-              )}
+              {activeTab === 'logs' && (() => {
+                const presetList: number[] = Array.from(STACK_LOGS_REFRESH_PRESETS);
+                if (!presetList.includes(logsRefreshSecs)) {
+                  const nonZero = presetList.filter((v) => v > 0);
+                  nonZero.push(logsRefreshSecs);
+                  nonZero.sort((a, b) => a - b);
+                  presetList.splice(0, presetList.length, ...nonZero, 0);
+                }
+                const autoActive = !logsPaused && logsRefreshSecs > 0;
+                const statusText =
+                  logsRefreshSecs === 0
+                    ? t('stacks.logs.manual')
+                    : logsPaused
+                      ? t('stacks.logs.paused')
+                      : t('stacks.logs.autoEvery', { secs: logsRefreshSecs });
+                const updatedLabel = logsUpdatedAt
+                  ? t('stacks.logs.updatedAt', {
+                      time: new Date(logsUpdatedAt * 1000).toLocaleTimeString(),
+                    })
+                  : null;
+                return (
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            autoActive
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : 'bg-amber-500/15 text-amber-400'
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              autoActive ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'
+                            }`}
+                          />
+                          {statusText}
+                        </span>
+                        {updatedLabel && (
+                          <span className="text-[11px] text-slate-400">{updatedLabel}</span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                          <span>{t('stacks.logs.intervalLabel')}</span>
+                          <select
+                            value={logsRefreshSecs}
+                            onChange={(e) => handleLogsIntervalChange(Number(e.target.value))}
+                            className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+                          >
+                            {presetList.map((sec) => (
+                              <option key={sec} value={sec}>
+                                {sec === 0
+                                  ? t('stacks.logs.intervalManual')
+                                  : t('stacks.logs.intervalSeconds', { secs: sec })}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {logsRefreshSecs > 0 && (
+                          <button
+                            type="button"
+                            title={
+                              logsPaused
+                                ? t('stacks.logs.tooltip.resume')
+                                : t('stacks.logs.tooltip.pause')
+                            }
+                            onClick={() => setLogsPaused((p) => !p)}
+                            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                          >
+                            {logsPaused ? (
+                              <Play className="h-3 w-3 text-emerald-400" />
+                            ) : (
+                              <Pause className="h-3 w-3 text-amber-400" />
+                            )}
+                            {logsPaused ? t('stacks.logs.resume') : t('stacks.logs.pause')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={logsLoading || !selectedName}
+                          title={t('stacks.logs.tooltip.refreshNow')}
+                          onClick={() => {
+                            if (selectedName) fetchStackLogs(selectedName);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${logsLoading ? 'animate-spin' : ''}`} />
+                          {t('stacks.logs.refreshNow')}
+                        </button>
+                      </div>
+                    </div>
+
+                    {logsError && (
+                      <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                        {logsError}
+                      </div>
+                    )}
+
+                    <div
+                      ref={logsContainerRef}
+                      className="h-[55dvh] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs whitespace-pre-wrap text-slate-200 sm:h-[460px]"
+                    >
+                      {logs || (logsLoading ? t('stacks.waitingLogs') : t('stacks.logs.empty'))}
+                      <div ref={logsEndRef} />
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         ) : (
@@ -902,7 +1076,7 @@ function ComposeOptionsModal({
           </button>
           <button
             type="button"
-            title={mode === 'up' ? t('stacks.options.runUp') : t('stacks.options.runDown')}
+            title={`${mode === 'up' ? t('stacks.options.runUp') : t('stacks.options.runDown')} (${preview})`}
             onClick={() => onExecute(currentOpts)}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white ${
               mode === 'up'

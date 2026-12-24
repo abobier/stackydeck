@@ -553,8 +553,43 @@ async fn settings_storage_mode_and_global_env_materialization() {
     let (st, _, initial) = send_req(&app, Method::GET, "/api/settings", Some(&cookie), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(initial["storage_mode"], "unified");
+    assert_eq!(initial["stack_logs_refresh_secs"], 10);
     assert!(initial["detected_env"]["configs_dir"].is_null());
     assert!(initial["detected_env"]["data_dir"].is_null());
+
+    // Invalid stack_logs_refresh_secs rejected
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "stack_logs_refresh_secs": 1 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Valid stack_logs_refresh_secs persisted (30s and 0 manual)
+    let (st, _, upd30) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "stack_logs_refresh_secs": 30 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(upd30["stack_logs_refresh_secs"], 30);
+
+    let (st, _, upd0) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "stack_logs_refresh_secs": 0 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(upd0["stack_logs_refresh_secs"], 0);
 
     // Invalid storage_mode rejected
     let (st, _, _) = send_req(

@@ -161,6 +161,7 @@ export interface AppSettings {
   ssl_email: string;
   effective_ssl_email: string | null;
   metrics_retention_hours: number;
+  stack_logs_refresh_secs: number;
   app_version: string;
   github_repo: string;
   storage_mode: StorageMode;
