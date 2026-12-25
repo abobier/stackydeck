@@ -26,7 +26,7 @@ import {
 import { apiRequest } from '../api';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { DEFAULT_STACK_LOGS_REFRESH_SECS, STACK_LOGS_REFRESH_PRESETS } from '../composeActions';
-import { useI18n } from '../i18n';
+import { SUPPORTED_LOCALES, useI18n } from '../i18n';
 import { useTheme, type ThemeMode } from '../theme';
 import type { AppSettings, StorageMode, UpdateInfo, UserAccount } from '../types';
 
@@ -529,31 +529,22 @@ export default function Settings({
 
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
           <span className="text-slate-300">{t('settings.account.language')}</span>
-          <div className="inline-flex rounded-md border border-slate-700 bg-slate-950 p-0.5 font-semibold">
-            <button
-              type="button"
-              title={t('tooltip.langEn')}
-              onClick={() => setLocale('en')}
-              className={`rounded px-2.5 py-1 transition ${
-                locale === 'en'
-                  ? 'bg-sky-500/25 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              English
-            </button>
-            <button
-              type="button"
-              title={t('tooltip.langFr')}
-              onClick={() => setLocale('fr')}
-              className={`rounded px-2.5 py-1 transition ${
-                locale === 'fr'
-                  ? 'bg-sky-500/25 text-sky-300'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Français
-            </button>
+          <div className="inline-flex flex-wrap gap-0.5 rounded-md border border-slate-700 bg-slate-950 p-0.5 font-semibold">
+            {SUPPORTED_LOCALES.map((lang) => (
+              <button
+                key={lang.code}
+                type="button"
+                title={t(lang.tooltipKey)}
+                onClick={() => setLocale(lang.code)}
+                className={`rounded px-2.5 py-1 transition ${
+                  locale === lang.code
+                    ? 'bg-sky-500/25 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {lang.nativeName}
+              </button>
+            ))}
           </div>
         </div>
 

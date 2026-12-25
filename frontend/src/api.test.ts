@@ -9,6 +9,9 @@ describe('formatting helpers', () => {
     expect(formatBytes(1024, 'fr')).toBe('1.0 Ko');
     expect(formatBytes(1024 * 1024 * 5, 'en', 0)).toBe('5 MB');
     expect(formatBytes(1024 * 1024 * 1024 * 2.5, 'fr', 1)).toBe('2.5 Go');
+    expect(formatBytes(1024, 'es')).toBe('1.0 KB');
+    expect(formatBytes(1024, 'it')).toBe('1.0 KB');
+    expect(formatBytes(1024, 'de')).toBe('1.0 KB');
   });
 
   it('formats bandwidth rates per second', () => {
@@ -21,5 +24,8 @@ describe('formatting helpers', () => {
     expect(formatUptime(3660, 'en')).toBe('1h 1m');
     expect(formatUptime(90060, 'en')).toBe('1d 1h 1m');
     expect(formatUptime(90060, 'fr')).toBe('1j 1h 1m');
+    expect(formatUptime(90060, 'es')).toBe('1d 1h 1m');
+    expect(formatUptime(90060, 'it')).toBe('1g 1h 1m');
+    expect(formatUptime(90060, 'de')).toBe('1T 1h 1m');
   });
 });

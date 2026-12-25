@@ -19,6 +19,7 @@ import {
   Check,
   CheckCircle2,
   AlertTriangle,
+  Globe,
 } from 'lucide-react';
 import {
   Area,
@@ -31,7 +32,7 @@ import {
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
 import LoadingSpinner from '../components/LoadingSpinner';
-import { useI18n } from '../i18n';
+import { getDateLocale, useI18n } from '../i18n';
 import { useTheme } from '../theme';
 import type {
   ContainerInfo,
@@ -69,6 +70,7 @@ export default function Dashboard() {
   const [updatesFilter, setUpdatesFilter] = useState('');
   const [securityOnly, setSecurityOnly] = useState(false);
   const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
+  const [copiedIp, setCopiedIp] = useState(false);
 
   const loadHostUpdates = async (force = false) => {
     setRefreshingUpdates(true);
@@ -181,7 +183,7 @@ export default function Dashboard() {
       ? Math.round((live.disk_used_bytes / live.disk_total_bytes) * 1000) / 10
       : 0;
 
-  const dateLocale = locale === 'fr' ? 'fr-BE' : 'en-GB';
+  const dateLocale = getDateLocale(locale);
   const chartData = history.map((p) => {
     const d = new Date(p.ts * 1000);
     const label =
@@ -246,6 +248,31 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300 sm:gap-3">
+          {live?.host.ip && (
+            <button
+              type="button"
+              title={copiedIp ? t('dashboard.ipCopied') : t('dashboard.tooltip.copyIp')}
+              onClick={async () => {
+                if (!live.host.ip) return;
+                try {
+                  await navigator.clipboard.writeText(live.host.ip);
+                  setCopiedIp(true);
+                  window.setTimeout(() => setCopiedIp(false), 1800);
+                } catch {
+                  // ignore clipboard errors
+                }
+              }}
+              className="flex items-center gap-1.5 rounded-lg bg-slate-800/80 px-3 py-1.5 font-mono transition hover:bg-slate-700/80"
+            >
+              <Globe className="h-3.5 w-3.5 text-emerald-400" />
+              <span>{t('dashboard.ip', { value: live.host.ip })}</span>
+              {copiedIp ? (
+                <Check className="h-3 w-3 text-emerald-400" />
+              ) : (
+                <Copy className="h-3 w-3 text-slate-400" />
+              )}
+            </button>
+          )}
           <div className="flex items-center gap-1.5 rounded-lg bg-slate-800/80 px-3 py-1.5">
             <Clock className="h-3.5 w-3.5 text-sky-400" />
             <span>

@@ -21,6 +21,7 @@ export interface UserAccount {
 
 export interface HostInfo {
   hostname: string;
+  ip?: string | null;
   os: string;
   kernel: string;
   cpu_cores: number;

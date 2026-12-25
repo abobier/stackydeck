@@ -1,23 +1,55 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { de } from './de';
 import { en, type TranslationKey } from './en';
+import { es } from './es';
 import { fr } from './fr';
+import { it } from './it';
 
-export type Locale = 'en' | 'fr';
+export type Locale = 'en' | 'fr' | 'es' | 'it' | 'de';
+
+export interface SupportedLocaleMeta {
+  code: Locale;
+  shortLabel: string;
+  nativeName: string;
+  dateLocale: string;
+  tooltipKey: TranslationKey;
+}
+
+export const SUPPORTED_LOCALES: SupportedLocaleMeta[] = [
+  { code: 'en', shortLabel: 'EN', nativeName: 'English', dateLocale: 'en-GB', tooltipKey: 'tooltip.langEn' },
+  { code: 'fr', shortLabel: 'FR', nativeName: 'Français', dateLocale: 'fr-BE', tooltipKey: 'tooltip.langFr' },
+  { code: 'es', shortLabel: 'ES', nativeName: 'Español', dateLocale: 'es-ES', tooltipKey: 'tooltip.langEs' },
+  { code: 'it', shortLabel: 'IT', nativeName: 'Italiano', dateLocale: 'it-IT', tooltipKey: 'tooltip.langIt' },
+  { code: 'de', shortLabel: 'DE', nativeName: 'Deutsch', dateLocale: 'de-DE', tooltipKey: 'tooltip.langDe' },
+];
+
+export function getDateLocale(locale: Locale): string {
+  return SUPPORTED_LOCALES.find((l) => l.code === locale)?.dateLocale ?? 'en-GB';
+}
 
 const STORAGE_KEY = 'stackydeck_locale';
 
 const DICTIONARIES: Record<Locale, Record<TranslationKey, string>> = {
   en,
   fr,
+  es,
+  it,
+  de,
 };
+
+function isLocale(val: string | null): val is Locale {
+  return val === 'en' || val === 'fr' || val === 'es' || val === 'it' || val === 'de';
+}
 
 function detectInitialLocale(): Locale {
   try {
     const stored = window.localStorage.getItem(STORAGE_KEY);
-    if (stored === 'en' || stored === 'fr') return stored;
-    if (navigator.language && navigator.language.toLowerCase().startsWith('fr')) {
-      return 'fr';
-    }
+    if (isLocale(stored)) return stored;
+    const nav = navigator.language?.toLowerCase() ?? '';
+    if (nav.startsWith('fr')) return 'fr';
+    if (nav.startsWith('es')) return 'es';
+    if (nav.startsWith('it')) return 'it';
+    if (nav.startsWith('de')) return 'de';
   } catch {
     // ignore storage/navigator errors
   }

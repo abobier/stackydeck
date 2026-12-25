@@ -10,16 +10,117 @@ use axum::{
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
 use std::time::Duration;
 use sysinfo::{Disks, Networks, System};
+use tokio::sync::RwLock;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostInfo {
     pub hostname: String,
+    pub ip: Option<String>,
     pub os: String,
     pub kernel: String,
     pub cpu_cores: usize,
     pub uptime_secs: u64,
+}
+
+fn is_public_ipv4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    let is_cgnat = o[0] == 100 && (o[1] & 0b1100_0000) == 64;
+    !ip.is_private()
+        && !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_multicast()
+        && !ip.is_broadcast()
+        && !ip.is_unspecified()
+        && !is_cgnat
+}
+
+fn is_docker_bridge_ipv4(ip: Ipv4Addr) -> bool {
+    let o = ip.octets();
+    // 172.16.0.0/12 (typical Docker bridge subnets)
+    o[0] == 172 && (16..=31).contains(&o[1])
+}
+
+/// Parses `/proc/<pid>/net/fib_trie` and returns `(first_public_ipv4, first_private_non_docker_ipv4)`.
+pub fn extract_host_ipv4_from_fib_trie(content: &str) -> (Option<String>, Option<String>) {
+    let mut public_ip: Option<String> = None;
+    let mut private_ip: Option<String> = None;
+    let mut docker_ip: Option<String> = None;
+    let mut prev_ip: Option<Ipv4Addr> = None;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed
+            .strip_prefix("|-- ")
+            .or_else(|| trimmed.strip_prefix("+-- "))
+        {
+            if let Ok(ip) = rest.trim().parse::<Ipv4Addr>() {
+                prev_ip = Some(ip);
+            } else {
+                prev_ip = None;
+            }
+            continue;
+        }
+        if trimmed.contains("/32 host LOCAL") {
+            if let Some(ip) = prev_ip.take() {
+                if ip.is_loopback() || ip.is_unspecified() || ip.is_link_local() || ip.is_multicast() || ip.is_broadcast() {
+                    continue;
+                }
+                if is_public_ipv4(ip) {
+                    if public_ip.is_none() {
+                        public_ip = Some(ip.to_string());
+                    }
+                } else if is_docker_bridge_ipv4(ip) {
+                    if docker_ip.is_none() {
+                        docker_ip = Some(ip.to_string());
+                    }
+                } else if private_ip.is_none() {
+                    private_ip = Some(ip.to_string());
+                }
+            }
+        }
+    }
+
+    (public_ip, private_ip.or(docker_ip))
+}
+
+fn read_host_fib_trie_ips() -> (Option<String>, Option<String>) {
+    for path in ["/proc/1/net/fib_trie", "/proc/net/fib_trie"] {
+        if let Ok(content) = fs::read_to_string(path) {
+            let pair = extract_host_ipv4_from_fib_trie(&content);
+            if pair.0.is_some() || pair.1.is_some() {
+                return pair;
+            }
+        }
+    }
+    (None, None)
+}
+
+async fn fetch_public_ip() -> Option<String> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(3))
+        .timeout(Duration::from_secs(4))
+        .pool_max_idle_per_host(0)
+        .user_agent("stackydeck")
+        .build()
+        .ok()?;
+
+    for url in ["https://api.ipify.org", "https://icanhazip.com"] {
+        if let Ok(resp) = client.get(url).send().await {
+            if resp.status().is_success() {
+                if let Ok(text) = resp.text().await {
+                    let trimmed = text.trim();
+                    if trimmed.parse::<std::net::IpAddr>().is_ok() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -169,6 +270,23 @@ pub fn spawn_collector(state: AppState) {
         };
         crate::settings::set_detected_host(detected_hostname.clone(), detected_os.clone());
 
+        let (initial_public_ip, initial_private_ip) = read_host_fib_trie_ips();
+        let detected_ip: Arc<RwLock<Option<String>>> =
+            Arc::new(RwLock::new(initial_public_ip.clone().or(initial_private_ip)));
+        if initial_public_ip.is_none() {
+            let ip_slot = detected_ip.clone();
+            tokio::spawn(async move {
+                if let Some(pub_ip) = fetch_public_ip().await {
+                    *ip_slot.write().await = Some(pub_ip);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                if let Some(pub_ip) = fetch_public_ip().await {
+                    *ip_slot.write().await = Some(pub_ip);
+                }
+            });
+        }
+
         let mut sys = System::new();
         sys.refresh_cpu_all();
         sys.refresh_memory();
@@ -219,6 +337,7 @@ pub fn spawn_collector(state: AppState) {
                 load_15: (load.fifteen * 100.0).round() / 100.0,
                 host: HostInfo {
                     hostname: crate::settings::effective_server_name(&detected_hostname),
+                    ip: detected_ip.read().await.clone(),
                     os: detected_os.clone(),
                     kernel: System::kernel_version().unwrap_or_default(),
                     cpu_cores: sys.cpus().len(),
@@ -373,5 +492,43 @@ async fn handle_metrics_ws(mut socket: WebSocket, state: AppState) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_public_and_private_host_ips_from_fib_trie() {
+        let ovh_trie = r#"
+Main:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 127.0.0.1
+        /32 host LOCAL
+     |-- 172.18.0.1
+        /32 host LOCAL
+     |-- 51.75.123.45
+        /32 host LOCAL
+"#;
+        assert_eq!(
+            extract_host_ipv4_from_fib_trie(ovh_trie),
+            (Some("51.75.123.45".to_string()), Some("172.18.0.1".to_string()))
+        );
+
+        let nat_trie = r#"
+Main:
+  +-- 0.0.0.0/0 3 0 5
+     |-- 127.0.0.1
+        /32 host LOCAL
+     |-- 172.17.0.1
+        /32 host LOCAL
+     |-- 192.168.1.10
+        /32 host LOCAL
+"#;
+        assert_eq!(
+            extract_host_ipv4_from_fib_trie(nat_trie),
+            (None, Some("192.168.1.10".to_string()))
+        );
     }
 }

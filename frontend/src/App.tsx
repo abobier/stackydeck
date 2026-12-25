@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { AUTH_REQUIRED_EVENT, apiRequest } from './api';
-import { useI18n } from './i18n';
+import { SUPPORTED_LOCALES, useI18n, type Locale } from './i18n';
 import { useTheme, type ThemeMode } from './theme';
 import type { AuthStatus, UpdateInfo } from './types';
 import Dashboard from './pages/Dashboard';
@@ -129,31 +129,19 @@ function ThemeToggle() {
 function LangToggle() {
   const { locale, setLocale, t } = useI18n();
   return (
-    <div
-      className="inline-flex rounded-md border border-slate-700/80 bg-slate-950/70 p-0.5 text-[11px] font-semibold"
+    <select
+      value={locale}
+      onChange={(e) => setLocale(e.target.value as Locale)}
       title={t('shell.lang.switchTo')}
+      aria-label={t('shell.lang.switchTo')}
+      className="cursor-pointer rounded-md border border-slate-700/80 bg-slate-950/70 px-1.5 py-1 text-[11px] font-semibold text-sky-300 focus:border-sky-500 focus:outline-none"
     >
-      <button
-        type="button"
-        title={t('tooltip.langEn')}
-        onClick={() => setLocale('en')}
-        className={`rounded px-1.5 py-0.5 transition ${
-          locale === 'en' ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        EN
-      </button>
-      <button
-        type="button"
-        title={t('tooltip.langFr')}
-        onClick={() => setLocale('fr')}
-        className={`rounded px-1.5 py-0.5 transition ${
-          locale === 'fr' ? 'bg-sky-500/25 text-sky-300' : 'text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        FR
-      </button>
-    </div>
+      {SUPPORTED_LOCALES.map((lang) => (
+        <option key={lang.code} value={lang.code} className="bg-slate-900 text-slate-100">
+          {lang.shortLabel}
+        </option>
+      ))}
+    </select>
   );
 }
 

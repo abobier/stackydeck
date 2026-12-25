@@ -58,7 +58,8 @@ export function formatUptime(secs: number, locale: Locale = 'en'): string {
   const d = Math.floor(secs / 86400);
   const h = Math.floor((secs % 86400) / 3600);
   const m = Math.floor((secs % 3600) / 60);
-  const dayUnit = locale === 'fr' ? 'j' : 'd';
+  const dayUnit =
+    locale === 'fr' ? 'j' : locale === 'de' ? 'T' : locale === 'it' ? 'g' : 'd';
   if (d > 0) return `${d}${dayUnit} ${h}h ${m}m`;
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
