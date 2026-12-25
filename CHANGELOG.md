@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.4]
+- **Clearer pre-release update pill in sidebar & mobile header**: distinguishes available pre-release updates from stable releases in the bottom-left desktop sidebar and mobile top bar version pills using amber styling, a non-truncating `PRE` / `PRÉ` badge (`shrink-0`, truncating only the version text), and a `(Pre-release)` tooltip suffix.
+- **Unified pre-release detection**: computes `latestIsPrerelease` (falling back to `isPrereleaseVersion(latest_version)`) and reuses it consistently across the update pill, top update banner badge, and manual update command.
+
 ## [v0.7.3]
 - **Spanish (`es`), Italian (`it`), and German (`de`) translations**: adds complete dictionaries (`669 / 669` keys each) with full placeholder parity, browser language auto-detection, locale-aware date/uptime formatting (`es-ES`, `it-IT`, `de-DE`, day units `d`/`g`/`T`), a compact 5-language selector (`EN`/`FR`/`ES`/`IT`/`DE`) in the shell, native language buttons in **Settings → My Account**, and updated `i18n.test.ts` / `api.test.ts`.
 - **Server IP address in Dashboard**: detects the VPS host IPv4 directly from `/proc/1/net/fib_trie` (preferring public IPv4 with zero external call on direct-IP VPS hosts, falling back to `api.ipify.org` / `icanhazip.com` when behind NAT), exposes `ip` on `HostInfo`, and displays a clickable copy-to-clipboard **IP** pill in the Dashboard host banner.

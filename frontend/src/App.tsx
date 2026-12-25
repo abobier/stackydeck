@@ -519,8 +519,18 @@ export default function App() {
   const currentIsPrerelease = Boolean(
     updateInfo?.current_is_prerelease ?? auth.is_prerelease ?? isPrereleaseVersion(currentVersion)
   );
+  const latestIsPrerelease = Boolean(
+    updateInfo?.latest_is_prerelease ?? isPrereleaseVersion(updateInfo?.latest_version)
+  );
+  const updatePillIsPrerelease = Boolean(
+    updateInfo?.update_available ? latestIsPrerelease : currentIsPrerelease
+  );
+  const updatePillTitle =
+    updateInfo?.update_available && latestIsPrerelease
+      ? `${t('tooltip.openUpdates')} (${t('shell.update.prereleaseBadge')})`
+      : t('tooltip.openUpdates');
   const manualUpdateCmd =
-    updateInfo?.update_available && updateInfo.latest_is_prerelease && updateInfo.latest_version
+    updateInfo?.update_available && latestIsPrerelease && updateInfo.latest_version
       ? `STACKYDECK_IMAGE=ghcr.io/abobier/stackydeck:${updateInfo.latest_version} docker compose up -d`
       : UPDATE_CMD;
 
@@ -558,22 +568,26 @@ export default function App() {
               <div className="inline-flex items-center gap-1">
                 <button
                   type="button"
-                  title={t('tooltip.openUpdates')}
+                  title={updatePillTitle}
                   onClick={() => setShowUpdateModal(true)}
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
-                    updateInfo?.update_available
+                    updateInfo?.update_available && !latestIsPrerelease
                       ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : currentIsPrerelease
+                      : updatePillIsPrerelease
                         ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
                         : 'bg-slate-800 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3" />}
-                  {updateInfo?.update_available && updateInfo.latest_version
-                    ? `v${updateInfo.latest_version}`
-                    : `v${currentVersion}`}
-                  {!updateInfo?.update_available && currentIsPrerelease && (
-                    <span className="text-[9px] uppercase">{t('shell.update.prereleaseShort')}</span>
+                  {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3 shrink-0" />}
+                  <span>
+                    {updateInfo?.update_available && updateInfo.latest_version
+                      ? `v${updateInfo.latest_version}`
+                      : `v${currentVersion}`}
+                  </span>
+                  {updatePillIsPrerelease && (
+                    <span className="shrink-0 rounded bg-amber-500/25 px-1 py-px text-[9px] font-bold uppercase text-amber-200">
+                      {t('shell.update.prereleaseShort')}
+                    </span>
                   )}
                 </button>
                 <button
@@ -693,24 +707,24 @@ export default function App() {
               <div className="flex min-w-0 items-center gap-1">
                 <button
                   type="button"
-                  title={t('tooltip.openUpdates')}
+                  title={updatePillTitle}
                   onClick={() => setShowUpdateModal(true)}
-                  className={`inline-flex items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
-                    updateInfo?.update_available
+                  className={`inline-flex min-w-0 max-w-full items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
+                    updateInfo?.update_available && !latestIsPrerelease
                       ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
-                      : currentIsPrerelease
+                      : updatePillIsPrerelease
                         ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40 hover:bg-amber-500/30'
                         : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
                   }`}
                 >
                   {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3 shrink-0" />}
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {updateInfo?.update_available && updateInfo.latest_version
                       ? t('shell.update.available', { version: `v${updateInfo.latest_version}` })
                       : `v${currentVersion}`}
                   </span>
-                  {!updateInfo?.update_available && currentIsPrerelease && (
-                    <span className="rounded bg-amber-500/25 px-1 py-px text-[9px] font-bold uppercase text-amber-200">
+                  {updatePillIsPrerelease && (
+                    <span className="shrink-0 rounded bg-amber-500/25 px-1 py-px text-[9px] font-bold uppercase text-amber-200">
                       {t('shell.update.prereleaseShort')}
                     </span>
                   )}
@@ -762,7 +776,7 @@ export default function App() {
                 <span>
                   {t('shell.update.banner', { version: `v${updateInfo.latest_version}` })}
                 </span>
-                {updateInfo.latest_is_prerelease && (
+                {latestIsPrerelease && (
                   <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/40">
                     {t('shell.update.prereleaseBannerNotice')}
                   </span>
