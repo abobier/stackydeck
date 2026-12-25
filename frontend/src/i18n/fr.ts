@@ -727,4 +727,49 @@ export const fr: Record<TranslationKey, string> = {
   'containers.pruneModal.tooltip.cancel': 'Annuler le nettoyage Docker',
   'containers.pruneModal.tooltip.confirm':
     'Supprimer définitivement les ressources Docker inutilisées sélectionnées',
+
+  // Dashboard host OS updates tab
+  'dashboard.tabs.updates': 'Mises à jour',
+  'dashboard.tabs.tooltip.updates': 'Afficher les mises à jour système OS disponibles sur le VPS',
+  'dashboard.updates.title': 'Mises à jour système du VPS',
+  'dashboard.updates.subtitle':
+    'Paquets OS à mettre à jour détectés selon la distribution de l’hôte.',
+  'dashboard.updates.refresh': 'Actualiser',
+  'dashboard.updates.tooltip.refresh': 'Analyser de nouveau les mises à jour système de l’hôte',
+  'dashboard.updates.distroLabel': 'Distribution',
+  'dashboard.updates.pkgManagerLabel': 'Gestionnaire',
+  'dashboard.updates.cacheUpdated': 'Cache mis à jour : {date}',
+  'dashboard.updates.kpiAvailable': 'Mises à jour disponibles',
+  'dashboard.updates.kpiSecurity': 'Mises à jour de sécurité',
+  'dashboard.updates.kpiStatus': 'État',
+  'dashboard.updates.statusUpToDate': 'À jour',
+  'dashboard.updates.statusUpdatesAvailable': 'Mises à jour en attente',
+  'dashboard.updates.statusRebootRequired': 'Redémarrage requis',
+  'dashboard.updates.rebootHint':
+    'Un redémarrage du VPS est requis pour finaliser certaines mises à jour noyau ou système.',
+  'dashboard.updates.commandLabel': 'Commande SSH recommandée',
+  'dashboard.updates.copy': 'Copier',
+  'dashboard.updates.copied': 'Copié',
+  'dashboard.updates.tooltip.copyCmd': 'Copier la commande de mise à jour dans le presse-papiers',
+  'dashboard.updates.searchPlaceholder': 'Filtrer par paquet ou dépôt…',
+  'dashboard.updates.securityOnly': 'Sécurité uniquement',
+  'dashboard.updates.tooltip.securityOnly': 'Afficher uniquement les mises à jour de sécurité',
+  'dashboard.updates.colPackage': 'Paquet',
+  'dashboard.updates.colCurrent': 'Installée',
+  'dashboard.updates.colAvailable': 'Disponible',
+  'dashboard.updates.colRepo': 'Dépôt',
+  'dashboard.updates.colType': 'Type',
+  'dashboard.updates.badgeSecurity': 'Sécurité',
+  'dashboard.updates.badgeStandard': 'Standard',
+  'dashboard.updates.upToDateTitle': 'Système à jour',
+  'dashboard.updates.upToDateDesc':
+    'Aucune mise à jour de paquet OS n’est en attente dans le cache de l’hôte.',
+  'dashboard.updates.noMatches': 'Aucun paquet ne correspond au filtre actuel.',
+  'dashboard.updates.cappedNotice': 'Affichage de {shown} sur {total} mises à jour disponibles.',
+  'dashboard.updates.unavailableTitle':
+    'Le listing des mises à jour OS n’est pas encore disponible',
+  'dashboard.updates.aptSetupHint':
+    'Pour activer l’analyse APT (Debian/Ubuntu) dans Docker, récupérez le dernier docker-compose.yml (montages lecture seule /etc/os-release, /var/lib/dpkg et /var/lib/apt/lists) et redémarrez StackyDeck :',
+  'dashboard.updates.snapshotSetupHint':
+    'Pour les distributions hors APT dans Docker, ajoutez une tâche cron sur l’hôte écrivant la sortie de vérification des paquets dans /var/log/stackydeck-updates.txt (déjà monté en lecture seule) :',
 };

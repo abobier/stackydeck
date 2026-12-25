@@ -14,6 +14,11 @@ import {
   RefreshCw,
   X,
   Loader2,
+  Package,
+  Copy,
+  Check,
+  CheckCircle2,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   Area,
@@ -28,7 +33,13 @@ import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api'
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
 import { useTheme } from '../theme';
-import type { ContainerInfo, MetricsPoint, MetricsSnapshot, SecurityStats } from '../types';
+import type {
+  ContainerInfo,
+  HostUpdatesResponse,
+  MetricsPoint,
+  MetricsSnapshot,
+  SecurityStats,
+} from '../types';
 
 export default function Dashboard() {
   const { locale, t } = useI18n();
@@ -42,7 +53,7 @@ export default function Dashboard() {
     borderRadius: '0.5rem',
     fontSize: '12px',
   };
-  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'security'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'security' | 'updates'>('overview');
   const [live, setLive] = useState<MetricsSnapshot | null>(null);
   const [history, setHistory] = useState<MetricsPoint[]>([]);
   const [minutes, setMinutes] = useState(60);
@@ -52,6 +63,28 @@ export default function Dashboard() {
   const [loadingSecurity, setLoadingSecurity] = useState(true);
   const [refreshingSec, setRefreshingSec] = useState(false);
   const [mountHintDismissed, setMountHintDismissed] = useState(false);
+  const [hostUpdates, setHostUpdates] = useState<HostUpdatesResponse | null>(null);
+  const [loadingUpdates, setLoadingUpdates] = useState(true);
+  const [refreshingUpdates, setRefreshingUpdates] = useState(false);
+  const [updatesFilter, setUpdatesFilter] = useState('');
+  const [securityOnly, setSecurityOnly] = useState(false);
+  const [copiedUpdateCmd, setCopiedUpdateCmd] = useState(false);
+
+  const loadHostUpdates = async (force = false) => {
+    setRefreshingUpdates(true);
+    try {
+      const data = await apiRequest<HostUpdatesResponse>(
+        `/api/system/host-updates${force ? '?force=true' : ''}`,
+        { cache: 'no-store' }
+      );
+      setHostUpdates(data);
+    } catch {
+      // ignore optional host update errors
+    } finally {
+      setRefreshingUpdates(false);
+      setLoadingUpdates(false);
+    }
+  };
 
   const loadSecurity = async (force = false) => {
     setRefreshingSec(true);
@@ -126,6 +159,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     loadSecurity(false);
+    loadHostUpdates(false);
     const interval = window.setInterval(() => {
       if (!document.hidden) {
         loadSecurity(false);
@@ -295,6 +329,32 @@ export default function Dashboard() {
           {security && security.fail2ban.currently_banned > 0 && (
             <span className="rounded-full bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
               {security.fail2ban.currently_banned}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'updates'}
+          title={t('dashboard.tabs.tooltip.updates')}
+          onClick={() => setActiveTab('updates')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'updates'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Package className="h-3.5 w-3.5" />
+          {t('dashboard.tabs.updates')}
+          {hostUpdates?.available && hostUpdates.total_updates > 0 && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] ${
+                hostUpdates.security_updates > 0
+                  ? 'bg-rose-500/20 text-rose-300'
+                  : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {hostUpdates.total_updates}
             </span>
           )}
         </button>
@@ -1105,6 +1165,339 @@ export default function Dashboard() {
         </div>
       )}
       </div>
+      )}
+
+      {/* System Updates tab */}
+      {activeTab === 'updates' && (
+        <div className="space-y-4">
+          {loadingUpdates ? (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+              <LoadingSpinner />
+            </div>
+          ) : hostUpdates ? (
+            <>
+              {/* Header & distro info */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Package className="h-4 w-4 text-sky-400" />
+                    <h3 className="text-sm font-semibold text-white">
+                      {t('dashboard.updates.title')}
+                    </h3>
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                      {hostUpdates.distro.name}
+                    </span>
+                    {hostUpdates.distro.package_manager !== 'unknown' && (
+                      <span className="rounded-full bg-sky-500/15 px-2 py-0.5 font-mono text-[11px] text-sky-300">
+                        {hostUpdates.distro.package_manager}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {t('dashboard.updates.subtitle')}
+                    {hostUpdates.cache_updated_at && (
+                      <>
+                        {' • '}
+                        {t('dashboard.updates.cacheUpdated', {
+                          date: new Date(hostUpdates.cache_updated_at * 1000).toLocaleString(
+                            dateLocale
+                          ),
+                        })}
+                      </>
+                    )}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  title={t('dashboard.updates.tooltip.refresh')}
+                  onClick={() => loadHostUpdates(true)}
+                  disabled={refreshingUpdates}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshingUpdates ? 'animate-spin' : ''}`} />
+                  {t('dashboard.updates.refresh')}
+                </button>
+              </div>
+
+              {/* KPI strip */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                  <div className="text-xs text-slate-400">{t('dashboard.updates.kpiAvailable')}</div>
+                  <div className="mt-1 font-mono text-2xl font-bold text-white">
+                    {hostUpdates.available ? hostUpdates.total_updates : '—'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                  <div className="text-xs text-slate-400">{t('dashboard.updates.kpiSecurity')}</div>
+                  <div
+                    className={`mt-1 font-mono text-2xl font-bold ${
+                      hostUpdates.security_updates > 0 ? 'text-rose-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {hostUpdates.available ? hostUpdates.security_updates : '—'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                  <div className="text-xs text-slate-400">{t('dashboard.updates.kpiStatus')}</div>
+                  <div className="mt-1.5 flex items-center gap-2 text-sm font-semibold">
+                    {!hostUpdates.available ? (
+                      <span className="text-slate-400">—</span>
+                    ) : hostUpdates.reboot_required ? (
+                      <>
+                        <AlertTriangle className="h-4 w-4 text-amber-400" />
+                        <span className="text-amber-300">
+                          {t('dashboard.updates.statusRebootRequired')}
+                        </span>
+                      </>
+                    ) : hostUpdates.total_updates === 0 ? (
+                      <>
+                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        <span className="text-emerald-300">
+                          {t('dashboard.updates.statusUpToDate')}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Package className="h-4 w-4 text-amber-400" />
+                        <span className="text-amber-300">
+                          {t('dashboard.updates.statusUpdatesAvailable')}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {hostUpdates.reboot_required && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <span>{t('dashboard.updates.rebootHint')}</span>
+                </div>
+              )}
+
+              {/* Recommended update command */}
+              {hostUpdates.distro.update_command && (
+                <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5">
+                  <div className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                    {t('dashboard.updates.commandLabel')}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-black px-3 py-2">
+                    <code className="flex-1 overflow-x-auto font-mono text-xs text-emerald-300">
+                      {hostUpdates.distro.update_command}
+                    </code>
+                    <button
+                      type="button"
+                      title={t('dashboard.updates.tooltip.copyCmd')}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(hostUpdates.distro.update_command);
+                          setCopiedUpdateCmd(true);
+                          window.setTimeout(() => setCopiedUpdateCmd(false), 1800);
+                        } catch {
+                          // ignore clipboard errors
+                        }
+                      }}
+                      className="inline-flex shrink-0 items-center gap-1 rounded bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+                    >
+                      {copiedUpdateCmd ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" />
+                          {t('dashboard.updates.copied')}
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" />
+                          {t('dashboard.updates.copy')}
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {hostUpdates.note && hostUpdates.available && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  {hostUpdates.note}
+                </div>
+              )}
+
+              {!hostUpdates.available ? (
+                <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 text-xs text-slate-300">
+                  <h4 className="font-semibold text-white">
+                    {t('dashboard.updates.unavailableTitle')}
+                  </h4>
+                  {hostUpdates.note && <p className="text-slate-400">{hostUpdates.note}</p>}
+                  {hostUpdates.distro.family === 'debian' ? (
+                    <div className="space-y-2">
+                      <p className="text-slate-400">{t('dashboard.updates.aptSetupHint')}</p>
+                      <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-[11px] text-sky-300">
+                        {`cd /opt/stackydeck && ./install.sh --update`}
+                      </pre>
+                    </div>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-slate-400">{t('dashboard.updates.snapshotSetupHint')}</p>
+                      <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-[11px] text-sky-300">
+                        {hostUpdates.distro.family === 'rhel'
+                          ? 'dnf -q check-update > /var/log/stackydeck-updates.txt 2>/dev/null || true'
+                          : hostUpdates.distro.family === 'arch'
+                            ? 'pacman -Qu > /var/log/stackydeck-updates.txt 2>/dev/null || true'
+                            : hostUpdates.distro.family === 'suse'
+                              ? 'zypper --non-interactive list-updates > /var/log/stackydeck-updates.txt 2>/dev/null || true'
+                              : 'apk list --upgradable > /var/log/stackydeck-updates.txt 2>/dev/null || true'}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              ) : hostUpdates.total_updates === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-10 text-center">
+                  <CheckCircle2 className="h-8 w-8 text-emerald-400" />
+                  <h4 className="text-sm font-semibold text-white">
+                    {t('dashboard.updates.upToDateTitle')}
+                  </h4>
+                  <p className="text-xs text-slate-400">{t('dashboard.updates.upToDateDesc')}</p>
+                </div>
+              ) : (() => {
+                const q = updatesFilter.trim().toLowerCase();
+                const visiblePackages = hostUpdates.packages.filter((p) => {
+                  if (securityOnly && !p.is_security) return false;
+                  if (!q) return true;
+                  return (
+                    p.name.toLowerCase().includes(q) ||
+                    (p.repository ?? '').toLowerCase().includes(q) ||
+                    p.available_version.toLowerCase().includes(q)
+                  );
+                });
+                return (
+                  <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        value={updatesFilter}
+                        onChange={(e) => setUpdatesFilter(e.target.value)}
+                        placeholder={t('dashboard.updates.searchPlaceholder')}
+                        className="w-full rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none sm:max-w-xs"
+                      />
+                      <button
+                        type="button"
+                        title={t('dashboard.updates.tooltip.securityOnly')}
+                        onClick={() => setSecurityOnly((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                          securityOnly
+                            ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+                            : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Shield className="h-3.5 w-3.5" />
+                        {t('dashboard.updates.securityOnly')} ({hostUpdates.security_updates})
+                      </button>
+                    </div>
+
+                    {visiblePackages.length === 0 ? (
+                      <div className="py-6 text-center text-xs text-slate-500">
+                        {t('dashboard.updates.noMatches')}
+                      </div>
+                    ) : (
+                      <>
+                        {/* Mobile cards */}
+                        <div className="space-y-2 md:hidden">
+                          {visiblePackages.map((p) => (
+                            <div
+                              key={`${p.name}-${p.architecture ?? ''}`}
+                              className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <span className="font-mono font-semibold text-white">{p.name}</span>
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                    p.is_security
+                                      ? 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30'
+                                      : 'bg-slate-800 text-slate-300'
+                                  }`}
+                                >
+                                  {p.is_security
+                                    ? t('dashboard.updates.badgeSecurity')
+                                    : t('dashboard.updates.badgeStandard')}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px]">
+                                <span className="text-slate-400">{p.current_version || '—'}</span>
+                                <span className="text-slate-500">→</span>
+                                <span className="text-emerald-400">{p.available_version}</span>
+                              </div>
+                              {p.repository && (
+                                <div className="mt-1 text-[11px] text-slate-500">{p.repository}</div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Desktop table */}
+                        <div className="hidden overflow-x-auto md:block">
+                          <table className="w-full text-left text-xs">
+                            <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
+                              <tr>
+                                <th className="py-2 pr-4">{t('dashboard.updates.colPackage')}</th>
+                                <th className="py-2 pr-4">{t('dashboard.updates.colCurrent')}</th>
+                                <th className="py-2 pr-4">{t('dashboard.updates.colAvailable')}</th>
+                                <th className="py-2 pr-4">{t('dashboard.updates.colRepo')}</th>
+                                <th className="py-2 text-right">{t('dashboard.updates.colType')}</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/70">
+                              {visiblePackages.map((p) => (
+                                <tr key={`${p.name}-${p.architecture ?? ''}`} className="hover:bg-slate-800/30">
+                                  <td className="py-2 pr-4 font-mono font-medium text-white">
+                                    {p.name}
+                                    {p.architecture && (
+                                      <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                                        {p.architecture}
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 pr-4 font-mono text-slate-400">
+                                    {p.current_version || '—'}
+                                  </td>
+                                  <td className="py-2 pr-4 font-mono text-emerald-400">
+                                    {p.available_version}
+                                  </td>
+                                  <td className="py-2 pr-4 text-slate-400">
+                                    {p.repository || '—'}
+                                  </td>
+                                  <td className="py-2 text-right">
+                                    <span
+                                      className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                        p.is_security
+                                          ? 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-500/30'
+                                          : 'bg-slate-800 text-slate-300'
+                                      }`}
+                                    >
+                                      {p.is_security
+                                        ? t('dashboard.updates.badgeSecurity')
+                                        : t('dashboard.updates.badgeStandard')}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
+                    )}
+
+                    {hostUpdates.total_updates > hostUpdates.packages.length && (
+                      <p className="text-[11px] text-slate-400">
+                        {t('dashboard.updates.cappedNotice', {
+                          shown: hostUpdates.packages.length,
+                          total: hostUpdates.total_updates,
+                        })}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
+            </>
+          ) : null}
+        </div>
       )}
     </div>
   );

@@ -843,9 +843,9 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <form
             onSubmit={handlePasswordChange}
-            className="max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-sm flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
           >
-            <div className="mb-4 flex items-center justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-3.5">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
                 <KeyRound className="h-4 w-4 text-amber-400" />
                 {t('shell.auth.changePassword')}
@@ -861,6 +861,7 @@ export default function App() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+            <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {pwdMsg && (
               <div
                 className={`mb-3 rounded-lg border p-2 text-xs ${
@@ -886,7 +887,8 @@ export default function App() {
                 onChange={(e) => setConfirmPwd(e.target.value)}
               />
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+            </div>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-5 py-3">
               <button
                 type="button"
                 disabled={pwdBusy}
@@ -912,8 +914,8 @@ export default function App() {
       {/* Update Info Modal */}
       {isAdmin && showUpdateModal && updateInfo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
+          <div className="flex max-h-[90dvh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-3.5">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
                 <ArrowUpCircle className="h-4 w-4 text-sky-400" />
                 {t('shell.update.modalTitle')}
@@ -930,7 +932,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs">
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
                   <div className="text-slate-400">{t('shell.update.currentVersion')}</div>
@@ -1030,7 +1032,7 @@ export default function App() {
               )}
             </div>
 
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-5 py-3">
               <button
                 type="button"
                 disabled={checkingUpdate || isUpdating}

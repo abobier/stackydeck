@@ -712,6 +712,47 @@ export const en = {
   'containers.pruneModal.tooltip.cancel': 'Cancel Docker prune',
   'containers.pruneModal.tooltip.confirm':
     'Permanently remove the selected unused Docker resources',
+
+  // Dashboard host OS updates tab
+  'dashboard.tabs.updates': 'Updates',
+  'dashboard.tabs.tooltip.updates': 'View available OS package updates on the VPS host',
+  'dashboard.updates.title': 'VPS System Updates',
+  'dashboard.updates.subtitle': 'Available OS package updates detected from the host distribution.',
+  'dashboard.updates.refresh': 'Refresh',
+  'dashboard.updates.tooltip.refresh': 'Re-scan host OS package updates now',
+  'dashboard.updates.distroLabel': 'Distribution',
+  'dashboard.updates.pkgManagerLabel': 'Package manager',
+  'dashboard.updates.cacheUpdated': 'Cache updated: {date}',
+  'dashboard.updates.kpiAvailable': 'Available updates',
+  'dashboard.updates.kpiSecurity': 'Security updates',
+  'dashboard.updates.kpiStatus': 'Status',
+  'dashboard.updates.statusUpToDate': 'Up to date',
+  'dashboard.updates.statusUpdatesAvailable': 'Updates pending',
+  'dashboard.updates.statusRebootRequired': 'Reboot required',
+  'dashboard.updates.rebootHint': 'A system reboot is required to finish applying kernel or core updates.',
+  'dashboard.updates.commandLabel': 'Recommended SSH update command',
+  'dashboard.updates.copy': 'Copy',
+  'dashboard.updates.copied': 'Copied',
+  'dashboard.updates.tooltip.copyCmd': 'Copy update command to clipboard',
+  'dashboard.updates.searchPlaceholder': 'Filter packages or repositories…',
+  'dashboard.updates.securityOnly': 'Security only',
+  'dashboard.updates.tooltip.securityOnly': 'Toggle filter to show only security updates',
+  'dashboard.updates.colPackage': 'Package',
+  'dashboard.updates.colCurrent': 'Installed',
+  'dashboard.updates.colAvailable': 'Available',
+  'dashboard.updates.colRepo': 'Repository',
+  'dashboard.updates.colType': 'Type',
+  'dashboard.updates.badgeSecurity': 'Security',
+  'dashboard.updates.badgeStandard': 'Standard',
+  'dashboard.updates.upToDateTitle': 'System is up to date',
+  'dashboard.updates.upToDateDesc': 'No pending OS package updates were found in the host package cache.',
+  'dashboard.updates.noMatches': 'No packages match the current filter.',
+  'dashboard.updates.cappedNotice': 'Showing {shown} of {total} available updates.',
+  'dashboard.updates.unavailableTitle': 'Host OS update listing is not available yet',
+  'dashboard.updates.aptSetupHint':
+    'To enable Debian/Ubuntu APT scanning inside Docker, pull the latest docker-compose.yml (adds read-only mounts for /etc/os-release, /var/lib/dpkg, and /var/lib/apt/lists) and restart StackyDeck:',
+  'dashboard.updates.snapshotSetupHint':
+    'For non-APT distributions inside Docker, add a cron job on the host that writes the update check output to /var/log/stackydeck-updates.txt (already mounted read-only):',
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -796,9 +796,9 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <form
             onSubmit={handleSave}
-            className="max-h-[90dvh] w-full max-w-lg space-y-4 overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
               <h3 className="text-sm font-semibold text-white">
                 {form.tile_key === null ? t('apps.modal.createTitle') : t('apps.modal.editTitle')}
               </h3>
@@ -813,6 +813,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
               </button>
             </div>
 
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
             {modalErr && (
               <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
                 {modalErr}
@@ -1129,7 +1130,9 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-5 py-3">
               <div>
                 {form.tile_key !== null && (form.is_custom || form.customized) && (
                   <button

@@ -918,9 +918,9 @@ export default function Proxy({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={submitForm}
-            className="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5"
+            className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
           >
-            <div className="mb-4 flex items-center justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3.5 sm:px-5">
               <h3 className="text-base font-semibold text-white">
                 {editing ? t('proxy.modal.editTitle') : t('proxy.modal.createTitle')}
               </h3>
@@ -935,7 +935,7 @@ export default function Proxy({
               </button>
             </div>
 
-            <div className="space-y-3">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
                   {t('proxy.modal.domainsLabel')}
@@ -1048,7 +1048,7 @@ export default function Proxy({
               </div>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
               <button
                 type="button"
                 title={t('common.cancel')}
@@ -1075,9 +1075,9 @@ export default function Proxy({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={handleIssueSsl}
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5"
+            className="flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
           >
-            <div className="mb-3 flex items-center justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3.5 sm:px-5">
               <h3 className="flex items-center gap-2 text-base font-semibold text-white">
                 <Lock className="h-4 w-4 text-emerald-400" />
                 {t('proxy.ssl.title')}
@@ -1092,13 +1092,13 @@ export default function Proxy({
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <p className="mb-3 text-xs text-slate-400">
-              {t('proxy.ssl.domains')}{' '}
-              <strong className="text-slate-200">{sslTarget.domains.join(', ')}</strong>
-              <br />
-              {t('proxy.ssl.dnsNote')}
-            </p>
-            <div className="space-y-3">
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+              <p className="text-xs text-slate-400">
+                {t('proxy.ssl.domains')}{' '}
+                <strong className="text-slate-200">{sslTarget.domains.join(', ')}</strong>
+                <br />
+                {t('proxy.ssl.dnsNote')}
+              </p>
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
                   {t('proxy.ssl.emailLabel')}
@@ -1121,7 +1121,7 @@ export default function Proxy({
                 {t('proxy.ssl.forceRedirect')}
               </label>
             </div>
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
               <button
                 type="button"
                 title={t('common.cancel')}
@@ -1148,9 +1148,9 @@ export default function Proxy({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
           <form
             onSubmit={handleAssistantSubmit}
-            className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl sm:p-5"
+            className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
           >
-            <div className="mb-3 flex items-center justify-between">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3.5 sm:px-5">
               <div>
                 <h3 className="flex items-center gap-2 text-base font-semibold text-white">
                   <Sparkles className="h-4 w-4 text-sky-400" />
@@ -1172,13 +1172,12 @@ export default function Proxy({
               </button>
             </div>
 
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-xs sm:p-5">
             {assistantError && (
-              <div className="mb-3 whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
+              <div className="whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
                 {assistantError}
               </div>
             )}
-
-            <div className="space-y-3 text-xs">
               <div>
                 <label className="mb-1 block text-slate-300">
                   {t('proxy.assistant.domainLabel')}
@@ -1298,7 +1297,7 @@ export default function Proxy({
               </div>
             </div>
 
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
               <button
                 type="button"
                 disabled={busy}

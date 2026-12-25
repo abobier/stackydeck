@@ -328,8 +328,13 @@ async fn rbac_enforces_superadmin_admin_and_user_boundaries() {
     let user_cookie = login_cookie(&app, "viewer@example.be", "ViewerPassword123").await;
     let admin_cookie = login_cookie(&app, "ops@example.be", "OpsAdminPassword123").await;
 
-    // Standard user can read apps, metrics, security stats, and change own password
-    for allowed in ["/api/apps", "/api/metrics/current", "/api/security/stats"] {
+    // Standard user can read apps, metrics, security stats, host updates, and change own password
+    for allowed in [
+        "/api/apps",
+        "/api/metrics/current",
+        "/api/security/stats",
+        "/api/system/host-updates",
+    ] {
         let (st, _, _) = send_req(&app, Method::GET, allowed, Some(&user_cookie), None).await;
         assert_eq!(st, StatusCode::OK, "expected 200 for user on {allowed}");
     }

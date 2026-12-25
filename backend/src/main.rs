@@ -10,6 +10,7 @@ mod security;
 mod settings;
 mod stacks;
 mod state;
+mod system_updates;
 mod update;
 #[cfg(test)]
 mod integration_tests;
@@ -78,6 +79,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/metrics/history", get(metrics::get_history))
         .route("/api/ws/metrics", get(metrics::ws_metrics))
         .route("/api/security/stats", get(security::get_security_stats))
+        .route("/api/system/host-updates", get(system_updates::get_host_updates))
         // Read-only containers list for Dashboard & apps launcher list
         .route("/api/containers", get(docker_api::list_containers))
         .route("/api/apps", get(apps::list_apps))

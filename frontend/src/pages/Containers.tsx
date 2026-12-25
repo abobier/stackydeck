@@ -626,7 +626,7 @@ function UpdateAllModal({
       }}
     >
       <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Download className="h-4 w-4 text-sky-400" />
             <h3 className="text-sm font-semibold text-white">
@@ -644,7 +644,7 @@ function UpdateAllModal({
           </button>
         </div>
 
-        <div className="space-y-4 overflow-y-auto p-5 text-xs">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
           <p className="text-slate-300">{t('containers.updateAllModal.desc')}</p>
 
           <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
@@ -679,7 +679,7 @@ function UpdateAllModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
           <button
             type="button"
             title={t('containers.updateAllModal.tooltip.cancel')}
@@ -726,7 +726,7 @@ function PruneModal({
       }}
     >
       <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <Trash2 className="h-4 w-4 text-amber-400" />
             <h3 className="text-sm font-semibold text-white">{t('containers.pruneModal.title')}</h3>
@@ -742,7 +742,7 @@ function PruneModal({
           </button>
         </div>
 
-        <div className="space-y-3 overflow-y-auto p-5 text-xs">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs">
           <p className="text-slate-300">{t('containers.pruneModal.desc')}</p>
 
           <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 hover:border-slate-700">
@@ -850,7 +850,7 @@ function PruneModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
           <button
             type="button"
             title={t('containers.pruneModal.tooltip.cancel')}

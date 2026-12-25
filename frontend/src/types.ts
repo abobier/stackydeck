@@ -256,6 +256,37 @@ export interface SecurityStats {
   firewall: FirewallStats;
 }
 
+export interface HostDistroInfo {
+  id: string;
+  name: string;
+  version: string;
+  family: string;
+  package_manager: string;
+  update_command: string;
+}
+
+export interface SystemPackageUpdate {
+  name: string;
+  current_version: string;
+  available_version: string;
+  architecture: string | null;
+  repository: string | null;
+  is_security: boolean;
+}
+
+export interface HostUpdatesResponse {
+  available: boolean;
+  source: string;
+  distro: HostDistroInfo;
+  total_updates: number;
+  security_updates: number;
+  reboot_required: boolean;
+  cache_updated_at: number | null;
+  checked_at: number;
+  packages: SystemPackageUpdate[];
+  note: string | null;
+}
+
 export interface AppTile {
   tile_key: string;
   display_name: string;

@@ -34,15 +34,40 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Determine release channel
+        id: channel
+        shell: bash
+        run: |
+          IS_STABLE="false"
+          IS_PRERELEASE="false"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ "$VERSION" == *-* ]]; then
+              IS_PRERELEASE="true"
+            else
+              PATCH="$(printf '%s' "$VERSION" | cut -d. -f3)"
+              if [[ "$PATCH" =~ ^[0-9]+$ ]] && [ "$PATCH" -gt 0 ]; then
+                IS_PRERELEASE="true"
+              else
+                IS_STABLE="true"
+              fi
+            fi
+          fi
+          echo "is_stable=${IS_STABLE}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Channel for ${GITHUB_REF_NAME}: is_stable=${IS_STABLE}, is_prerelease=${IS_PRERELEASE}"
+
       - name: Extract Docker metadata (tags & labels)
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=latest,enable=${{ steps.channel.outputs.is_stable == 'true' }}
+            type=raw,value=prerelease,enable=${{ steps.channel.outputs.is_prerelease == 'true' }}
+            type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.channel.outputs.is_stable == 'true' }}
             type=sha,prefix=sha-
 
       - name: Build and push Docker image
@@ -79,6 +104,15 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           VERSION="${TAG#v}"
+          IS_PRERELEASE="false"
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            PATCH="$(printf '%s' "$VERSION" | cut -d. -f3)"
+            if [[ "$PATCH" =~ ^[0-9]+$ ]] && [ "$PATCH" -gt 0 ]; then
+              IS_PRERELEASE="true"
+            fi
+          fi
           PREV_TAG="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
           NOTES_FILE="$(mktemp)"
 
@@ -113,7 +147,11 @@ jobs:
             echo ""
             echo "### Docker Image"
             echo "- \`ghcr.io/${GITHUB_REPOSITORY}:${VERSION}\`"
-            echo "- \`ghcr.io/${GITHUB_REPOSITORY}:latest\`"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              echo "- \`ghcr.io/${GITHUB_REPOSITORY}:prerelease\` (patch pre-release — does not move \`:latest\`)"
+            else
+              echo "- \`ghcr.io/${GITHUB_REPOSITORY}:latest\`"
+            fi
             if [ -n "$PREV_TAG" ]; then
               echo ""
               echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${PREV_TAG}...${TAG}"
@@ -121,12 +159,29 @@ jobs:
           } > "$NOTES_FILE"
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" \
-              --title "$TAG" \
-              --notes-file "$NOTES_FILE"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              gh release create "$TAG" \
+                --title "$TAG" \
+                --notes-file "$NOTES_FILE" \
+                --prerelease
+            else
+              gh release create "$TAG" \
+                --title "$TAG" \
+                --notes-file "$NOTES_FILE" \
+                --latest
+            fi
           else
-            gh release edit "$TAG" \
-              --title "$TAG" \
-              --notes-file "$NOTES_FILE"
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              gh release edit "$TAG" \
+                --title "$TAG" \
+                --notes-file "$NOTES_FILE" \
+                --prerelease
+            else
+              gh release edit "$TAG" \
+                --title "$TAG" \
+                --notes-file "$NOTES_FILE" \
+                --prerelease=false \
+                --latest
+            fi
           fi
           rm -f "$NOTES_FILE"

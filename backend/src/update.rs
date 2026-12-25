@@ -126,6 +126,53 @@ struct GitHubRelease {
     html_url: String,
     name: Option<String>,
     published_at: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    draft: bool,
+}
+
+fn has_semver_prerelease_suffix(tag: &str) -> bool {
+    tag.trim().contains('-')
+}
+
+fn release_to_update_info(
+    current: &str,
+    rel: GitHubRelease,
+    now: i64,
+    etag: Option<String>,
+) -> UpdateInfo {
+    if rel.prerelease || rel.draft || has_semver_prerelease_suffix(&rel.tag_name) {
+        return UpdateInfo {
+            current_version: current.to_string(),
+            latest_version: None,
+            update_available: false,
+            release_url: None,
+            release_name: None,
+            published_at: None,
+            checked_at: now,
+            error: None,
+            etag,
+        };
+    }
+
+    let clean_latest = rel
+        .tag_name
+        .trim()
+        .trim_start_matches(|c| c == 'v' || c == 'V')
+        .to_string();
+    let available = is_newer_version(current, &rel.tag_name);
+    UpdateInfo {
+        current_version: current.to_string(),
+        latest_version: Some(clean_latest),
+        update_available: available,
+        release_url: Some(rel.html_url),
+        release_name: rel.name,
+        published_at: rel.published_at,
+        checked_at: now,
+        error: None,
+        etag,
+    }
 }
 
 fn parse_semver(v: &str) -> Option<(u64, u64, u64)> {
@@ -263,25 +310,7 @@ pub async fn check_update(
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
             match resp.json::<GitHubRelease>().await {
-                Ok(rel) => {
-                    let clean_latest = rel
-                        .tag_name
-                        .trim()
-                        .trim_start_matches(|c| c == 'v' || c == 'V')
-                        .to_string();
-                    let available = is_newer_version(&current, &rel.tag_name);
-                    UpdateInfo {
-                        current_version: current,
-                        latest_version: Some(clean_latest),
-                        update_available: available,
-                        release_url: Some(rel.html_url),
-                        release_name: rel.name,
-                        published_at: rel.published_at,
-                        checked_at: now,
-                        error: None,
-                        etag,
-                    }
-                }
+                Ok(rel) => release_to_update_info(&current, rel, now, etag),
                 Err(e) => {
                     tracing::warn!("Update check JSON parse failed: {e}");
                     UpdateInfo {
@@ -653,5 +682,56 @@ mod tests {
     #[test]
     fn builds_shared_http_client() {
         assert!(shared_http_client().is_ok());
+    }
+
+    #[test]
+    fn ignores_prerelease_and_draft_github_releases() {
+        let pre = GitHubRelease {
+            tag_name: "v0.7.1".to_string(),
+            html_url: "https://github.com/abobier/stackydeck/releases/tag/v0.7.1".to_string(),
+            name: Some("v0.7.1".to_string()),
+            published_at: None,
+            prerelease: true,
+            draft: false,
+        };
+        let info_pre = release_to_update_info("0.6.1", pre, 1_000, None);
+        assert!(!info_pre.update_available);
+        assert_eq!(info_pre.latest_version, None);
+
+        let draft = GitHubRelease {
+            tag_name: "v0.7.0".to_string(),
+            html_url: "https://github.com/abobier/stackydeck/releases/tag/v0.7.0".to_string(),
+            name: Some("v0.7.0".to_string()),
+            published_at: None,
+            prerelease: false,
+            draft: true,
+        };
+        let info_draft = release_to_update_info("0.6.1", draft, 1_000, None);
+        assert!(!info_draft.update_available);
+        assert_eq!(info_draft.latest_version, None);
+
+        let rc = GitHubRelease {
+            tag_name: "v0.7.0-rc1".to_string(),
+            html_url: "https://github.com/abobier/stackydeck/releases/tag/v0.7.0-rc1".to_string(),
+            name: Some("v0.7.0-rc1".to_string()),
+            published_at: None,
+            prerelease: false,
+            draft: false,
+        };
+        let info_rc = release_to_update_info("0.6.1", rc, 1_000, None);
+        assert!(!info_rc.update_available);
+        assert_eq!(info_rc.latest_version, None);
+
+        let stable = GitHubRelease {
+            tag_name: "v0.7.0".to_string(),
+            html_url: "https://github.com/abobier/stackydeck/releases/tag/v0.7.0".to_string(),
+            name: Some("v0.7.0".to_string()),
+            published_at: None,
+            prerelease: false,
+            draft: false,
+        };
+        let info_stable = release_to_update_info("0.6.1", stable, 1_000, None);
+        assert!(info_stable.update_available);
+        assert_eq!(info_stable.latest_version.as_deref(), Some("0.7.0"));
     }
 }

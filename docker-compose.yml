@@ -35,6 +35,9 @@ services:
       - /var/log:/host/var/log:ro
       - /var/lib/fail2ban:/host/var/lib/fail2ban:ro
       - /etc/ufw:/host/etc/ufw:ro
+      - /etc/os-release:/host/etc/os-release:ro
+      - /var/lib/dpkg:/host/var/lib/dpkg:ro
+      - /var/lib/apt/lists:/host/var/lib/apt/lists:ro
       - stackydeck_data:/data
       - nginx_conf:/etc/nginx/conf.d
       - certbot_conf:/etc/letsencrypt:ro

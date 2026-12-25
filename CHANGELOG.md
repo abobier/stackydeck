@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.0]
+- **VPS System Updates in Dashboard (`GET /api/system/host-updates`)**: adds a dedicated **Updates** tab showing available OS package updates tailored to the host distribution (**Debian/Ubuntu `apt`**, **RHEL/Rocky/Alma/Fedora `dnf`**, **Alpine `apk`**, **Arch/Manjaro `pacman`**, **openSUSE/SLES `zypper`**). Uses a pure-Rust APT scanner with exact `dpkg` version comparison, zero subprocesses, and 5-minute caching; supports security-only filtering, reboot-required detection, a copyable SSH update command, optional `/var/log/stackydeck-updates.txt` snapshots for non-APT distros in Docker, and read-only host mounts in `docker-compose.yml` (`/etc/os-release`, `/var/lib/dpkg`, `/var/lib/apt/lists`).
+- **Pinned modal headers and footers**: keeps modal titles fixed at the top and validation/cancel buttons fixed at the bottom while only the body scrolls across all add/edit and action modals (**Apps**, **Nginx Proxy & SSL** ×3, **New/Edit Stack**, **Compose Up/Down options**, **Change Password**, **Update Info**, **Update All / Docker Prune**, and **Execution Output**).
+- **Pre-release channel for patches & Release-only update checks**: updates `.github/workflows/docker.yml` so patch tags (`PATCH > 0` or `-` suffix) are published as **GitHub Pre-releases** (`:X.Y.Z` / `:prerelease`, without moving `:latest`), while minor/major tags (`PATCH == 0`) are published as full **GitHub Releases** (`:X.Y.0`, `:X.Y`, `:latest`). Reinforces `backend/src/update.rs` to explicitly ignore GitHub pre-releases and drafts (unit-tested).
+- **Tests & translations**: adds Rust unit tests (`system_updates.rs`, `update.rs`) and RBAC check (`integration_tests.rs`), keeps full EN/FR parity (`654 / 654` keys), `0` missing tooltips, and balanced JSX.
+
 ## [v0.6.1]
 - **Compose wizard default container name**: initializes each service's `container_name` to match its service name (including preset services), automatically keeps `container_name` in sync when renaming the service unless manually customized (`renameWizardService`), and ensures Nginx proxy target detection honors `container_name`.
 - **Tests**: adds unit tests in `frontend/src/composeWizard.test.ts` covering defaulting, renaming, `depends_on` updates, custom `container_name` preservation, and generated YAML.

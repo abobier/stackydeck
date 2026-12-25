@@ -969,8 +969,8 @@ function ComposeOptionsModal({
         if (ev.target === ev.currentTarget) onClose();
       }}
     >
-      <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-5 py-3.5">
           <div className="flex items-center gap-2">
             {mode === 'up' ? (
               <Play className="h-4 w-4 text-emerald-400" />
@@ -994,7 +994,7 @@ function ComposeOptionsModal({
           </button>
         </div>
 
-        <div className="space-y-3 p-5">
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
           {mode === 'up' ? (
             <div className="space-y-2.5">
               <OptionCheckbox
@@ -1084,7 +1084,7 @@ function ComposeOptionsModal({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
           <button
             type="button"
             title={t('common.cancel')}

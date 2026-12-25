@@ -1112,9 +1112,9 @@ export default function NewStackModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 sm:p-4">
-      <div className="flex h-[100dvh] w-full flex-col rounded-none border-0 border-slate-700 bg-slate-900 shadow-2xl sm:h-auto sm:max-h-[92vh] sm:max-w-4xl sm:rounded-xl sm:border">
+      <div className="flex h-[100dvh] w-full flex-col overflow-hidden rounded-none border-0 border-slate-700 bg-slate-900 shadow-2xl sm:h-auto sm:max-h-[92vh] sm:max-w-4xl sm:rounded-xl sm:border">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-5 sm:py-4">
           <div>
             <h3 className="text-base font-semibold text-white">
               {isEdit ? t('editStack.title', { name: stackName }) : t('newStack.title')}
@@ -1136,7 +1136,7 @@ export default function NewStackModal({
 
         {/* 3 Mode Selector Tabs (create mode only) */}
         {!isEdit && (
-          <div className="grid grid-cols-3 gap-2 border-b border-slate-800 bg-slate-950/50 p-3">
+          <div className="grid shrink-0 grid-cols-3 gap-2 border-b border-slate-800 bg-slate-950/50 p-3">
             <ModeCard
               active={mode === 'wizard'}
               onClick={() => {
@@ -1172,7 +1172,7 @@ export default function NewStackModal({
         )}
 
         {/* Body */}
-        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 sm:p-5">
           {error && (
             <div className="whitespace-pre-wrap rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
               {error}
@@ -1931,7 +1931,7 @@ export default function NewStackModal({
         </div>
 
         {/* Footer */}
-        <div className="pb-safe flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
+        <div className="pb-safe flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-3 sm:px-5 sm:py-3.5">
           <button
             type="button"
             title={t('common.cancel')}
