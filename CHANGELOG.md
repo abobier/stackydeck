@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.2]
+- **Test fix**: adds the missing `include_prereleases` field to `UpdateSettingsPayload` test fixtures in `backend/src/settings.rs` (superseding the unbuilt `v0.7.1` tag).
+- **Includes all `v0.7.1` features**: opt-in `include_prereleases` channel setting (disabled by default) in **Settings → General → Updates**, channel-aware self-update targeting (`:X.Y.Z` vs `:latest`), and visible amber **Pre-release** / **PRE** badges across StackyDeck when running a pre-release build.
+
 ## [v0.7.1]
 - **Opt-in pre-release update channel in Settings**: adds a persisted `include_prereleases` option (disabled by default) in **Settings → General → Updates** so admins can choose to check and install GitHub patch pre-releases (`vX.Y.Z`, `Z > 0`). Toggling the option immediately clears the update cache and re-checks the active channel. `POST /api/system/update/apply` resolves the matching registry tag (`:X.Y.Z` for pre-releases, returning cleanly to `:latest` on stable releases) and persists `STACKYDECK_IMAGE` in `.env`.
 - **Visible pre-release indicators across StackyDeck**: exposes `is_prerelease` on `AuthStatus` and `current_is_prerelease` / `latest_is_prerelease` / `include_prereleases` on `UpdateInfo`. Displays amber **Pre-release** / **PRE** badges in the sidebar/header brand logo, mobile top bar, desktop sidebar footer (for admins and standard users), update banner, update modal (showing the active channel and matching manual command), and Settings Updates card.
