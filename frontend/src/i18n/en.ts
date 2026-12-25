@@ -124,6 +124,17 @@ export const en = {
   'dashboard.security.fw.rulesCount': 'Active rules',
   'dashboard.security.fw.blocked24h': 'Blocked (24h)',
   'dashboard.security.fw.rules': 'Rules',
+  'dashboard.security.fw.defaultPolicies': 'Default policies',
+  'dashboard.security.fw.dirIn': 'Incoming',
+  'dashboard.security.fw.dirOut': 'Outgoing',
+  'dashboard.security.fw.dirRouted': 'Routed',
+  'dashboard.security.fw.blockingRules': 'Blocking rules',
+  'dashboard.security.fw.allowedRules': 'Allowed rules',
+  'dashboard.security.fw.defaultBadge': 'Default',
+  'dashboard.security.fw.defaultInDesc': 'All other incoming traffic',
+  'dashboard.security.fw.defaultOutDesc': 'All other outgoing traffic',
+  'dashboard.security.fw.defaultRoutedDesc': 'Forwarded / routed traffic',
+  'dashboard.security.fw.noBlockingRules': 'No blocking rules active.',
   'dashboard.security.fw.topPorts': 'Top targeted ports',
   'dashboard.security.fw.topIps': 'Top blocked IPs',
   'dashboard.security.fw.recentBlocks': 'Recent blocks',
@@ -351,6 +362,14 @@ export const en = {
   'proxy.ssl.forceRedirect': 'Force HTTP → HTTPS redirect (301)',
   'proxy.ssl.generating': 'Generating...',
   'proxy.ssl.generateBtn': 'Issue SSL certificate',
+  'proxy.ssl.runningHint':
+    "Requesting/renewing Let's Encrypt certificate with Certbot on the server. Please wait…",
+  'proxy.ssl.activatedNoOutput': "Let's Encrypt certificate enabled successfully.",
+  'proxy.section.user': 'Application proxy hosts',
+  'proxy.section.userEmpty': 'No application proxy hosts configured yet.',
+  'proxy.section.protected': 'StackyDeck protected domains',
+  'proxy.section.protectedNote':
+    'Deletion disabled to preserve access to StackyDeck (editing & SSL remain allowed).',
 
   // Settings
   'settings.title': 'Settings & Configuration',
@@ -642,6 +661,57 @@ export const en = {
     'Storage directories (STACKS_DIR, CONFIGS_DIR, DATA_DIR) and global .env variables',
   'settings.tabs.tooltip.users': 'Manage user accounts, roles, and password resets',
   'settings.tabs.tooltip.account': 'Language, theme, and personal password',
+
+  // Bulk container update & Docker prune
+  'containers.updateAll': 'Update all',
+  'containers.tooltip.updateAll':
+    'Pull latest images and recreate/restart all active stacks and standalone containers (excludes StackyDeck system containers)',
+  'containers.prune': 'Docker Prune',
+  'containers.tooltip.prune':
+    'Remove unused stopped containers, images, volumes, and networks to reclaim disk space',
+  'containers.updateAllModal.title': 'Update all containers',
+  'containers.updateAllModal.desc':
+    'Pulls the latest images and recreates all running Compose stacks, then pulls and restarts standalone running containers.',
+  'containers.updateAllModal.systemNote':
+    'Protected StackyDeck system containers (stackydeck, nginx, certbot) are always excluded.',
+  'containers.updateAllModal.includeStopped': 'Also update & start stopped Compose stacks',
+  'containers.updateAllModal.includeStoppedDesc':
+    'When enabled, stopped Compose stacks will also be pulled and started with docker compose up -d.',
+  'containers.updateAllModal.commandPreview': 'Action preview',
+  'containers.updateAllModal.commandRunning':
+    'docker compose pull && docker compose up -d --remove-orphans (running stacks) + standalone pull & restart',
+  'containers.updateAllModal.commandAll':
+    'docker compose pull && docker compose up -d --remove-orphans (all stacks, including stopped) + standalone pull & restart',
+  'containers.updateAllModal.confirm': 'Update all now',
+  'containers.updateAllModal.runningHint':
+    'Pulling latest images and restarting containers. This may take a few minutes…',
+  'containers.updateAllModal.tooltip.cancel': 'Cancel bulk update',
+  'containers.updateAllModal.tooltip.confirm':
+    'Start pulling latest images and restarting all eligible containers',
+  'containers.pruneModal.title': 'Docker Prune (Reclaim disk space)',
+  'containers.pruneModal.desc':
+    'Select the unused Docker resources you want to permanently remove. Running containers and volumes/images in use are never removed.',
+  'containers.pruneModal.containers': 'Stopped containers',
+  'containers.pruneModal.containersDesc': 'Remove all stopped containers (docker container prune -f).',
+  'containers.pruneModal.images': 'Unused images',
+  'containers.pruneModal.imagesDesc': 'Remove unused Docker images to free disk space.',
+  'containers.pruneModal.allUnusedImages': 'Remove all unused images (not only dangling)',
+  'containers.pruneModal.allUnusedImagesDesc':
+    'Passes -a to also delete tagged images not referenced by any container.',
+  'containers.pruneModal.volumes': 'Unused volumes',
+  'containers.pruneModal.volumesDesc':
+    'Warning: permanently deletes all unused Docker volumes (including named volumes not mounted by any container) and their data!',
+  'containers.pruneModal.networks': 'Unused networks',
+  'containers.pruneModal.networksDesc':
+    'Remove custom Docker networks not used by any container (docker network prune -f).',
+  'containers.pruneModal.selectOneHint': 'Select at least one resource type to prune.',
+  'containers.pruneModal.commandPreview': 'Equivalent command',
+  'containers.pruneModal.confirm': 'Run prune',
+  'containers.pruneModal.runningHint':
+    'Removing selected unused Docker resources and calculating reclaimed space…',
+  'containers.pruneModal.tooltip.cancel': 'Cancel Docker prune',
+  'containers.pruneModal.tooltip.confirm':
+    'Permanently remove the selected unused Docker resources',
 } as const;
 
 export type TranslationKey = keyof typeof en;

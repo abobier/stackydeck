@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import LoadingSpinner from '../components/LoadingSpinner';
 import {
   buildAutoIconUrls,
   dashboardIconUrl,
@@ -622,8 +623,8 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
 
       {/* Tiles Grid */}
       {loading && tiles.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/50 p-10 text-center text-sm text-slate-400">
-          {t('common.loading')}
+        <div className="rounded-xl border border-slate-800 bg-slate-900/50">
+          <LoadingSpinner />
         </div>
       ) : tiles.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-800 p-10 text-center">

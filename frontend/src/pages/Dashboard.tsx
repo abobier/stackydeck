@@ -13,6 +13,7 @@ import {
   Flame,
   RefreshCw,
   X,
+  Loader2,
 } from 'lucide-react';
 import {
   Area,
@@ -24,6 +25,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
+import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
 import { useTheme } from '../theme';
 import type { ContainerInfo, MetricsPoint, MetricsSnapshot, SecurityStats } from '../types';
@@ -45,7 +47,9 @@ export default function Dashboard() {
   const [history, setHistory] = useState<MetricsPoint[]>([]);
   const [minutes, setMinutes] = useState(60);
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
+  const [loadingContainers, setLoadingContainers] = useState(true);
   const [security, setSecurity] = useState<SecurityStats | null>(null);
+  const [loadingSecurity, setLoadingSecurity] = useState(true);
   const [refreshingSec, setRefreshingSec] = useState(false);
   const [mountHintDismissed, setMountHintDismissed] = useState(false);
 
@@ -61,6 +65,7 @@ export default function Dashboard() {
       // ignore optional host stats errors
     } finally {
       setRefreshingSec(false);
+      setLoadingSecurity(false);
     }
   };
 
@@ -79,7 +84,8 @@ export default function Dashboard() {
 
     apiRequest<ContainerInfo[]>('/api/containers?stats=true')
       .then(setContainers)
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoadingContainers(false));
 
     const ws = new WebSocket(wsUrl('/api/ws/metrics'));
     ws.onmessage = (ev) => {
@@ -185,8 +191,9 @@ export default function Dashboard() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-lg font-semibold text-white">
-                {live?.host.hostname ?? t('dashboard.loading')}
+              <h2 className="inline-flex items-center gap-2 text-lg font-semibold text-white">
+                {!live && <Loader2 className="h-4 w-4 animate-spin text-sky-400" />}
+                <span>{live?.host.hostname ?? t('dashboard.loading')}</span>
               </h2>
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs font-medium text-emerald-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -481,7 +488,11 @@ export default function Dashboard() {
 
       {/* Security tab (Fail2ban & Firewall) */}
       {activeTab === 'security' && (
-      security && (security.fail2ban.available || security.firewall.available) ? (
+      loadingSecurity && !security ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+          <LoadingSpinner />
+        </div>
+      ) : security && (security.fail2ban.available || security.firewall.available) ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-400">
@@ -655,40 +666,179 @@ export default function Dashboard() {
                   </div>
                 </div>
 
-                {security.firewall.rules.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                      {t('dashboard.security.fw.rules')}
+                {(() => {
+                  const defaultPolicies = security.firewall.default_policies ?? {
+                    incoming: 'DENY',
+                    outgoing: 'ALLOW',
+                    routed: 'DENY',
+                  };
+                  const policyEntries = [
+                    {
+                      key: 'in',
+                      dirCode: 'IN',
+                      label: t('dashboard.security.fw.dirIn'),
+                      desc: t('dashboard.security.fw.defaultInDesc'),
+                      action: defaultPolicies.incoming,
+                    },
+                    {
+                      key: 'out',
+                      dirCode: 'OUT',
+                      label: t('dashboard.security.fw.dirOut'),
+                      desc: t('dashboard.security.fw.defaultOutDesc'),
+                      action: defaultPolicies.outgoing,
+                    },
+                    {
+                      key: 'routed',
+                      dirCode: 'ROUTED',
+                      label: t('dashboard.security.fw.dirRouted'),
+                      desc: t('dashboard.security.fw.defaultRoutedDesc'),
+                      action: defaultPolicies.routed,
+                    },
+                  ];
+                  const defaultBlockingEntries = policyEntries.filter(
+                    (p) => p.action === 'DENY' || p.action === 'REJECT'
+                  );
+                  const blockingRules = security.firewall.rules.filter((r) => r.action !== 'ALLOW');
+                  const allowedRules = security.firewall.rules.filter((r) => r.action === 'ALLOW');
+                  const totalBlocking = blockingRules.length + defaultBlockingEntries.length;
+
+                  return (
+                    <div className="space-y-3">
+                      {/* Default policies strip */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                          {t('dashboard.security.fw.defaultPolicies')}
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          {policyEntries.map((p) => {
+                            const isBlock = p.action === 'DENY' || p.action === 'REJECT';
+                            return (
+                              <div
+                                key={p.key}
+                                className={`flex flex-col items-start gap-0.5 rounded-lg border px-2 py-1.5 text-[10px] ${
+                                  isBlock
+                                    ? 'border-rose-500/30 bg-rose-500/10'
+                                    : 'border-emerald-500/25 bg-emerald-500/5'
+                                }`}
+                              >
+                                <span className="text-slate-400">{p.label}</span>
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    isBlock ? 'text-rose-400' : 'text-emerald-400'
+                                  }`}
+                                >
+                                  {p.action}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Blocking rules (default + explicit DENY / REJECT / LIMIT) */}
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-medium uppercase tracking-wide text-rose-300">
+                          {t('dashboard.security.fw.blockingRules')} ({totalBlocking})
+                        </div>
+                        {totalBlocking === 0 ? (
+                          <p className="text-xs text-slate-500">
+                            {t('dashboard.security.fw.noBlockingRules')}
+                          </p>
+                        ) : (
+                          <div className="space-y-1">
+                            {defaultBlockingEntries.map((p) => (
+                              <div
+                                key={`default-${p.key}`}
+                                className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px]"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                                  <span className="font-semibold text-rose-400">{p.action}</span>
+                                  <span className="rounded bg-slate-900/70 px-1.5 py-0.5 text-[10px] text-slate-300">
+                                    {p.dirCode}
+                                  </span>
+                                  <span className="text-slate-200">{p.desc}</span>
+                                </div>
+                                <span className="rounded-full bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-medium text-rose-300">
+                                  {t('dashboard.security.fw.defaultBadge')}
+                                </span>
+                              </div>
+                            ))}
+                            {blockingRules.map((r, idx) => {
+                              const isLimit = r.action === 'LIMIT';
+                              return (
+                                <div
+                                  key={`block-${r.action}-${r.proto}-${r.port}-${r.source}-${idx}`}
+                                  className={`flex flex-wrap items-center justify-between gap-1.5 rounded-md border px-2.5 py-1.5 font-mono text-[10px] ${
+                                    isLimit
+                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                                      : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                                  }`}
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <span
+                                      className={`font-semibold ${
+                                        isLimit ? 'text-amber-400' : 'text-rose-400'
+                                      }`}
+                                    >
+                                      {r.action}
+                                    </span>
+                                    <span className="text-slate-200">
+                                      {r.port === '*' ? '*' : `${r.port}/${r.proto}`}
+                                    </span>
+                                    {r.direction === 'out' && (
+                                      <span className="rounded bg-slate-900/70 px-1 py-0.5 text-[9px] text-slate-300">
+                                        OUT
+                                      </span>
+                                    )}
+                                    {r.source !== 'Anywhere' && (
+                                      <span className="text-slate-300">from {r.source}</span>
+                                    )}
+                                    {r.comment && (
+                                      <span className="text-slate-400">· {r.comment}</span>
+                                    )}
+                                  </div>
+                                  <span className="text-slate-400">
+                                    {r.ipv4 && r.ipv6 ? 'v4/v6' : r.ipv6 ? 'v6' : 'v4'}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Allowed rules */}
+                      {allowedRules.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                            {t('dashboard.security.fw.allowedRules')} ({allowedRules.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {allowedRules.map((r, idx) => (
+                              <span
+                                key={`allow-${r.proto}-${r.port}-${r.source}-${idx}`}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-200"
+                              >
+                                <span className="text-emerald-400">{r.action}</span>
+                                <span>{r.port === '*' ? '*' : `${r.port}/${r.proto}`}</span>
+                                {r.direction === 'out' && (
+                                  <span className="text-slate-400">OUT</span>
+                                )}
+                                {r.source !== 'Anywhere' && (
+                                  <span className="text-slate-300">from {r.source}</span>
+                                )}
+                                {r.comment && <span className="text-slate-400">· {r.comment}</span>}
+                                <span className="text-slate-500">
+                                  {r.ipv4 && r.ipv6 ? 'v4/v6' : r.ipv6 ? 'v6' : 'v4'}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {security.firewall.rules.slice(0, 12).map((r, idx) => (
-                        <span
-                          key={`${r.action}-${r.proto}-${r.port}-${r.source}-${idx}`}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[10px] text-slate-200"
-                        >
-                          <span
-                            className={
-                              r.action === 'ALLOW'
-                                ? 'text-emerald-400'
-                                : r.action === 'LIMIT'
-                                  ? 'text-amber-400'
-                                  : 'text-rose-400'
-                            }
-                          >
-                            {r.action}
-                          </span>
-                          <span>
-                            {r.port}/{r.proto}
-                          </span>
-                          {r.comment && <span className="text-slate-400">· {r.comment}</span>}
-                          <span className="text-slate-500">
-                            {r.ipv4 && r.ipv6 ? 'v4/v6' : r.ipv6 ? 'v6' : 'v4'}
-                          </span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {!security.firewall.logs_available ? (
                   <p className="rounded-lg border border-slate-800 bg-slate-950/50 px-2.5 py-2 text-[11px] text-slate-400">
@@ -805,7 +955,9 @@ export default function Dashboard() {
         <h4 className="mb-3 text-sm font-medium text-slate-300">
           {t('dashboard.activeContainers.userTitle')} ({runningUser.length})
         </h4>
-        {runningUser.length === 0 ? (
+        {loadingContainers && containers.length === 0 ? (
+          <LoadingSpinner compact />
+        ) : runningUser.length === 0 ? (
           <p className="text-sm text-slate-500">{t('dashboard.activeContainers.userEmpty')}</p>
         ) : (
           <>

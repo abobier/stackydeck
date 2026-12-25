@@ -138,7 +138,7 @@ pub struct ParsedWizardCompose {
     pub warnings: Vec<String>,
 }
 
-fn stack_name_regex() -> &'static Regex {
+pub(crate) fn stack_name_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap())
 }
@@ -156,7 +156,7 @@ fn validate_stack_name(name: &str) -> Result<(), Response> {
     Ok(())
 }
 
-fn is_system_stack(name: &str) -> bool {
+pub(crate) fn is_system_stack(name: &str) -> bool {
     name.eq_ignore_ascii_case("stackydeck")
 }
 
@@ -260,7 +260,7 @@ fn extract_default_proxy_target(compose_yaml: &str, stack_name: &str) -> (String
     (host, port.unwrap_or(80))
 }
 
-fn find_compose_file(dir: &PathBuf) -> Option<PathBuf> {
+pub(crate) fn find_compose_file(dir: &PathBuf) -> Option<PathBuf> {
     for candidate in [
         "compose.yaml",
         "compose.yml",
@@ -1263,7 +1263,7 @@ pub async fn parse_wizard_endpoint(Json(payload): Json<ParseWizardPayload>) -> R
     }
 }
 
-async fn run_compose_cmd(
+pub(crate) async fn run_compose_cmd(
     state: &AppState,
     dir: &PathBuf,
     project: &str,

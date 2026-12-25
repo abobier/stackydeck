@@ -101,6 +101,11 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
             get(settings::get_settings).put(settings::update_settings),
         )
         // Docker container management
+        .route(
+            "/api/containers/update-all",
+            post(docker_api::update_all_containers),
+        )
+        .route("/api/containers/prune", post(docker_api::prune_docker))
         .route("/api/containers/:id/start", post(docker_api::start_container))
         .route("/api/containers/:id/stop", post(docker_api::stop_container))
         .route("/api/containers/:id/restart", post(docker_api::restart_container))

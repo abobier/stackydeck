@@ -228,10 +228,17 @@ export interface FirewallBlockEvent {
   dst_port: string;
 }
 
+export interface FirewallDefaultPolicies {
+  incoming: string;
+  outgoing: string;
+  routed: string;
+}
+
 export interface FirewallStats {
   available: boolean;
   enabled: boolean;
   log_level: string | null;
+  default_policies?: FirewallDefaultPolicies;
   rules_count: number;
   rules: FirewallRule[];
   logs_available: boolean;

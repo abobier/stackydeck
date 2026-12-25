@@ -16,14 +16,11 @@ import {
   KeyRound,
   ChevronDown,
   X,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-  Copy,
-  Check,
   AlertTriangle,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import ExecutionOutputModal from '../components/ExecutionOutputModal';
+import LoadingSpinner from '../components/LoadingSpinner';
 import {
   DEFAULT_DOWN_OPTIONS,
   DEFAULT_STACK_LOGS_REFRESH_SECS,
@@ -68,6 +65,8 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const [logsLoading, setLogsLoading] = useState(false);
   const [logsError, setLogsError] = useState<string | null>(null);
   const [logsUpdatedAt, setLogsUpdatedAt] = useState<number | null>(null);
+  const [loadingStacks, setLoadingStacks] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -83,6 +82,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const logsFetchingRef = useRef(false);
 
   const loadStacks = async () => {
+    setLoadingStacks(true);
     try {
       const list = await apiRequest<StackSummary[]>('/api/stacks');
       setStacks(list);
@@ -107,10 +107,13 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
       setSelectedName((prev) => resolveSelectedStackName(prev, list));
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
+    } finally {
+      setLoadingStacks(false);
     }
   };
 
   const loadDetail = async (name: string) => {
+    setLoadingDetail(true);
     try {
       const d = await apiRequest<StackDetail>(`/api/stacks/${encodeURIComponent(name)}`);
       setDetail(d);
@@ -118,6 +121,8 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
       setEnvContent(d.env_content);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
+    } finally {
+      setLoadingDetail(false);
     }
   };
 
@@ -354,7 +359,9 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
           >
-            <RefreshCw className="h-3.5 w-3.5" />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loadingStacks || loadingDetail ? 'animate-spin' : ''}`}
+            />
             {t('common.refresh')}
           </button>
           <button
@@ -394,7 +401,9 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         {/* Left: Stack list */}
         <div className="space-y-3 lg:col-span-3">
           <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-2">
-          {stacks.length === 0 ? (
+          {loadingStacks && stacks.length === 0 ? (
+            <LoadingSpinner compact />
+          ) : stacks.length === 0 ? (
             <p className="p-4 text-center text-xs text-slate-500">
               {t('stacks.emptyListPrefix')}{' '}
               <code className="text-slate-400">/opt/stacks</code>.
@@ -733,6 +742,10 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
               })()}
             </div>
           </div>
+        ) : (loadingStacks && stacks.length === 0) || (loadingDetail && !detail) ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+            <LoadingSpinner />
+          </div>
         ) : (
           <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-800 p-10 text-center">
             <p className="text-sm text-slate-400">{t('stacks.emptyStateTitle')}</p>
@@ -836,7 +849,12 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
 
       {execModal && (
         <ExecutionOutputModal
-          state={execModal}
+          state={{
+            title: `${execModal.stackName} — ${t(`stacks.action.${execModal.action}`)}`,
+            command: execModal.command,
+            status: execModal.status,
+            output: execModal.output,
+          }}
           onClose={() => {
             if (execModal.status !== 'running') {
               setExecModal(null);
@@ -1137,133 +1155,5 @@ function OptionCheckbox({
         <p className="mt-0.5 text-[11px] text-slate-400">{description}</p>
       </div>
     </label>
-  );
-}
-
-function ExecutionOutputModal({
-  state,
-  onClose,
-}: {
-  state: ExecModalState;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === 'Escape' && state.status !== 'running') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, state.status]);
-
-  const statusLabel =
-    state.status === 'running'
-      ? t('stacks.execModal.running')
-      : state.status === 'ok'
-        ? t('stacks.execModal.success')
-        : t('stacks.execModal.error');
-
-  const statusStyle =
-    state.status === 'running'
-      ? 'bg-sky-500/15 text-sky-400'
-      : state.status === 'ok'
-        ? 'bg-emerald-500/15 text-emerald-400'
-        : 'bg-rose-500/15 text-rose-400';
-
-  const actionLabel = t(`stacks.action.${state.action}`);
-
-  const handleCopy = async () => {
-    try {
-      const content = state.output || t('stacks.execModal.noOutput');
-      await navigator.clipboard.writeText(`$ ${state.command}\n\n${content}`);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-      onClick={(ev) => {
-        if (ev.target === ev.currentTarget && state.status !== 'running') {
-          onClose();
-        }
-      }}
-    >
-      <div className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {state.status === 'running' ? (
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-sky-400" />
-            ) : state.status === 'ok' ? (
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-            ) : (
-              <XCircle className="h-4 w-4 shrink-0 text-rose-400" />
-            )}
-            <h3 className="truncate text-sm font-semibold text-white">
-              {state.stackName} — {actionLabel}
-            </h3>
-            <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${statusStyle}`}>
-              {statusLabel}
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={state.status === 'running'}
-            title={t('stacks.execModal.tooltip.close')}
-            aria-label={t('stacks.execModal.tooltip.close')}
-            onClick={onClose}
-            className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white disabled:opacity-40"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-3 overflow-y-auto p-5">
-          <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-xs text-sky-300">
-            $ {state.command}
-          </div>
-
-          <div className="max-h-[50dvh] min-h-[140px] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
-            {state.status === 'running'
-              ? t('stacks.execModal.runningHint')
-              : state.output || t('stacks.execModal.noOutput')}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
-          {state.status !== 'running' && (
-            <button
-              type="button"
-              title={t('stacks.execModal.tooltip.copy')}
-              onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copied ? t('stacks.execModal.copied') : t('stacks.execModal.copy')}
-            </button>
-          )}
-          <button
-            type="button"
-            disabled={state.status === 'running'}
-            title={t('stacks.execModal.tooltip.close')}
-            onClick={onClose}
-            className="rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-          >
-            {t('common.close')}
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }

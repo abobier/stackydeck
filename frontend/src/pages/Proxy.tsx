@@ -17,6 +17,10 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import ExecutionOutputModal, {
+  type ExecutionOutputState,
+} from '../components/ExecutionOutputModal';
+import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
 import type { ContainerInfo, ProxyHost } from '../types';
 
@@ -151,6 +155,7 @@ export default function Proxy({
   const { t } = useI18n();
   const [hosts, setHosts] = useState<ProxyHost[]>([]);
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -161,6 +166,7 @@ export default function Proxy({
   const [sslTarget, setSslTarget] = useState<ProxyHost | null>(null);
   const [sslEmail, setSslEmail] = useState('');
   const [sslForce, setSslForce] = useState(true);
+  const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
 
   const [showUnproxied, setShowUnproxied] = useState(true);
   const [assistantTarget, setAssistantTarget] = useState<ContainerInfo | null>(null);
@@ -174,6 +180,7 @@ export default function Proxy({
   const [assistantError, setAssistantError] = useState<string | null>(null);
 
   const loadAll = async () => {
+    setLoading(true);
     try {
       const [h, c] = await Promise.all([
         apiRequest<ProxyHost[]>('/api/proxy/hosts'),
@@ -183,6 +190,8 @@ export default function Proxy({
       setContainers(c);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -270,24 +279,47 @@ export default function Proxy({
   const handleIssueSsl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sslTarget) return;
+    const targetId = sslTarget.id;
+    const targetDomains = sslTarget.domains.join(', ');
+    const email = sslEmail.trim();
+    const force = sslForce;
+    const command = `certbot certonly --webroot -w /var/www/certbot ${sslTarget.domains
+      .map((d) => `-d ${d}`)
+      .join(' ')}`;
+
+    setSslTarget(null);
     setBusy(true);
     setFeedback(null);
+    setExecModal({
+      title: `${targetDomains} — ${t('proxy.ssl.title')}`,
+      command,
+      status: 'running',
+      output: '',
+      runningHint: t('proxy.ssl.runningHint'),
+    });
+
     try {
       const res = await apiRequest<{ ok: boolean; output: string }>(
-        `/api/proxy/hosts/${sslTarget.id}/ssl`,
+        `/api/proxy/hosts/${targetId}/ssl`,
         {
           method: 'POST',
-          body: JSON.stringify({ email: sslEmail.trim(), force_ssl: sslForce }),
+          body: JSON.stringify({ email, force_ssl: force }),
         }
       );
-      setSslTarget(null);
-      setFeedback({
-        type: 'ok',
-        text: t('proxy.sslActivated', { output: res.output }),
+      setExecModal({
+        title: `${targetDomains} — ${t('proxy.ssl.title')}`,
+        command,
+        status: 'ok',
+        output: res.output || t('proxy.ssl.activatedNoOutput'),
       });
       await loadAll();
     } catch (err: any) {
-      setFeedback({ type: 'err', text: err.message });
+      setExecModal({
+        title: `${targetDomains} — ${t('proxy.ssl.title')}`,
+        command,
+        status: 'err',
+        output: err?.message || String(err),
+      });
     } finally {
       setBusy(false);
     }
@@ -307,13 +339,32 @@ export default function Proxy({
   };
 
   const handleRenewAll = async () => {
+    const command = 'certbot renew --webroot -w /var/www/certbot';
     setBusy(true);
     setFeedback(null);
+    setExecModal({
+      title: t('proxy.renewBtn'),
+      command,
+      status: 'running',
+      output: '',
+      runningHint: t('proxy.ssl.runningHint'),
+    });
     try {
       const res = await apiRequest<{ output: string }>('/api/proxy/renew', { method: 'POST' });
-      setFeedback({ type: 'ok', text: res.output || t('proxy.renewed') });
+      setExecModal({
+        title: t('proxy.renewBtn'),
+        command,
+        status: 'ok',
+        output: res.output || t('proxy.renewed'),
+      });
+      await loadAll();
     } catch (e: any) {
-      setFeedback({ type: 'err', text: e.message });
+      setExecModal({
+        title: t('proxy.renewBtn'),
+        command,
+        status: 'err',
+        output: e?.message || String(e),
+      });
     } finally {
       setBusy(false);
     }
@@ -359,31 +410,55 @@ export default function Proxy({
       });
 
       if (assistantIssueSsl && assistantSslEmail.trim()) {
+        const targetName = assistantTarget.name;
+        const email = assistantSslEmail.trim();
+        const command = `certbot certonly --webroot -w /var/www/certbot -d ${domain}`;
+        setAssistantTarget(null);
+        setExecModal({
+          title: `${domain} — ${t('proxy.ssl.title')}`,
+          command,
+          status: 'running',
+          output: '',
+          runningHint: t('proxy.ssl.runningHint'),
+        });
         try {
-          await apiRequest(`/api/proxy/hosts/${created.id}/ssl`, {
-            method: 'POST',
-            body: JSON.stringify({
-              email: assistantSslEmail.trim(),
-              force_ssl: assistantForceSsl,
-            }),
-          });
-          setFeedback({
-            type: 'ok',
-            text: t('proxy.assistant.createdWithSsl', {
-              domain,
-              target: assistantTarget.name,
-              port,
-            }),
+          const sslRes = await apiRequest<{ ok: boolean; output?: string }>(
+            `/api/proxy/hosts/${created.id}/ssl`,
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                email,
+                force_ssl: assistantForceSsl,
+              }),
+            }
+          );
+          setExecModal({
+            title: `${domain} — ${t('proxy.ssl.title')}`,
+            command,
+            status: 'ok',
+            output: [
+              t('proxy.assistant.createdWithSsl', {
+                domain,
+                target: targetName,
+                port,
+              }),
+              sslRes.output,
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
           });
         } catch (sslErr: any) {
-          setFeedback({
-            type: 'err',
-            text: t('proxy.assistant.createdSslWarning', {
+          setExecModal({
+            title: `${domain} — ${t('proxy.ssl.title')}`,
+            command,
+            status: 'err',
+            output: t('proxy.assistant.createdSslWarning', {
               domain,
               error: sslErr?.message || String(sslErr),
             }),
           });
         }
+        await loadAll();
       } else {
         setFeedback({
           type: 'ok',
@@ -393,10 +468,9 @@ export default function Proxy({
             port,
           }),
         });
+        setAssistantTarget(null);
+        await loadAll();
       }
-
-      setAssistantTarget(null);
-      await loadAll();
     } catch (err: any) {
       setAssistantError(err?.message || String(err));
     } finally {
@@ -417,6 +491,231 @@ export default function Proxy({
     });
 
   const assistantPorts = assistantTarget ? detectContainerPorts(assistantTarget).ports : [];
+
+  const userHosts = hosts.filter((h) => !h.is_protected);
+  const protectedHosts = hosts.filter((h) => h.is_protected);
+
+  const renderHostMobileCards = (list: ProxyHost[]) => (
+    <div className="divide-y divide-slate-800/70 lg:hidden">
+      {list.map((h) => {
+        const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
+        return (
+          <div key={h.id} className="space-y-2.5 p-3.5 text-xs">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap gap-1.5">
+                {h.domains.map((d) => (
+                  <a
+                    key={d}
+                    href={`${proto}://${d}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`${proto}://${d}`}
+                    className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-sky-300 hover:bg-slate-700"
+                  >
+                    <Globe className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{d}</span>
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                  </a>
+                ))}
+                {h.is_protected && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                    <Shield className="h-2.5 w-2.5" />
+                    {t('proxy.protectedBadge')}
+                  </span>
+                )}
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${
+                  h.enabled
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                {h.enabled ? t('proxy.enabled') : t('proxy.disabled')}
+              </span>
+            </div>
+
+            <div className="font-mono text-[11px] text-slate-300">
+              {h.scheme}://{h.forward_host}:{h.forward_port}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {h.ssl_enabled && h.cert_exists ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-400">
+                    <Lock className="h-3 w-3" />
+                    Let&apos;s Encrypt {h.force_ssl ? t('proxy.forceHttps') : ''}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
+                    <LockOpen className="h-3 w-3" />
+                    {t('proxy.httpOnly')}
+                  </span>
+                )}
+                {h.websockets && (
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                    WS
+                  </span>
+                )}
+              </div>
+
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSslTarget(h);
+                    setSslEmail(h.ssl_email || '');
+                    setSslForce(true);
+                  }}
+                  title={t('proxy.tooltipSsl')}
+                  className="rounded-md bg-emerald-600/20 p-2 text-emerald-400 hover:bg-emerald-600/30"
+                >
+                  <Lock className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEdit(h)}
+                  title={t('proxy.tooltipEdit')}
+                  className="rounded-md bg-slate-800 p-2 text-slate-200 hover:bg-slate-700"
+                >
+                  <Pencil className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={h.is_protected}
+                  onClick={h.is_protected ? undefined : () => handleDelete(h)}
+                  title={h.is_protected ? t('proxy.protectedDelete') : t('proxy.tooltipDelete')}
+                  className={`rounded-md bg-rose-600/20 p-2 text-rose-400 ${
+                    h.is_protected ? 'cursor-not-allowed opacity-35' : 'hover:bg-rose-600/30'
+                  }`}
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  const renderHostTable = (list: ProxyHost[]) => (
+    <div className="hidden overflow-x-auto lg:block">
+      <table className="w-full text-left text-sm">
+        <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+          <tr>
+            <th className="px-4 py-3">{t('proxy.colDomains')}</th>
+            <th className="px-4 py-3">{t('proxy.colDestination')}</th>
+            <th className="px-4 py-3">{t('proxy.colSsl')}</th>
+            <th className="px-4 py-3">{t('proxy.colStatus')}</th>
+            <th className="px-4 py-3 text-right">{t('proxy.colActions')}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-800/70">
+          {list.map((h) => {
+            const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
+            return (
+              <tr key={h.id} className="hover:bg-slate-800/40">
+                <td className="px-4 py-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {h.domains.map((d) => (
+                      <a
+                        key={d}
+                        href={`${proto}://${d}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={`${proto}://${d}`}
+                        className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-slate-700"
+                      >
+                        <Globe className="h-3 w-3" />
+                        {d}
+                        <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                      </a>
+                    ))}
+                    {h.is_protected && (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
+                        <Shield className="h-2.5 w-2.5" />
+                        {t('proxy.protectedBadge')}
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td className="px-4 py-3 font-mono text-xs text-slate-300">
+                  {h.scheme}://{h.forward_host}:{h.forward_port}
+                </td>
+                <td className="px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {h.ssl_enabled && h.cert_exists ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400">
+                        <Lock className="h-3 w-3" />
+                        Let&apos;s Encrypt {h.force_ssl ? t('proxy.forceHttps') : ''}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">
+                        <LockOpen className="h-3 w-3" />
+                        {t('proxy.httpOnly')}
+                      </span>
+                    )}
+                    {h.websockets && (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                        WS
+                      </span>
+                    )}
+                  </div>
+                </td>
+                <td className="px-4 py-3">
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs ${
+                      h.enabled
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : 'bg-slate-800 text-slate-500'
+                    }`}
+                  >
+                    {h.enabled ? t('proxy.enabled') : t('proxy.disabled')}
+                  </span>
+                </td>
+                <td className="px-4 py-3">
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSslTarget(h);
+                        setSslEmail(h.ssl_email || '');
+                        setSslForce(true);
+                      }}
+                      title={t('proxy.tooltipSsl')}
+                      className="rounded-md bg-emerald-600/20 p-1.5 text-emerald-400 hover:bg-emerald-600/30"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEdit(h)}
+                      title={t('proxy.tooltipEdit')}
+                      className="rounded-md bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={h.is_protected}
+                      onClick={h.is_protected ? undefined : () => handleDelete(h)}
+                      title={h.is_protected ? t('proxy.protectedDelete') : t('proxy.tooltipDelete')}
+                      className={`rounded-md bg-rose-600/20 p-1.5 text-rose-400 ${
+                        h.is_protected ? 'cursor-not-allowed opacity-35' : 'hover:bg-rose-600/30'
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -566,235 +865,53 @@ export default function Proxy({
         </div>
       )}
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-        {hosts.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
-        ) : (
-          <>
-            {/* Mobile & tablet cards */}
-            <div className="divide-y divide-slate-800/70 lg:hidden">
-              {hosts.map((h) => {
-                const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
-                return (
-                  <div key={h.id} className="space-y-2.5 p-3.5 text-xs">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div className="flex min-w-0 flex-wrap gap-1.5">
-                        {h.domains.map((d) => (
-                          <a
-                            key={d}
-                            href={`${proto}://${d}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={`${proto}://${d}`}
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-sky-300 hover:bg-slate-700"
-                          >
-                            <Globe className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{d}</span>
-                            <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
-                          </a>
-                        ))}
-                        {h.is_protected && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
-                            <Shield className="h-2.5 w-2.5" />
-                            {t('proxy.protectedBadge')}
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${
-                          h.enabled
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : 'bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        {h.enabled ? t('proxy.enabled') : t('proxy.disabled')}
-                      </span>
-                    </div>
-
-                    <div className="font-mono text-[11px] text-slate-300">
-                      {h.scheme}://{h.forward_host}:{h.forward_port}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {h.ssl_enabled && h.cert_exists ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-400">
-                            <Lock className="h-3 w-3" />
-                            Let&apos;s Encrypt {h.force_ssl ? t('proxy.forceHttps') : ''}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
-                            <LockOpen className="h-3 w-3" />
-                            {t('proxy.httpOnly')}
-                          </span>
-                        )}
-                        {h.websockets && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
-                            WS
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={() => {
-                            setSslTarget(h);
-                            setSslEmail(h.ssl_email || '');
-                            setSslForce(true);
-                          }}
-                          title={t('proxy.tooltipSsl')}
-                          className="rounded-md bg-emerald-600/20 p-2 text-emerald-400 hover:bg-emerald-600/30"
-                        >
-                          <Lock className="h-4 w-4" />
-                        </button>
-                        <button
-                          onClick={() => openEdit(h)}
-                          title={t('proxy.tooltipEdit')}
-                          className="rounded-md bg-slate-800 p-2 text-slate-200 hover:bg-slate-700"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                        <button
-                          disabled={h.is_protected}
-                          onClick={h.is_protected ? undefined : () => handleDelete(h)}
-                          title={
-                            h.is_protected ? t('proxy.protectedDelete') : t('proxy.tooltipDelete')
-                          }
-                          className={`rounded-md bg-rose-600/20 p-2 text-rose-400 ${
-                            h.is_protected
-                              ? 'cursor-not-allowed opacity-35'
-                              : 'hover:bg-rose-600/30'
-                          }`}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
+      {loading && hosts.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+          <LoadingSpinner />
+        </div>
+      ) : (
+        <div className="space-y-5">
+          {/* Application proxy hosts */}
+          <div className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+              {t('proxy.section.user')} ({userHosts.length})
+            </h3>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+              {hosts.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
+              ) : userHosts.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-500">
+                  {t('proxy.section.userEmpty')}
+                </div>
+              ) : (
+                <>
+                  {renderHostMobileCards(userHosts)}
+                  {renderHostTable(userHosts)}
+                </>
+              )}
             </div>
+          </div>
 
-            {/* Desktop table */}
-            <div className="hidden overflow-x-auto lg:block">
-              <table className="w-full text-left text-sm">
-            <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
-              <tr>
-                <th className="px-4 py-3">{t('proxy.colDomains')}</th>
-                <th className="px-4 py-3">{t('proxy.colDestination')}</th>
-                <th className="px-4 py-3">{t('proxy.colSsl')}</th>
-                <th className="px-4 py-3">{t('proxy.colStatus')}</th>
-                <th className="px-4 py-3 text-right">{t('proxy.colActions')}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {hosts.map((h) => {
-                const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
-                return (
-                  <tr key={h.id} className="hover:bg-slate-800/40">
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1.5">
-                        {h.domains.map((d) => (
-                          <a
-                            key={d}
-                            href={`${proto}://${d}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            title={`${proto}://${d}`}
-                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-slate-700"
-                          >
-                            <Globe className="h-3 w-3" />
-                            {d}
-                            <ExternalLink className="h-2.5 w-2.5 opacity-60" />
-                          </a>
-                        ))}
-                        {h.is_protected && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30">
-                            <Shield className="h-2.5 w-2.5" />
-                            {t('proxy.protectedBadge')}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-slate-300">
-                      {h.scheme}://{h.forward_host}:{h.forward_port}
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {h.ssl_enabled && h.cert_exists ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400">
-                            <Lock className="h-3 w-3" />
-                            Let&apos;s Encrypt {h.force_ssl ? t('proxy.forceHttps') : ''}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">
-                            <LockOpen className="h-3 w-3" />
-                            {t('proxy.httpOnly')}
-                          </span>
-                        )}
-                        {h.websockets && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                            WS
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-xs ${
-                          h.enabled
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : 'bg-slate-800 text-slate-500'
-                        }`}
-                      >
-                        {h.enabled ? t('proxy.enabled') : t('proxy.disabled')}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          onClick={() => {
-                            setSslTarget(h);
-                            setSslEmail(h.ssl_email || '');
-                            setSslForce(true);
-                          }}
-                          title={t('proxy.tooltipSsl')}
-                          className="rounded-md bg-emerald-600/20 p-1.5 text-emerald-400 hover:bg-emerald-600/30"
-                        >
-                          <Lock className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => openEdit(h)}
-                          title={t('proxy.tooltipEdit')}
-                          className="rounded-md bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700"
-                        >
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          disabled={h.is_protected}
-                          onClick={h.is_protected ? undefined : () => handleDelete(h)}
-                          title={
-                            h.is_protected ? t('proxy.protectedDelete') : t('proxy.tooltipDelete')
-                          }
-                          className={`rounded-md bg-rose-600/20 p-1.5 text-rose-400 ${
-                            h.is_protected
-                              ? 'cursor-not-allowed opacity-35'
-                              : 'hover:bg-rose-600/30'
-                          }`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-              </tbody>
-              </table>
+          {/* Protected StackyDeck domains */}
+          {protectedHosts.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-300">
+                  <Shield className="h-3.5 w-3.5" />
+                  {t('proxy.section.protected')} ({protectedHosts.length})
+                </h3>
+                <span className="text-[11px] text-slate-400">
+                  {t('proxy.section.protectedNote')}
+                </span>
+              </div>
+              <div className="rounded-xl border border-amber-500/25 bg-slate-900/60">
+                {renderHostMobileCards(protectedHosts)}
+                {renderHostTable(protectedHosts)}
+              </div>
             </div>
-          </>
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       {/* Create / Edit Proxy Host Modal */}
       {showForm && (
@@ -1209,6 +1326,17 @@ export default function Proxy({
             </div>
           </form>
         </div>
+      )}
+
+      {execModal && (
+        <ExecutionOutputModal
+          state={execModal}
+          onClose={() => {
+            if (execModal.status !== 'running') {
+              setExecModal(null);
+            }
+          }}
+        />
       )}
     </div>
   );

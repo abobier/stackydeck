@@ -86,11 +86,29 @@ pub struct FirewallBlockEvent {
     pub dst_port: String,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FirewallDefaultPolicies {
+    pub incoming: String,
+    pub outgoing: String,
+    pub routed: String,
+}
+
+impl Default for FirewallDefaultPolicies {
+    fn default() -> Self {
+        Self {
+            incoming: "DENY".to_string(),
+            outgoing: "ALLOW".to_string(),
+            routed: "DENY".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct FirewallStats {
     pub available: bool,
     pub enabled: bool,
     pub log_level: Option<String>,
+    pub default_policies: FirewallDefaultPolicies,
     pub rules_count: usize,
     pub rules: Vec<FirewallRule>,
     pub logs_available: bool,
@@ -792,6 +810,35 @@ fn parse_ufw_log_content(content: &str, now_ts: i64) -> UfwLogData {
     }
 }
 
+fn normalize_ufw_policy(raw: &str, fallback: &str) -> String {
+    let cleaned = raw.trim().trim_matches('"').trim_matches('\'').to_ascii_uppercase();
+    match cleaned.as_str() {
+        "DROP" | "DENY" => "DENY".to_string(),
+        "REJECT" => "REJECT".to_string(),
+        "ACCEPT" | "ALLOW" => "ALLOW".to_string(),
+        _ => fallback.to_string(),
+    }
+}
+
+fn parse_ufw_default_policies(content: &str) -> FirewallDefaultPolicies {
+    let mut policies = FirewallDefaultPolicies::default();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let no_comment = trimmed.split('#').next().unwrap_or(trimmed).trim();
+        if let Some(val) = no_comment.strip_prefix("DEFAULT_INPUT_POLICY=") {
+            policies.incoming = normalize_ufw_policy(val, &policies.incoming);
+        } else if let Some(val) = no_comment.strip_prefix("DEFAULT_OUTPUT_POLICY=") {
+            policies.outgoing = normalize_ufw_policy(val, &policies.outgoing);
+        } else if let Some(val) = no_comment.strip_prefix("DEFAULT_FORWARD_POLICY=") {
+            policies.routed = normalize_ufw_policy(val, &policies.routed);
+        }
+    }
+    policies
+}
+
 fn collect_firewall(base_root: &Path, now_ts: i64) -> FirewallStats {
     let ufw_conf_path = base_root.join("etc/ufw/ufw.conf");
     let mut ufw_conf_found = false;
@@ -813,6 +860,10 @@ fn collect_firewall(base_root: &Path, now_ts: i64) -> FirewallStats {
         }
     }
 
+    let default_policies = fs::read_to_string(base_root.join("etc/default/ufw"))
+        .map(|c| parse_ufw_default_policies(&c))
+        .unwrap_or_default();
+
     let v4_rules = fs::read_to_string(base_root.join("etc/ufw/user.rules"))
         .map(|c| parse_ufw_rules_content(&c, false))
         .unwrap_or_default();
@@ -820,8 +871,13 @@ fn collect_firewall(base_root: &Path, now_ts: i64) -> FirewallStats {
         .map(|c| parse_ufw_rules_content(&c, true))
         .unwrap_or_default();
     let mut rules = merge_ufw_rules(v4_rules, v6_rules);
+    rules.sort_by_key(|r| match r.action.as_str() {
+        "DENY" | "REJECT" => 0u8,
+        "LIMIT" => 1u8,
+        _ => 2u8,
+    });
     let rules_count = rules.len();
-    rules.truncate(30);
+    rules.truncate(50);
 
     let mut logs_available = false;
     let mut log_data = UfwLogData::default();
@@ -845,6 +901,7 @@ fn collect_firewall(base_root: &Path, now_ts: i64) -> FirewallStats {
         available,
         enabled,
         log_level,
+        default_policies,
         rules_count,
         rules,
         logs_available,
@@ -940,5 +997,47 @@ Dec 23 11:25:00 vps kernel: [125.67] [UFW LIMIT BLOCK] IN=eth0 OUT= SRC=198.51.1
         assert_eq!(data.top_ips[0], IpCount { ip: "192.0.2.44".to_string(), count: 2 });
         assert_eq!(data.recent_blocks.len(), 3);
         assert_eq!(data.recent_blocks[0].dst_port, "53");
+    }
+
+    #[test]
+    fn parses_ufw_default_policies_from_etc_default_ufw() {
+        let sample = "\
+# /etc/default/ufw
+DEFAULT_INPUT_POLICY=\"DROP\"
+DEFAULT_OUTPUT_POLICY=\"ACCEPT\" # allow outbound
+DEFAULT_FORWARD_POLICY=\"REJECT\"
+";
+        let policies = parse_ufw_default_policies(sample);
+        assert_eq!(policies.incoming, "DENY");
+        assert_eq!(policies.outgoing, "ALLOW");
+        assert_eq!(policies.routed, "REJECT");
+
+        // Missing keys fall back to standard UFW defaults
+        let defaults = parse_ufw_default_policies("# empty file\n");
+        assert_eq!(defaults.incoming, "DENY");
+        assert_eq!(defaults.outgoing, "ALLOW");
+        assert_eq!(defaults.routed, "DENY");
+    }
+
+    #[test]
+    fn parses_ufw_deny_reject_limit_and_source_rules() {
+        let sample = "\
+### tuple ### deny any any 0.0.0.0/0 any 203.0.113.50 in comment=426c6f636b204950
+### tuple ### reject tcp 25 0.0.0.0/0 any 0.0.0.0/0 out
+### tuple ### limit tcp 22 0.0.0.0/0 any 0.0.0.0/0 in
+### tuple ### allow tcp 443 0.0.0.0/0 any 0.0.0.0/0 in
+";
+        let rules = parse_ufw_rules_content(sample, false);
+        assert_eq!(rules.len(), 4);
+        assert_eq!(rules[0].action, "DENY");
+        assert_eq!(rules[0].port, "*");
+        assert_eq!(rules[0].source, "203.0.113.50");
+        assert_eq!(rules[0].comment.as_deref(), Some("Block IP"));
+        assert_eq!(rules[1].action, "REJECT");
+        assert_eq!(rules[1].port, "25");
+        assert_eq!(rules[1].direction, "out");
+        assert_eq!(rules[2].action, "LIMIT");
+        assert_eq!(rules[2].port, "22");
+        assert_eq!(rules[3].action, "ALLOW");
     }
 }

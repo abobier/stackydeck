@@ -2,6 +2,15 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.6.0]
+- **Update all containers (`POST /api/containers/update-all`)**: adds an **Update all** button and confirmation modal on the **Containers** page to pull the latest images and recreate/restart all running Compose stacks (`docker compose pull && docker compose up -d --remove-orphans`), plus pull and restart running standalone containers (with optional checkbox to also update and start stopped stacks). Always excludes protected StackyDeck system containers (`stackydeck`, `stackydeck-nginx`, `stackydeck-certbot`, `stackydeck-updater`) and displays full per-stack/container output in the execution modal.
+- **Docker Prune (`POST /api/containers/prune`)**: adds a **Docker Prune** button and options modal powered directly by `bollard 0.18` (zero extra dependencies or Docker CLI bloat) to permanently remove stopped containers, unused images (all unused `-a` or dangling only), unused volumes (opt-in with danger warning), and unused networks, showing deleted counts, capped item lists, and total reclaimed disk space in the execution modal.
+- **Shared Execution Output Modal for Nginx Proxy & SSL**: extracts `ExecutionOutputModal` as a reusable component and displays Certbot output for certificate issuance, renewal, and assistant SSL setup in the modal (matching Compose Stacks).
+- **Consistent loading spinners across all pages**: introduces a reusable `LoadingSpinner` component and integrates it across **Containers**, **Nginx Proxy & SSL**, **Compose Stacks**, **Apps**, **Dashboard**, and **Settings**.
+- **Separated protected domains in Nginx Proxy & SSL**: splits proxy hosts into **Application proxy hosts** (top) and **StackyDeck protected domains** (bottom, amber shield styling with explanatory note).
+- **UFW default policies & explicit blocking rules in Dashboard**: parses `/etc/default/ufw` default policies (`incoming`/`outgoing`/`routed`), prioritizes `DENY`/`REJECT`/`LIMIT` rules before truncating, and displays a dedicated **Default policies** strip and **Blocking rules** section in **Dashboard → Security**.
+- **Tests & translations**: adds Rust unit tests (`docker_api.rs`, `security.rs`) and RBAC/validation integration tests (`integration_tests.rs`), keeps full EN/FR parity (`617 / 617` keys), `0` missing tooltips, and balanced JSX.
+
 ## [v0.5.4]
 - **Fix Compose Stack selection reset on browser tab switch**: fixes a stale closure inside the `visibilitychange` listener in `Stacks.tsx` that reset `selectedName` back to the first stack (discarding unsaved edits). Adds `resolveSelectedStackName` (`composeActions.ts` + unit test) and stops `down`/`restart` from reloading `compose.yaml`/`.env` over unsaved editor changes.
 - **Tabbed navigation in Dashboard and Settings**:

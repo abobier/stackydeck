@@ -854,3 +854,83 @@ async fn apps_launcher_crud_and_xss_validation() {
         .iter()
         .any(|t| t["tile_key"] == tile_key));
 }
+
+#[tokio::test]
+async fn bulk_container_update_and_prune_enforce_admin_rbac_and_validation() {
+    let (app, _state, _dirs) = test_app("bulk_ops");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer@example.be",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer@example.be", "ViewerPassword123").await;
+
+    // Standard user gets 403 on bulk update and prune endpoints
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/update-all",
+        Some(&user_cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/prune",
+        Some(&user_cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Admin gets 400 when no resource type is selected for prune
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/prune",
+        Some(&sa_cookie),
+        Some(json!({
+            "containers": false,
+            "images": false,
+            "all_unused_images": false,
+            "volumes": false,
+            "networks": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Admin gets 502 when Docker daemon is unavailable in test state
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/update-all",
+        Some(&sa_cookie),
+        Some(json!({ "include_stopped_stacks": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/prune",
+        Some(&sa_cookie),
+        Some(json!({ "containers": true, "images": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+}

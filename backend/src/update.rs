@@ -73,7 +73,7 @@ impl Drop for UpdateGuard {
     }
 }
 
-fn split_image_ref(image: &str) -> (&str, &str) {
+pub(crate) fn split_image_ref(image: &str) -> (&str, &str) {
     let trimmed = image.trim();
     let after_slash = match trimmed.rfind('/') {
         Some(idx) => idx + 1,

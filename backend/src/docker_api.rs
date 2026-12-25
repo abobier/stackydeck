@@ -9,15 +9,118 @@ use axum::{
     Json,
 };
 use bollard::container::{
-    ListContainersOptions, LogsOptions, MemoryStatsStats, RemoveContainerOptions,
-    RestartContainerOptions, StatsOptions, StopContainerOptions,
+    ListContainersOptions, LogsOptions, MemoryStatsStats, PruneContainersOptions,
+    RemoveContainerOptions, RestartContainerOptions, StatsOptions, StopContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, ResizeExecOptions, StartExecOptions, StartExecResults};
+use bollard::image::{CreateImageOptions, PruneImagesOptions};
+use bollard::network::PruneNetworksOptions;
+use bollard::volume::PruneVolumesOptions;
 use futures_util::future::join_all;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::io::AsyncWriteExt;
+
+static BULK_UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static PRUNE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+struct FlagGuard(&'static AtomicBool);
+
+impl Drop for FlagGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+#[derive(Deserialize, Default, Debug, Clone)]
+pub struct UpdateAllPayload {
+    pub include_stopped_stacks: Option<bool>,
+}
+
+#[derive(Deserialize, Default, Debug, Clone)]
+pub struct PrunePayload {
+    pub containers: Option<bool>,
+    pub images: Option<bool>,
+    pub all_unused_images: Option<bool>,
+    pub volumes: Option<bool>,
+    pub networks: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NormalizedPruneOptions {
+    containers: bool,
+    images: bool,
+    all_unused_images: bool,
+    volumes: bool,
+    networks: bool,
+}
+
+fn normalize_prune_options(payload: &PrunePayload) -> Result<NormalizedPruneOptions, String> {
+    let opts = NormalizedPruneOptions {
+        containers: payload.containers.unwrap_or(true),
+        images: payload.images.unwrap_or(true),
+        all_unused_images: payload.all_unused_images.unwrap_or(true),
+        volumes: payload.volumes.unwrap_or(false),
+        networks: payload.networks.unwrap_or(false),
+    };
+    if !opts.containers && !opts.images && !opts.volumes && !opts.networks {
+        return Err("Select at least one resource type to prune.".to_string());
+    }
+    Ok(opts)
+}
+
+fn format_prune_command(opts: &NormalizedPruneOptions) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    if opts.containers {
+        parts.push("docker container prune -f");
+    }
+    if opts.images {
+        if opts.all_unused_images {
+            parts.push("docker image prune -a -f");
+        } else {
+            parts.push("docker image prune -f");
+        }
+    }
+    if opts.volumes {
+        parts.push("docker volume prune -a -f");
+    }
+    if opts.networks {
+        parts.push("docker network prune -f");
+    }
+    parts.join(" && ")
+}
+
+fn format_bytes_human(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    if bytes < 1024 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64;
+    let mut unit_idx = 0usize;
+    while value >= 1024.0 && unit_idx < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit_idx += 1;
+    }
+    format!("{value:.2} {}", UNITS[unit_idx])
+}
+
+fn is_pullable_container_image(image: &str) -> bool {
+    let trimmed = image.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with("sha256:")
+        && !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn push_capped_lines(lines: &mut Vec<String>, items: &[String], max_items: usize) {
+    for item in items.iter().take(max_items) {
+        lines.push(format!("  - {item}"));
+    }
+    if items.len() > max_items {
+        lines.push(format!("  ... and {} more", items.len() - max_items));
+    }
+}
 
 #[derive(Serialize, Clone)]
 pub struct ContainerPort {
@@ -392,6 +495,413 @@ pub async fn remove_container(
     }
 }
 
+pub async fn update_all_containers(
+    State(state): State<AppState>,
+    payload: Option<Json<UpdateAllPayload>>,
+) -> Response {
+    if BULK_UPDATE_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "A bulk container update is already in progress."
+            })),
+        )
+            .into_response();
+    }
+    let _guard = FlagGuard(&BULK_UPDATE_IN_PROGRESS);
+
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    let include_stopped = payload
+        .map(|Json(p)| p.include_stopped_stacks.unwrap_or(false))
+        .unwrap_or(false);
+
+    let command_preview = if include_stopped {
+        "docker compose pull && docker compose up -d --remove-orphans (all stacks, including stopped) + standalone pull & restart"
+    } else {
+        "docker compose pull && docker compose up -d --remove-orphans (running stacks) + standalone pull & restart"
+    };
+
+    let containers = match docker
+        .list_containers(Some(ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => return docker_error(format!("Docker error: {e}")),
+    };
+
+    let mut stack_running_counts: HashMap<String, usize> = HashMap::new();
+    for c in &containers {
+        if c.state.as_deref() == Some("running") {
+            if let Some(project) = c
+                .labels
+                .as_ref()
+                .and_then(|l| l.get("com.docker.compose.project"))
+            {
+                *stack_running_counts.entry(project.clone()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let mut stack_dirs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(crate::settings::effective_stacks_dir(&state)) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+                continue;
+            };
+            if !crate::stacks::stack_name_regex().is_match(&name)
+                || crate::stacks::is_system_stack(&name)
+            {
+                continue;
+            }
+            if crate::stacks::find_compose_file(&path).is_some() {
+                stack_dirs.push((name, path));
+            }
+        }
+    }
+    stack_dirs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let managed_stacks: HashSet<String> = stack_dirs.iter().map(|(n, _)| n.clone()).collect();
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut updated_stacks: Vec<String> = Vec::new();
+    let mut skipped_stacks: Vec<String> = Vec::new();
+    let mut updated_standalone: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    for (name, dir) in &stack_dirs {
+        let running = stack_running_counts.get(name).copied().unwrap_or(0);
+        if running == 0 && !include_stopped {
+            skipped_stacks.push(name.clone());
+            lines.push(format!("[stack:{name}] Skipped (not running)"));
+            continue;
+        }
+
+        lines.push(format!("=== Stack: {name} ==="));
+        match crate::stacks::run_compose_cmd(&state, dir, name, &["pull"]).await {
+            Ok(out) => {
+                if !out.trim().is_empty() {
+                    lines.push(out);
+                }
+            }
+            Err(err) => {
+                let msg = format!("[stack:{name}] pull failed: {err}");
+                lines.push(format!("ERROR: {msg}"));
+                errors.push(msg);
+                continue;
+            }
+        }
+
+        match crate::stacks::run_compose_cmd(&state, dir, name, &["up", "-d", "--remove-orphans"])
+            .await
+        {
+            Ok(out) => {
+                if !out.trim().is_empty() {
+                    lines.push(out);
+                }
+                updated_stacks.push(name.clone());
+                lines.push(format!("[stack:{name}] Updated and restarted."));
+            }
+            Err(err) => {
+                let msg = format!("[stack:{name}] up failed: {err}");
+                lines.push(format!("ERROR: {msg}"));
+                errors.push(msg);
+            }
+        }
+    }
+
+    let mut standalone_targets: Vec<(String, String, String)> = Vec::new();
+    for c in containers {
+        if c.state.as_deref() != Some("running") {
+            continue;
+        }
+        let id = c.id.unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let short_id: String = id.chars().take(12).collect();
+        let name = c
+            .names
+            .as_ref()
+            .and_then(|v| v.first())
+            .map(|n| n.trim_start_matches('/').to_string())
+            .unwrap_or_else(|| short_id.clone());
+        let stack = c
+            .labels
+            .as_ref()
+            .and_then(|l| l.get("com.docker.compose.project"))
+            .cloned();
+
+        if is_system_container(&name, stack.as_deref(), &state.config) {
+            continue;
+        }
+        if stack
+            .as_ref()
+            .map(|s| managed_stacks.contains(s))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        standalone_targets.push((id, name, c.image.unwrap_or_default()));
+    }
+    standalone_targets.sort_by(|a, b| a.1.cmp(&b.1));
+
+    for (id, name, image) in standalone_targets {
+        lines.push(format!("=== Container: {name} ({image}) ==="));
+        if is_pullable_container_image(&image) {
+            let (repo, tag) = crate::update::split_image_ref(&image);
+            let mut stream = docker.create_image(
+                Some(CreateImageOptions {
+                    from_image: repo,
+                    tag,
+                    ..Default::default()
+                }),
+                None,
+                None,
+            );
+            let mut pull_err: Option<String> = None;
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(info) => {
+                        if let Some(err) = info.error {
+                            pull_err = Some(err);
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        pull_err = Some(e.to_string());
+                        break;
+                    }
+                }
+            }
+            if let Some(err) = pull_err {
+                let msg = format!("[container:{name}] pull failed: {err}");
+                lines.push(format!("ERROR: {msg}"));
+                errors.push(msg);
+                continue;
+            }
+            lines.push(format!("Pulled {repo}:{tag}."));
+        } else {
+            lines.push("Skipped image pull (local/digest-only image).".to_string());
+        }
+
+        match docker
+            .restart_container(&id, Some(RestartContainerOptions { t: 10 }))
+            .await
+        {
+            Ok(_) => {
+                updated_standalone.push(name.clone());
+                lines.push(format!(
+                    "Restarted '{name}' (note: standalone containers keep their original image layer unless recreated via Compose)."
+                ));
+            }
+            Err(e) => {
+                let msg = format!("[container:{name}] restart failed: {e}");
+                lines.push(format!("ERROR: {msg}"));
+                errors.push(msg);
+            }
+        }
+    }
+
+    lines.push(String::new());
+    lines.push(format!(
+        "Summary: Updated stacks: {} | Updated standalone containers: {} | Skipped stopped stacks: {} | Errors: {}",
+        updated_stacks.len(),
+        updated_standalone.len(),
+        skipped_stacks.len(),
+        errors.len()
+    ));
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "command": command_preview,
+        "updated_stacks": updated_stacks,
+        "updated_standalone": updated_standalone,
+        "skipped_stacks": skipped_stacks,
+        "errors": errors,
+        "output": lines.join("\n"),
+    }))
+    .into_response()
+}
+
+pub async fn prune_docker(
+    State(state): State<AppState>,
+    payload: Option<Json<PrunePayload>>,
+) -> Response {
+    let raw_opts = payload.map(|Json(p)| p).unwrap_or_default();
+    let opts = match normalize_prune_options(&raw_opts) {
+        Ok(o) => o,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    if PRUNE_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "A Docker prune operation is already in progress."
+            })),
+        )
+            .into_response();
+    }
+    let _guard = FlagGuard(&PRUNE_IN_PROGRESS);
+
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    let command = format_prune_command(&opts);
+    let mut lines: Vec<String> = Vec::new();
+    let mut total_reclaimed: u64 = 0;
+    let mut containers_deleted: usize = 0;
+    let mut images_deleted: usize = 0;
+    let mut volumes_deleted: usize = 0;
+    let mut networks_deleted: usize = 0;
+
+    if opts.containers {
+        match docker
+            .prune_containers(None::<PruneContainersOptions<String>>)
+            .await
+        {
+            Ok(res) => {
+                let deleted = res.containers_deleted.unwrap_or_default();
+                let reclaimed = res.space_reclaimed.unwrap_or(0).max(0) as u64;
+                containers_deleted = deleted.len();
+                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
+                lines.push(format!(
+                    "Containers pruned: {} (reclaimed {})",
+                    containers_deleted,
+                    format_bytes_human(reclaimed)
+                ));
+                push_capped_lines(&mut lines, &deleted, 50);
+            }
+            Err(e) => return docker_error(format!("Failed to prune containers: {e}")),
+        }
+    }
+
+    if opts.images {
+        let mut filters: HashMap<String, Vec<String>> = HashMap::new();
+        let dangling_val = if opts.all_unused_images {
+            "false"
+        } else {
+            "true"
+        };
+        filters.insert("dangling".to_string(), vec![dangling_val.to_string()]);
+        match docker
+            .prune_images(Some(PruneImagesOptions { filters }))
+            .await
+        {
+            Ok(res) => {
+                let deleted_items = res.images_deleted.unwrap_or_default();
+                let labels: Vec<String> = deleted_items
+                    .into_iter()
+                    .filter_map(|item| {
+                        if let Some(untagged) = item.untagged {
+                            Some(format!("untagged: {untagged}"))
+                        } else {
+                            item.deleted.map(|d| format!("deleted: {d}"))
+                        }
+                    })
+                    .collect();
+                let reclaimed = res.space_reclaimed.unwrap_or(0).max(0) as u64;
+                images_deleted = labels.len();
+                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
+                lines.push(format!(
+                    "Images pruned: {} (reclaimed {})",
+                    images_deleted,
+                    format_bytes_human(reclaimed)
+                ));
+                push_capped_lines(&mut lines, &labels, 50);
+            }
+            Err(e) => return docker_error(format!("Failed to prune images: {e}")),
+        }
+    }
+
+    if opts.volumes {
+        let mut vol_filters: HashMap<String, Vec<String>> = HashMap::new();
+        vol_filters.insert("all".to_string(), vec!["true".to_string()]);
+        let vol_res = match docker
+            .prune_volumes(Some(PruneVolumesOptions {
+                filters: vol_filters,
+            }))
+            .await
+        {
+            Ok(r) => Ok(r),
+            Err(_) => docker
+                .prune_volumes(None::<PruneVolumesOptions<String>>)
+                .await,
+        };
+        match vol_res {
+            Ok(res) => {
+                let deleted = res.volumes_deleted.unwrap_or_default();
+                let reclaimed = res.space_reclaimed.unwrap_or(0).max(0) as u64;
+                volumes_deleted = deleted.len();
+                total_reclaimed = total_reclaimed.saturating_add(reclaimed);
+                lines.push(format!(
+                    "Volumes pruned: {} (reclaimed {})",
+                    volumes_deleted,
+                    format_bytes_human(reclaimed)
+                ));
+                push_capped_lines(&mut lines, &deleted, 50);
+            }
+            Err(e) => return docker_error(format!("Failed to prune volumes: {e}")),
+        }
+    }
+
+    if opts.networks {
+        match docker
+            .prune_networks(None::<PruneNetworksOptions<String>>)
+            .await
+        {
+            Ok(res) => {
+                let deleted = res.networks_deleted.unwrap_or_default();
+                networks_deleted = deleted.len();
+                lines.push(format!("Networks pruned: {}", networks_deleted));
+                push_capped_lines(&mut lines, &deleted, 50);
+            }
+            Err(e) => return docker_error(format!("Failed to prune networks: {e}")),
+        }
+    }
+
+    lines.push(String::new());
+    lines.push(format!(
+        "Total space reclaimed: {}",
+        format_bytes_human(total_reclaimed)
+    ));
+
+    Json(serde_json::json!({
+        "ok": true,
+        "command": command,
+        "containers_deleted": containers_deleted,
+        "images_deleted": images_deleted,
+        "volumes_deleted": volumes_deleted,
+        "networks_deleted": networks_deleted,
+        "space_reclaimed_bytes": total_reclaimed,
+        "output": lines.join("\n"),
+    }))
+    .into_response()
+}
+
 pub async fn ws_container_logs(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
@@ -685,5 +1195,77 @@ mod tests {
         assert!(is_system_container("custom-helper", Some("stackydeck"), &cfg));
         assert!(!is_system_container("uptime-kuma", Some("monitoring"), &cfg));
         assert!(!is_system_container("my-app", None, &cfg));
+    }
+
+    #[test]
+    fn prune_options_defaults_and_validation() {
+        let defaults = normalize_prune_options(&PrunePayload::default()).unwrap();
+        assert_eq!(
+            defaults,
+            NormalizedPruneOptions {
+                containers: true,
+                images: true,
+                all_unused_images: true,
+                volumes: false,
+                networks: false,
+            }
+        );
+
+        let none_selected = PrunePayload {
+            containers: Some(false),
+            images: Some(false),
+            all_unused_images: Some(false),
+            volumes: Some(false),
+            networks: Some(false),
+        };
+        assert!(normalize_prune_options(&none_selected).is_err());
+
+        let volumes_only = PrunePayload {
+            containers: Some(false),
+            images: Some(false),
+            all_unused_images: Some(false),
+            volumes: Some(true),
+            networks: Some(false),
+        };
+        assert!(normalize_prune_options(&volumes_only).is_ok());
+    }
+
+    #[test]
+    fn formats_prune_command_and_bytes() {
+        let opts = NormalizedPruneOptions {
+            containers: true,
+            images: true,
+            all_unused_images: true,
+            volumes: true,
+            networks: true,
+        };
+        assert_eq!(
+            format_prune_command(&opts),
+            "docker container prune -f && docker image prune -a -f && docker volume prune -a -f && docker network prune -f"
+        );
+
+        let dangling_only = NormalizedPruneOptions {
+            containers: false,
+            images: true,
+            all_unused_images: false,
+            volumes: false,
+            networks: false,
+        };
+        assert_eq!(format_prune_command(&dangling_only), "docker image prune -f");
+
+        assert_eq!(format_bytes_human(0), "0 B");
+        assert_eq!(format_bytes_human(512), "512 B");
+        assert_eq!(format_bytes_human(1536), "1.50 KB");
+        assert_eq!(format_bytes_human(5 * 1024 * 1024), "5.00 MB");
+    }
+
+    #[test]
+    fn validates_pullable_container_images() {
+        assert!(is_pullable_container_image("nginx:alpine"));
+        assert!(is_pullable_container_image("ghcr.io/abobier/stackydeck:latest"));
+        assert!(!is_pullable_container_image(""));
+        assert!(!is_pullable_container_image("   "));
+        assert!(!is_pullable_container_image("sha256:deadbeef"));
+        assert!(!is_pullable_container_image("bad image:tag"));
     }
 }

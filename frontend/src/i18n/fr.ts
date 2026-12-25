@@ -127,6 +127,17 @@ export const fr: Record<TranslationKey, string> = {
   'dashboard.security.fw.rulesCount': 'Règles actives',
   'dashboard.security.fw.blocked24h': 'Bloqués (24h)',
   'dashboard.security.fw.rules': 'Règles',
+  'dashboard.security.fw.defaultPolicies': 'Politiques par défaut',
+  'dashboard.security.fw.dirIn': 'Entrant',
+  'dashboard.security.fw.dirOut': 'Sortant',
+  'dashboard.security.fw.dirRouted': 'Routé',
+  'dashboard.security.fw.blockingRules': 'Règles de blocage',
+  'dashboard.security.fw.allowedRules': 'Règles autorisées',
+  'dashboard.security.fw.defaultBadge': 'Par défaut',
+  'dashboard.security.fw.defaultInDesc': 'Tout autre trafic entrant',
+  'dashboard.security.fw.defaultOutDesc': 'Tout autre trafic sortant',
+  'dashboard.security.fw.defaultRoutedDesc': 'Trafic transféré / routé',
+  'dashboard.security.fw.noBlockingRules': 'Aucune règle de blocage active.',
   'dashboard.security.fw.topPorts': 'Ports les plus ciblés',
   'dashboard.security.fw.topIps': 'IPs les plus bloquées',
   'dashboard.security.fw.recentBlocks': 'Blocages récents',
@@ -357,6 +368,14 @@ export const fr: Record<TranslationKey, string> = {
   'proxy.ssl.forceRedirect': 'Forcer la redirection HTTP → HTTPS (301)',
   'proxy.ssl.generating': 'Génération en cours...',
   'proxy.ssl.generateBtn': 'Générer le certificat SSL',
+  'proxy.ssl.runningHint':
+    "Obtention/renouvellement du certificat Let's Encrypt via Certbot sur le serveur. Veuillez patienter…",
+  'proxy.ssl.activatedNoOutput': "Certificat Let's Encrypt activé avec succès.",
+  'proxy.section.user': 'Hôtes proxy applicatifs',
+  'proxy.section.userEmpty': 'Aucun hôte proxy applicatif configuré pour le moment.',
+  'proxy.section.protected': 'Domaines protégés StackyDeck',
+  'proxy.section.protectedNote':
+    'Suppression désactivée pour préserver l’accès à StackyDeck (édition et SSL restent autorisés).',
 
   // Settings
   'settings.title': 'Paramètres & Configuration',
@@ -654,4 +673,58 @@ export const fr: Record<TranslationKey, string> = {
   'settings.tabs.tooltip.users':
     'Gérer les comptes utilisateurs, les rôles et les réinitialisations de mot de passe',
   'settings.tabs.tooltip.account': 'Langue, thème et mot de passe personnel',
+
+  // Bulk container update & Docker prune
+  'containers.updateAll': 'Tout mettre à jour',
+  'containers.tooltip.updateAll':
+    'Télécharger les dernières images et recréer/redémarrer toutes les stacks actives et conteneurs autonomes (hors conteneurs système StackyDeck)',
+  'containers.prune': 'Docker Prune',
+  'containers.tooltip.prune':
+    'Supprimer les conteneurs arrêtés, images, volumes et réseaux inutilisés pour libérer de l’espace disque',
+  'containers.updateAllModal.title': 'Mettre à jour tous les conteneurs',
+  'containers.updateAllModal.desc':
+    'Télécharge les dernières images et recrée toutes les stacks Compose actives, puis télécharge et redémarre les conteneurs autonomes actifs.',
+  'containers.updateAllModal.systemNote':
+    'Les conteneurs système protégés StackyDeck (stackydeck, nginx, certbot) sont toujours exclus.',
+  'containers.updateAllModal.includeStopped': 'Mettre à jour et démarrer aussi les stacks arrêtées',
+  'containers.updateAllModal.includeStoppedDesc':
+    'Si activé, les stacks Compose arrêtées seront également téléchargées et démarrées avec docker compose up -d.',
+  'containers.updateAllModal.commandPreview': 'Aperçu de l’action',
+  'containers.updateAllModal.commandRunning':
+    'docker compose pull && docker compose up -d --remove-orphans (stacks actives) + pull & restart autonomes',
+  'containers.updateAllModal.commandAll':
+    'docker compose pull && docker compose up -d --remove-orphans (toutes les stacks, arrêtées incluses) + pull & restart autonomes',
+  'containers.updateAllModal.confirm': 'Tout mettre à jour',
+  'containers.updateAllModal.runningHint':
+    'Téléchargement des dernières images et redémarrage des conteneurs. Cela peut prendre quelques minutes…',
+  'containers.updateAllModal.tooltip.cancel': 'Annuler la mise à jour groupée',
+  'containers.updateAllModal.tooltip.confirm':
+    'Lancer le téléchargement des images et le redémarrage de tous les conteneurs éligibles',
+  'containers.pruneModal.title': 'Docker Prune (Libérer de l’espace)',
+  'containers.pruneModal.desc':
+    'Sélectionnez les ressources Docker inutilisées à supprimer définitivement. Les conteneurs en cours d’exécution ainsi que les images et volumes utilisés ne sont jamais supprimés.',
+  'containers.pruneModal.containers': 'Conteneurs arrêtés',
+  'containers.pruneModal.containersDesc':
+    'Supprime tous les conteneurs arrêtés (docker container prune -f).',
+  'containers.pruneModal.images': 'Images inutilisées',
+  'containers.pruneModal.imagesDesc':
+    'Supprime les images Docker inutilisées pour libérer de l’espace disque.',
+  'containers.pruneModal.allUnusedImages':
+    'Supprimer toutes les images inutilisées (pas uniquement orphelines)',
+  'containers.pruneModal.allUnusedImagesDesc':
+    'Ajoute -a pour supprimer aussi les images taguées qui ne sont référencées par aucun conteneur.',
+  'containers.pruneModal.volumes': 'Volumes inutilisés',
+  'containers.pruneModal.volumesDesc':
+    'Attention : supprime définitivement tous les volumes Docker inutilisés (y compris les volumes nommés non montés par un conteneur) et leurs données !',
+  'containers.pruneModal.networks': 'Réseaux inutilisés',
+  'containers.pruneModal.networksDesc':
+    'Supprime les réseaux Docker personnalisés non utilisés par aucun conteneur (docker network prune -f).',
+  'containers.pruneModal.selectOneHint': 'Sélectionnez au moins un type de ressource à nettoyer.',
+  'containers.pruneModal.commandPreview': 'Commande équivalente',
+  'containers.pruneModal.confirm': 'Lancer le nettoyage',
+  'containers.pruneModal.runningHint':
+    'Suppression des ressources Docker inutilisées sélectionnées et calcul de l’espace libéré…',
+  'containers.pruneModal.tooltip.cancel': 'Annuler le nettoyage Docker',
+  'containers.pruneModal.tooltip.confirm':
+    'Supprimer définitivement les ressources Docker inutilisées sélectionnées',
 };

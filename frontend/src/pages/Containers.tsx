@@ -9,22 +9,80 @@ import {
   RefreshCw,
   Shield,
   X,
+  Loader2,
+  Download,
+  AlertTriangle,
 } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { apiRequest, formatBytes, wsUrl } from '../api';
+import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
+import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
 import type { ContainerInfo } from '../types';
+
+interface PruneOptionsState {
+  containers: boolean;
+  images: boolean;
+  all_unused_images: boolean;
+  volumes: boolean;
+  networks: boolean;
+}
+
+interface UpdateAllResponse {
+  ok: boolean;
+  command: string;
+  updated_stacks: string[];
+  updated_standalone: string[];
+  skipped_stacks: string[];
+  errors: string[];
+  output: string;
+}
+
+interface PruneResponse {
+  ok: boolean;
+  command: string;
+  containers_deleted: number;
+  images_deleted: number;
+  volumes_deleted: number;
+  networks_deleted: number;
+  space_reclaimed_bytes: number;
+  output: string;
+}
+
+function buildPruneCommandPreview(opts: PruneOptionsState): string {
+  const parts: string[] = [];
+  if (opts.containers) parts.push('docker container prune -f');
+  if (opts.images) {
+    parts.push(opts.all_unused_images ? 'docker image prune -a -f' : 'docker image prune -f');
+  }
+  if (opts.volumes) parts.push('docker volume prune -a -f');
+  if (opts.networks) parts.push('docker network prune -f');
+  return parts.join(' && ');
+}
 
 export default function Containers() {
   const { locale, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const [logsTarget, setLogsTarget] = useState<ContainerInfo | null>(null);
   const [execTarget, setExecTarget] = useState<ContainerInfo | null>(null);
+
+  const [showUpdateAllModal, setShowUpdateAllModal] = useState(false);
+  const [includeStoppedStacks, setIncludeStoppedStacks] = useState(false);
+  const [showPruneModal, setShowPruneModal] = useState(false);
+  const [pruneOpts, setPruneOpts] = useState<PruneOptionsState>({
+    containers: true,
+    images: true,
+    all_unused_images: true,
+    volumes: false,
+    networks: false,
+  });
+  const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const loadContainers = async (withStats = true) => {
     setLoading(true);
@@ -56,6 +114,79 @@ export default function Containers() {
       await loadContainers(true);
     } catch (e: any) {
       setError(e.message);
+    }
+  };
+
+  const handleRunUpdateAll = async () => {
+    const commandPreview = includeStoppedStacks
+      ? t('containers.updateAllModal.commandAll')
+      : t('containers.updateAllModal.commandRunning');
+    setShowUpdateAllModal(false);
+    setBulkBusy(true);
+    setExecModal({
+      title: t('containers.updateAllModal.title'),
+      command: commandPreview,
+      status: 'running',
+      output: '',
+      runningHint: t('containers.updateAllModal.runningHint'),
+    });
+    try {
+      const res = await apiRequest<UpdateAllResponse>('/api/containers/update-all', {
+        method: 'POST',
+        body: JSON.stringify({ include_stopped_stacks: includeStoppedStacks }),
+      });
+      setExecModal({
+        title: t('containers.updateAllModal.title'),
+        command: res.command || commandPreview,
+        status: res.ok ? 'ok' : 'err',
+        output: res.output || '',
+      });
+      await loadContainers(true);
+    } catch (e: any) {
+      setExecModal({
+        title: t('containers.updateAllModal.title'),
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const handleRunPrune = async () => {
+    const commandPreview = buildPruneCommandPreview(pruneOpts);
+    if (!commandPreview) return;
+    setShowPruneModal(false);
+    setBulkBusy(true);
+    setExecModal({
+      title: t('containers.pruneModal.title'),
+      command: commandPreview,
+      status: 'running',
+      output: '',
+      runningHint: t('containers.pruneModal.runningHint'),
+    });
+    try {
+      const res = await apiRequest<PruneResponse>('/api/containers/prune', {
+        method: 'POST',
+        body: JSON.stringify(pruneOpts),
+      });
+      setExecModal({
+        title: t('containers.pruneModal.title'),
+        command: res.command || commandPreview,
+        status: res.ok ? 'ok' : 'err',
+        output: res.output || '',
+      });
+      await loadContainers(true);
+    } catch (e: any) {
+      setExecModal({
+        title: t('containers.pruneModal.title'),
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
+    } finally {
+      setBulkBusy(false);
     }
   };
 
@@ -329,16 +460,38 @@ export default function Containers() {
           placeholder={t('containers.filterPlaceholder')}
           className="w-full rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-sm"
         />
-        <button
-          type="button"
-          title={t('containers.refreshWithStats')}
-          onClick={() => loadContainers(true)}
-          disabled={loading}
-          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          {t('containers.refreshWithStats')}
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            title={t('containers.tooltip.updateAll')}
+            onClick={() => setShowUpdateAllModal(true)}
+            disabled={bulkBusy}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t('containers.updateAll')}
+          </button>
+          <button
+            type="button"
+            title={t('containers.tooltip.prune')}
+            onClick={() => setShowPruneModal(true)}
+            disabled={bulkBusy}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('containers.prune')}
+          </button>
+          <button
+            type="button"
+            title={t('containers.refreshWithStats')}
+            onClick={() => loadContainers(true)}
+            disabled={loading}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {t('containers.refreshWithStats')}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -348,9 +501,17 @@ export default function Containers() {
       )}
 
       {/* User Compose Stacks & Containers */}
+      {loading && containers.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+          <LoadingSpinner />
+        </div>
+      ) : (
       <div className="space-y-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-          {t('containers.section.user')} ({userContainers.length})
+        <h3 className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+          <span>
+            {t('containers.section.user')} ({userContainers.length})
+          </span>
+          {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
         </h3>
         {userContainers.length > 0 ? (
           renderMobileCards(userContainers, false)
@@ -385,6 +546,7 @@ export default function Containers() {
           </table>
         </div>
       </div>
+      )}
 
       {/* Protected StackyDeck System Containers */}
       {systemContainers.length > 0 && (
@@ -417,8 +579,300 @@ export default function Containers() {
         </div>
       )}
 
+      {showUpdateAllModal && (
+        <UpdateAllModal
+          includeStopped={includeStoppedStacks}
+          onChangeIncludeStopped={setIncludeStoppedStacks}
+          onConfirm={handleRunUpdateAll}
+          onClose={() => setShowUpdateAllModal(false)}
+        />
+      )}
+      {showPruneModal && (
+        <PruneModal
+          options={pruneOpts}
+          onChange={setPruneOpts}
+          onConfirm={handleRunPrune}
+          onClose={() => setShowPruneModal(false)}
+        />
+      )}
+      {execModal && <ExecutionOutputModal state={execModal} onClose={() => setExecModal(null)} />}
       {logsTarget && <LogsModal container={logsTarget} onClose={() => setLogsTarget(null)} />}
       {execTarget && <TerminalModal container={execTarget} onClose={() => setExecTarget(null)} />}
+    </div>
+  );
+}
+
+function UpdateAllModal({
+  includeStopped,
+  onChangeIncludeStopped,
+  onConfirm,
+  onClose,
+}: {
+  includeStopped: boolean;
+  onChangeIncludeStopped: (val: boolean) => void;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const preview = includeStopped
+    ? t('containers.updateAllModal.commandAll')
+    : t('containers.updateAllModal.commandRunning');
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Download className="h-4 w-4 text-sky-400" />
+            <h3 className="text-sm font-semibold text-white">
+              {t('containers.updateAllModal.title')}
+            </h3>
+          </div>
+          <button
+            type="button"
+            title={t('common.close')}
+            aria-label={t('common.close')}
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 overflow-y-auto p-5 text-xs">
+          <p className="text-slate-300">{t('containers.updateAllModal.desc')}</p>
+
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-amber-200">
+            <Shield className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <span>{t('containers.updateAllModal.systemNote')}</span>
+          </div>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 hover:border-slate-700">
+            <input
+              type="checkbox"
+              checked={includeStopped}
+              onChange={(e) => onChangeIncludeStopped(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
+            />
+            <div>
+              <div className="font-medium text-white">
+                {t('containers.updateAllModal.includeStopped')}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {t('containers.updateAllModal.includeStoppedDesc')}
+              </div>
+            </div>
+          </label>
+
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+              {t('containers.updateAllModal.commandPreview')}
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-[11px] text-sky-300">
+              $ {preview}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+          <button
+            type="button"
+            title={t('containers.updateAllModal.tooltip.cancel')}
+            onClick={onClose}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            title={t('containers.updateAllModal.tooltip.confirm')}
+            onClick={onConfirm}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t('containers.updateAllModal.confirm')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PruneModal({
+  options,
+  onChange,
+  onConfirm,
+  onClose,
+}: {
+  options: PruneOptionsState;
+  onChange: (next: PruneOptionsState) => void;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const preview = buildPruneCommandPreview(options);
+  const canRun = Boolean(preview);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+          <div className="flex items-center gap-2">
+            <Trash2 className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">{t('containers.pruneModal.title')}</h3>
+          </div>
+          <button
+            type="button"
+            title={t('common.close')}
+            aria-label={t('common.close')}
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3 overflow-y-auto p-5 text-xs">
+          <p className="text-slate-300">{t('containers.pruneModal.desc')}</p>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 hover:border-slate-700">
+            <input
+              type="checkbox"
+              checked={options.containers}
+              onChange={(e) => onChange({ ...options, containers: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+            />
+            <div>
+              <div className="font-medium text-white">{t('containers.pruneModal.containers')}</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {t('containers.pruneModal.containersDesc')}
+              </div>
+            </div>
+          </label>
+
+          <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+            <label className="flex cursor-pointer items-start gap-2.5">
+              <input
+                type="checkbox"
+                checked={options.images}
+                onChange={(e) => onChange({ ...options, images: e.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+              />
+              <div>
+                <div className="font-medium text-white">{t('containers.pruneModal.images')}</div>
+                <div className="mt-0.5 text-[11px] text-slate-400">
+                  {t('containers.pruneModal.imagesDesc')}
+                </div>
+              </div>
+            </label>
+            {options.images && (
+              <label className="ml-6 flex cursor-pointer items-start gap-2.5 rounded-md border border-slate-800/80 bg-slate-900/70 p-2.5">
+                <input
+                  type="checkbox"
+                  checked={options.all_unused_images}
+                  onChange={(e) => onChange({ ...options, all_unused_images: e.target.checked })}
+                  className="mt-0.5 h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+                />
+                <div>
+                  <div className="text-[11px] font-medium text-slate-200">
+                    {t('containers.pruneModal.allUnusedImages')}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-400">
+                    {t('containers.pruneModal.allUnusedImagesDesc')}
+                  </div>
+                </div>
+              </label>
+            )}
+          </div>
+
+          <label
+            className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 ${
+              options.volumes
+                ? 'border-rose-500/50 bg-rose-500/10'
+                : 'border-slate-800 bg-slate-950/60 hover:border-rose-500/30'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={options.volumes}
+              onChange={(e) => onChange({ ...options, volumes: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-rose-500 focus:ring-rose-500"
+            />
+            <div>
+              <div className="inline-flex items-center gap-1.5 font-medium text-rose-300">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                {t('containers.pruneModal.volumes')}
+              </div>
+              <div className="mt-0.5 text-[11px] text-rose-200/80">
+                {t('containers.pruneModal.volumesDesc')}
+              </div>
+            </div>
+          </label>
+
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 hover:border-slate-700">
+            <input
+              type="checkbox"
+              checked={options.networks}
+              onChange={(e) => onChange({ ...options, networks: e.target.checked })}
+              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+            />
+            <div>
+              <div className="font-medium text-white">{t('containers.pruneModal.networks')}</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {t('containers.pruneModal.networksDesc')}
+              </div>
+            </div>
+          </label>
+
+          {canRun ? (
+            <div className="space-y-1">
+              <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                {t('containers.pruneModal.commandPreview')}
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-[11px] text-amber-300">
+                $ {preview}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-300">
+              {t('containers.pruneModal.selectOneHint')}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+          <button
+            type="button"
+            title={t('containers.pruneModal.tooltip.cancel')}
+            onClick={onClose}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            disabled={!canRun}
+            title={t('containers.pruneModal.tooltip.confirm')}
+            onClick={onConfirm}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 ${
+              options.volumes ? 'bg-rose-600 hover:bg-rose-500' : 'bg-amber-600 hover:bg-amber-500'
+            }`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('containers.pruneModal.confirm')}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

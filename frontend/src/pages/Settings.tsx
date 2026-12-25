@@ -24,6 +24,7 @@ import {
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import LoadingSpinner from '../components/LoadingSpinner';
 import { DEFAULT_STACK_LOGS_REFRESH_SECS, STACK_LOGS_REFRESH_PRESETS } from '../composeActions';
 import { useI18n } from '../i18n';
 import { useTheme, type ThemeMode } from '../theme';
@@ -120,6 +121,8 @@ export default function Settings({
   const [dataDir, setDataDir] = useState('');
   const [globalEnv, setGlobalEnv] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadingSettings, setLoadingSettings] = useState(isAdmin);
+  const [loadingUsers, setLoadingUsers] = useState(isAdmin);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   // Admin user management state
@@ -136,6 +139,7 @@ export default function Settings({
   const [resetPwdValue, setResetPwdValue] = useState('');
 
   const loadSettings = async () => {
+    setLoadingSettings(true);
     try {
       const data = await apiRequest<AppSettings>('/api/settings');
       setSettings(data);
@@ -151,15 +155,20 @@ export default function Settings({
       setGlobalEnv(data.global_env);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
+    } finally {
+      setLoadingSettings(false);
     }
   };
 
   const loadUsers = async () => {
+    setLoadingUsers(true);
     try {
       const list = await apiRequest<UserAccount[]>('/api/users');
       setUsers(list);
     } catch (e: any) {
       setUsersFeedback({ type: 'err', text: e.message });
+    } finally {
+      setLoadingUsers(false);
     }
   };
 
@@ -652,6 +661,7 @@ export default function Settings({
 
           {/* Existing users list */}
           <div className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/50">
+            {loadingUsers && users.length === 0 && <LoadingSpinner compact />}
             {users.map((u) => {
               const isSelf =
                 Boolean(username) && u.username.toLowerCase() === username!.toLowerCase();
@@ -837,6 +847,11 @@ export default function Settings({
       )}
 
       {isAdmin && (activeTab === 'general' || activeTab === 'storage') && (
+      loadingSettings && !settings ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+          <LoadingSpinner />
+        </div>
+      ) : (
       <form onSubmit={handleSave} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Server & Identity */}
@@ -1313,6 +1328,7 @@ export default function Settings({
           </button>
         </div>
       </form>
+      )
       )}
     </div>
   );
