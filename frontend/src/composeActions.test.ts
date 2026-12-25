@@ -5,6 +5,7 @@ import {
   DEFAULT_UP_OPTIONS,
   buildComposeCommandPreview,
   normalizeLogsRefreshSecs,
+  resolveSelectedStackName,
 } from './composeActions';
 
 describe('composeActions helpers', () => {
@@ -61,5 +62,14 @@ describe('composeActions helpers', () => {
     expect(normalizeLogsRefreshSecs(301)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
     expect(normalizeLogsRefreshSecs(Number.NaN)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
     expect(normalizeLogsRefreshSecs(undefined)).toBe(DEFAULT_STACK_LOGS_REFRESH_SECS);
+  });
+
+  it('preserves currently selected stack across refreshes and falls back cleanly', () => {
+    const list = [{ name: 'alpha' }, { name: 'beta' }, { name: 'gamma' }];
+    expect(resolveSelectedStackName('beta', list)).toBe('beta');
+    expect(resolveSelectedStackName(null, list)).toBe('alpha');
+    expect(resolveSelectedStackName('removed', list)).toBe('alpha');
+    expect(resolveSelectedStackName('beta', [])).toBeNull();
+    expect(resolveSelectedStackName(null, [])).toBeNull();
   });
 });

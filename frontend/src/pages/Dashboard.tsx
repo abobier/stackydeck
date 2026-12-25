@@ -40,6 +40,7 @@ export default function Dashboard() {
     borderRadius: '0.5rem',
     fontSize: '12px',
   };
+  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'security'>('overview');
   const [live, setLive] = useState<MetricsSnapshot | null>(null);
   const [history, setHistory] = useState<MetricsPoint[]>([]);
   const [minutes, setMinutes] = useState(60);
@@ -232,6 +233,69 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* Section tabs */}
+      <div
+        role="tablist"
+        className="flex gap-1 overflow-x-auto border-b border-slate-800 no-scrollbar"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'overview'}
+          title={t('dashboard.tabs.tooltip.overview')}
+          onClick={() => setActiveTab('overview')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'overview'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Activity className="h-3.5 w-3.5" />
+          {t('dashboard.tabs.overview')}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'containers'}
+          title={t('dashboard.tabs.tooltip.containers')}
+          onClick={() => setActiveTab('containers')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'containers'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Box className="h-3.5 w-3.5" />
+          {t('dashboard.tabs.containers')}
+          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+            {runningCount}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'security'}
+          title={t('dashboard.tabs.tooltip.security')}
+          onClick={() => setActiveTab('security')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'security'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          {t('dashboard.tabs.security')}
+          {security && security.fail2ban.currently_banned > 0 && (
+            <span className="rounded-full bg-rose-500/20 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+              {security.fail2ban.currently_banned}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {/* Overview tab */}
+      {activeTab === 'overview' && (
+      <div className="space-y-6">
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <MetricCard
@@ -412,9 +476,12 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+      </div>
+      )}
 
-      {/* Security & Intrusions (Fail2ban & Firewall) */}
-      {security && (security.fail2ban.available || security.firewall.available) ? (
+      {/* Security tab (Fail2ban & Firewall) */}
+      {activeTab === 'security' && (
+      security && (security.fail2ban.available || security.firewall.available) ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wider text-slate-400">
@@ -705,7 +772,7 @@ export default function Dashboard() {
       ) : (
         security &&
         !security.mounts_ready &&
-        !mountHintDismissed && (
+        !mountHintDismissed ? (
           <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 text-xs text-slate-400">
             <div className="flex items-center gap-2">
               <Shield className="h-4 w-4 shrink-0 text-sky-400" />
@@ -721,9 +788,18 @@ export default function Dashboard() {
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
+        ) : (
+          <div className="flex items-center gap-2.5 rounded-xl border border-dashed border-slate-800 bg-slate-900/40 p-6 text-xs text-slate-400">
+            <Shield className="h-4 w-4 shrink-0 text-slate-500" />
+            <span>{t('dashboard.security.unavailable')}</span>
+          </div>
         )
+      )
       )}
 
+      {/* Containers tab */}
+      {activeTab === 'containers' && (
+      <div className="space-y-6">
       {/* Active user containers snapshot */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
         <h4 className="mb-3 text-sm font-medium text-slate-300">
@@ -875,6 +951,8 @@ export default function Dashboard() {
             </table>
           </div>
         </div>
+      )}
+      </div>
       )}
     </div>
   );

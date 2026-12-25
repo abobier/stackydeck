@@ -540,7 +540,7 @@ pub async fn create_host_internal(
     let scheme = payload.scheme.unwrap_or_else(|| "http".to_string());
     let forward_host = payload.forward_host.trim().to_string();
     let force_ssl = payload.force_ssl.unwrap_or(false);
-    let websockets = payload.websockets.unwrap_or(true);
+    let websockets = payload.websockets.unwrap_or(false);
     let max_body = payload
         .client_max_body_size
         .unwrap_or_else(|| "50m".to_string())

@@ -153,4 +153,15 @@ services:
     expect(yaml).toContain('  backend-net:\n    driver: bridge');
     expect(yaml).toContain('\nvolumes:\n  api_vol:');
   });
+
+  it('includes default and stackydeck-net networks on newly added services', () => {
+    const first = createEmptyService(0);
+    const second = createEmptyService(1);
+    expect(second.attachProxyNet).toBe(true);
+
+    const yaml = generateComposeYaml([first, second], 'demo');
+    expect(yaml.match(/    networks:\n      - default\n      - stackydeck-net/g)).toHaveLength(2);
+    expect(yaml.match(/^networks:$/gm)).toHaveLength(1);
+    expect(yaml).toContain('networks:\n  stackydeck-net:\n    external: true');
+  });
 });

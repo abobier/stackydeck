@@ -90,6 +90,14 @@ export default function Settings({
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const isSuperAdmin = role === 'superadmin';
   const isAdmin = role === 'admin' || isSuperAdmin;
+  type SettingsTab = 'general' | 'storage' | 'users' | 'account';
+  const [activeTab, setActiveTab] = useState<SettingsTab>(isAdmin ? 'general' : 'account');
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setActiveTab('account');
+    }
+  }, [isAdmin]);
 
   // Current user password state (available to all roles)
   const [newPwd, setNewPwd] = useState('');
@@ -388,7 +396,79 @@ export default function Settings({
         </p>
       </div>
 
+      {isAdmin && (
+        <div
+          role="tablist"
+          className="flex gap-1 overflow-x-auto border-b border-slate-800 no-scrollbar"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'general'}
+            title={t('settings.tabs.tooltip.general')}
+            onClick={() => setActiveTab('general')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'general'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Server className="h-3.5 w-3.5" />
+            {t('settings.tabs.general')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'storage'}
+            title={t('settings.tabs.tooltip.storage')}
+            onClick={() => setActiveTab('storage')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'storage'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            {t('settings.tabs.storage')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'users'}
+            title={t('settings.tabs.tooltip.users')}
+            onClick={() => setActiveTab('users')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'users'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5" />
+            {t('settings.tabs.users')}
+            <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+              {users.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'account'}
+            title={t('settings.tabs.tooltip.account')}
+            onClick={() => setActiveTab('account')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'account'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            {t('settings.tabs.account')}
+          </button>
+        </div>
+      )}
+
       {/* My Account & Password (available to all users) */}
+      {(!isAdmin || activeTab === 'account') && (
       <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -545,9 +625,10 @@ export default function Settings({
           </div>
         </form>
       </div>
+      )}
 
       {/* Admin-only: Users & Roles Management */}
-      {isAdmin && (
+      {isAdmin && activeTab === 'users' && (
         <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -743,7 +824,7 @@ export default function Settings({
         </div>
       )}
 
-      {isAdmin && feedback && (
+      {isAdmin && (activeTab === 'general' || activeTab === 'storage') && feedback && (
         <div
           className={`rounded-xl border p-3 text-xs ${
             feedback.type === 'ok'
@@ -755,10 +836,12 @@ export default function Settings({
         </div>
       )}
 
-      {isAdmin && (
+      {isAdmin && (activeTab === 'general' || activeTab === 'storage') && (
       <form onSubmit={handleSave} className="space-y-4">
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {/* Server & Identity */}
+          {activeTab === 'general' && (
+          <>
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4">
             <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
               <Server className="h-4 w-4 text-emerald-400" />
@@ -937,8 +1020,12 @@ export default function Settings({
               </div>
             </div>
           </div>
+          </>
+          )}
 
           {/* Directories & Storage Paths */}
+          {activeTab === 'storage' && (
+          <>
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -1210,6 +1297,8 @@ export default function Settings({
               <p className="mt-1 text-[11px] text-slate-400">{t('settings.globalEnv.help')}</p>
             </div>
           </div>
+          </>
+          )}
         </div>
 
         <div className="flex justify-end">

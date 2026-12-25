@@ -493,7 +493,7 @@ pub async fn create_stack(
                     .and_then(|c| c.forward_port)
                     .filter(|p| *p > 0)
                     .unwrap_or(default_port);
-                let websockets = cfg.and_then(|c| c.websockets).unwrap_or(true);
+                let websockets = cfg.and_then(|c| c.websockets).unwrap_or(false);
 
                 let proxy_payload = crate::proxy::ProxyHostPayload {
                     domains: vec![domain.clone()],

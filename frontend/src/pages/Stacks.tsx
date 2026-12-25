@@ -31,6 +31,7 @@ import {
   STACK_LOGS_REFRESH_PRESETS,
   buildComposeCommandPreview,
   normalizeLogsRefreshSecs,
+  resolveSelectedStackName,
   type StackAction,
   type StackActionOptions,
   type StackDownOptions,
@@ -103,9 +104,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           total_containers: match.total_containers,
         };
       });
-      if (!selectedName && list.length > 0) {
-        setSelectedName(list[0].name);
-      }
+      setSelectedName((prev) => resolveSelectedStackName(prev, list));
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
     }
@@ -300,7 +299,9 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         output: res.output || '',
       });
       await loadStacks();
-      await loadDetail(targetName);
+      if (action === 'up' || action === 'update') {
+        await loadDetail(targetName);
+      }
     } catch (e: any) {
       setExecModal({
         stackName: targetName,

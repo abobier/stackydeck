@@ -76,3 +76,13 @@ export function normalizeLogsRefreshSecs(raw: unknown): number {
   }
   return DEFAULT_STACK_LOGS_REFRESH_SECS;
 }
+
+export function resolveSelectedStackName(
+  current: string | null,
+  stacks: ReadonlyArray<{ name: string }>
+): string | null {
+  if (current && stacks.some((s) => s.name === current)) {
+    return current;
+  }
+  return stacks[0]?.name ?? null;
+}

@@ -2,6 +2,15 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.5.4]
+- **Fix Compose Stack selection reset on browser tab switch**: fixes a stale closure inside the `visibilitychange` listener in `Stacks.tsx` that reset `selectedName` back to the first stack (discarding unsaved edits). Adds `resolveSelectedStackName` (`composeActions.ts` + unit test) and stops `down`/`restart` from reloading `compose.yaml`/`.env` over unsaved editor changes.
+- **Tabbed navigation in Dashboard and Settings**:
+  - **Dashboard**: keeps the host banner permanently visible and groups content into **Overview** (KPIs + charts), **Containers** (active user & protected system containers with running count badge), and **Security** (Fail2ban & UFW stats with active ban count badge, or clean unavailable/mount-hint notice).
+  - **Settings**: adds admin tabs **General**, **Storage & .env** (sharing the same Save form with zero state loss across tabs), **Users** (with account count badge), and **My Account** (standard users continue seeing only **My Account** without a tab bar).
+- **WebSockets unchecked by default in Nginx Proxy & SSL assistants**: changes the default to `false` in the Proxy Host modal, unproxied container assistant, New Stack auto-proxy section, and API fallbacks in `proxy.rs` / `stacks.rs` (StackyDeck's own bootstrapped admin host keeps `websockets = 1`).
+- **Include networks on newly added Compose wizard services**: sets `attachProxyNet: true` in `createEmptyService` so newly added services emit `networks: [default, stackydeck-net]` (plus any custom `extraNetworks` inherited from existing services in the stack). Adds a unit test in `composeWizard.test.ts`.
+- **Translations & static checks**: keeps full EN/FR parity (`566 / 566` keys), `0` missing tooltips, and balanced JSX.
+
 ## [v0.5.3]
 - **Auto-refreshing Compose live logs (10s default, configurable)**: replaces the lingering WebSocket stream on the **Live logs** tab with a lightweight, visibility-aware polling endpoint (`GET /api/stacks/:name/logs?tail=200`, keeping the WebSocket route for backward compatibility). Adds a persisted `stack_logs_refresh_secs` setting (`0` for manual, or `2–300` seconds, default `10`) editable both in **Settings → Metrics & Storage** and directly from the **Live logs** toolbar (status badge, last updated timestamp, interval selector, Pause/Resume, and manual Refresh). Auto-scroll preserves your position when scrolled up.
 - **Reordered Compose Stack action buttons & command tooltips**: moves **Stop (Down)** between **Deploy (Up)** and **Update** (`Deploy (Up)` → `Stop (Down)` → `Update` → `Restart` → `Save` → `Delete`) and includes the exact Docker Compose command in every button tooltip (`up`, `down`, `update`, `restart`, `delete`, and the options modal **Run Up / Run Down** button).

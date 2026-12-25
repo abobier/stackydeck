@@ -623,6 +623,25 @@ export const en = {
   'apps.tooltip.filterCategory': 'Filter applications by category: {category}',
   'apps.tooltip.openApp': 'Open {name} ({url})',
   'apps.tooltip.accentColor': 'Select {color} accent color',
+
+  // Dashboard & Settings tabs
+  'dashboard.tabs.overview': 'Overview',
+  'dashboard.tabs.containers': 'Containers',
+  'dashboard.tabs.security': 'Security',
+  'dashboard.tabs.tooltip.overview': 'View live KPIs and historical metrics charts',
+  'dashboard.tabs.tooltip.containers': 'View active user and StackyDeck system containers',
+  'dashboard.tabs.tooltip.security': 'View Fail2ban and Firewall (UFW) intrusion statistics',
+  'dashboard.security.unavailable': 'No Fail2ban or UFW data detected on this host.',
+  'settings.tabs.general': 'General',
+  'settings.tabs.storage': 'Storage & .env',
+  'settings.tabs.users': 'Users',
+  'settings.tabs.account': 'My Account',
+  'settings.tabs.tooltip.general':
+    'Server identity, Proxy & SSL defaults, metrics, logs refresh, and updates',
+  'settings.tabs.tooltip.storage':
+    'Storage directories (STACKS_DIR, CONFIGS_DIR, DATA_DIR) and global .env variables',
+  'settings.tabs.tooltip.users': 'Manage user accounts, roles, and password resets',
+  'settings.tabs.tooltip.account': 'Language, theme, and personal password',
 } as const;
 
 export type TranslationKey = keyof typeof en;

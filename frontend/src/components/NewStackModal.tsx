@@ -279,7 +279,7 @@ export function createEmptyService(index: number): WizardService {
     image: index === 0 ? 'nginx:alpine' : '',
     restart: 'unless-stopped',
     runAsHostUser: false,
-    attachProxyNet: index === 0,
+    attachProxyNet: true,
     extraNetworks: [],
     ports: [],
     volumes: [],
@@ -795,7 +795,7 @@ export default function NewStackModal({
   const [selectedPortKey, setSelectedPortKey] = useState('');
   const [proxyTarget, setProxyTarget] = useState('');
   const [targetTouched, setTargetTouched] = useState(false);
-  const [proxyWebsockets, setProxyWebsockets] = useState(true);
+  const [proxyWebsockets, setProxyWebsockets] = useState(false);
 
   // Wizard state
   const [wizardServices, setWizardServices] = useState<WizardService[]>(() =>
@@ -1310,7 +1310,15 @@ export default function NewStackModal({
                   title={t('newStack.addService')}
                   onClick={() => {
                     const nextIdx = wizardServices.length;
-                    setWizardServices((prev) => [...prev, createEmptyService(nextIdx)]);
+                    setWizardServices((prev) => {
+                      const inheritedNetworks = Array.from(
+                        new Set(prev.flatMap((s) => s.extraNetworks ?? []).filter(Boolean))
+                      );
+                      return [
+                        ...prev,
+                        { ...createEmptyService(nextIdx), extraNetworks: inheritedNetworks },
+                      ];
+                    });
                     setActiveServiceIdx(nextIdx);
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-xs text-slate-400 hover:border-slate-500 hover:text-slate-200"

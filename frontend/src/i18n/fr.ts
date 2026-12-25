@@ -631,4 +631,27 @@ export const fr: Record<TranslationKey, string> = {
   'apps.tooltip.filterCategory': 'Filtrer les applications par catégorie : {category}',
   'apps.tooltip.openApp': 'Ouvrir {name} ({url})',
   'apps.tooltip.accentColor': 'Choisir la couleur d’accent {color}',
+
+  // Dashboard & Settings tabs
+  'dashboard.tabs.overview': 'Vue d’ensemble',
+  'dashboard.tabs.containers': 'Conteneurs',
+  'dashboard.tabs.security': 'Sécurité',
+  'dashboard.tabs.tooltip.overview':
+    'Afficher les indicateurs en direct et les graphiques d’historique',
+  'dashboard.tabs.tooltip.containers':
+    'Afficher les conteneurs utilisateur et système StackyDeck actifs',
+  'dashboard.tabs.tooltip.security':
+    'Afficher les statistiques d’intrusion Fail2ban et Firewall (UFW)',
+  'dashboard.security.unavailable': 'Aucune donnée Fail2ban ou UFW détectée sur cet hôte.',
+  'settings.tabs.general': 'Général',
+  'settings.tabs.storage': 'Stockage & .env',
+  'settings.tabs.users': 'Utilisateurs',
+  'settings.tabs.account': 'Mon compte',
+  'settings.tabs.tooltip.general':
+    'Identité du serveur, valeurs par défaut Proxy & SSL, métriques, logs et mises à jour',
+  'settings.tabs.tooltip.storage':
+    'Dossiers de stockage (STACKS_DIR, CONFIGS_DIR, DATA_DIR) et variables .env globales',
+  'settings.tabs.tooltip.users':
+    'Gérer les comptes utilisateurs, les rôles et les réinitialisations de mot de passe',
+  'settings.tabs.tooltip.account': 'Langue, thème et mot de passe personnel',
 };

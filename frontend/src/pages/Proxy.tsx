@@ -38,7 +38,7 @@ const EMPTY_FORM: HostForm = {
   forward_host: '',
   forward_port: 80,
   force_ssl: true,
-  websockets: true,
+  websockets: false,
   client_max_body_size: '50m',
   custom_nginx: '',
   enabled: true,
@@ -167,7 +167,7 @@ export default function Proxy({
   const [assistantDomain, setAssistantDomain] = useState('');
   const [assistantPort, setAssistantPort] = useState('80');
   const [assistantAttachNet, setAssistantAttachNet] = useState(false);
-  const [assistantWebsockets, setAssistantWebsockets] = useState(true);
+  const [assistantWebsockets, setAssistantWebsockets] = useState(false);
   const [assistantIssueSsl, setAssistantIssueSsl] = useState(false);
   const [assistantSslEmail, setAssistantSslEmail] = useState('');
   const [assistantForceSsl, setAssistantForceSsl] = useState(true);
@@ -325,7 +325,7 @@ export default function Proxy({
     setAssistantDomain(suggestContainerDomain(c, containers, baseDomain));
     setAssistantPort(String(recommended));
     setAssistantAttachNet(!c.networks.includes('stackydeck-net'));
-    setAssistantWebsockets(true);
+    setAssistantWebsockets(false);
     setAssistantSslEmail(defaultEmail || '');
     setAssistantIssueSsl(Boolean(defaultEmail));
     setAssistantForceSsl(true);
