@@ -753,6 +753,18 @@ export const en = {
     'To enable Debian/Ubuntu APT scanning inside Docker, pull the latest docker-compose.yml (adds read-only mounts for /etc/os-release, /var/lib/dpkg, and /var/lib/apt/lists) and restart StackyDeck:',
   'dashboard.updates.snapshotSetupHint':
     'For non-APT distributions inside Docker, add a cron job on the host that writes the update check output to /var/log/stackydeck-updates.txt (already mounted read-only):',
+
+  // Pre-release update channel & badges
+  'shell.update.prereleaseBadge': 'Pre-release',
+  'shell.update.prereleaseShort': 'PRE',
+  'shell.update.prereleaseInstalledTooltip': 'Running pre-release build {version}',
+  'shell.update.prereleaseBannerNotice': 'Pre-release',
+  'shell.update.channelLabel': 'Update channel',
+  'shell.update.channelStable': 'Stable releases only',
+  'shell.update.channelPrerelease': 'Stable & Pre-releases',
+  'settings.updates.includePrereleasesLabel': 'Check and install pre-release updates',
+  'settings.updates.includePrereleasesHelp':
+    'Disabled by default (stable minor/major releases only). Enable to also check and install patch pre-releases (vX.Y.Z, Z > 0).',
 } as const;
 
 export type TranslationKey = keyof typeof en;

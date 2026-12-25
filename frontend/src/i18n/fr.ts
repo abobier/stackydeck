@@ -772,4 +772,16 @@ export const fr: Record<TranslationKey, string> = {
     'Pour activer l’analyse APT (Debian/Ubuntu) dans Docker, récupérez le dernier docker-compose.yml (montages lecture seule /etc/os-release, /var/lib/dpkg et /var/lib/apt/lists) et redémarrez StackyDeck :',
   'dashboard.updates.snapshotSetupHint':
     'Pour les distributions hors APT dans Docker, ajoutez une tâche cron sur l’hôte écrivant la sortie de vérification des paquets dans /var/log/stackydeck-updates.txt (déjà monté en lecture seule) :',
+
+  // Pre-release update channel & badges
+  'shell.update.prereleaseBadge': 'Pré-release',
+  'shell.update.prereleaseShort': 'PRÉ',
+  'shell.update.prereleaseInstalledTooltip': 'Version pré-release installée ({version})',
+  'shell.update.prereleaseBannerNotice': 'Pré-release',
+  'shell.update.channelLabel': 'Canal de mise à jour',
+  'shell.update.channelStable': 'Releases stables uniquement',
+  'shell.update.channelPrerelease': 'Stables & Pré-releases',
+  'settings.updates.includePrereleasesLabel': 'Vérifier et installer les mises à jour pré-release',
+  'settings.updates.includePrereleasesHelp':
+    'Désactivé par défaut (releases stables mineures/majeures uniquement). Activez cette option pour vérifier et installer aussi les correctifs en pré-release (vX.Y.Z, Z > 0).',
 };

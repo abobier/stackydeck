@@ -8,6 +8,7 @@ export interface AuthStatus {
   base_domain?: string | null;
   ssl_email?: string | null;
   version?: string;
+  is_prerelease?: boolean;
 }
 
 export interface UserAccount {
@@ -129,7 +130,10 @@ export interface ProxyHost {
 
 export interface UpdateInfo {
   current_version: string;
+  current_is_prerelease?: boolean;
   latest_version: string | null;
+  latest_is_prerelease?: boolean;
+  include_prereleases?: boolean;
   update_available: boolean;
   release_url: string | null;
   release_name: string | null;
@@ -162,6 +166,7 @@ export interface AppSettings {
   effective_ssl_email: string | null;
   metrics_retention_hours: number;
   stack_logs_refresh_secs: number;
+  include_prereleases?: boolean;
   app_version: string;
   github_repo: string;
   storage_mode: StorageMode;

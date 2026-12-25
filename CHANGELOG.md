@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.1]
+- **Opt-in pre-release update channel in Settings**: adds a persisted `include_prereleases` option (disabled by default) in **Settings → General → Updates** so admins can choose to check and install GitHub patch pre-releases (`vX.Y.Z`, `Z > 0`). Toggling the option immediately clears the update cache and re-checks the active channel. `POST /api/system/update/apply` resolves the matching registry tag (`:X.Y.Z` for pre-releases, returning cleanly to `:latest` on stable releases) and persists `STACKYDECK_IMAGE` in `.env`.
+- **Visible pre-release indicators across StackyDeck**: exposes `is_prerelease` on `AuthStatus` and `current_is_prerelease` / `latest_is_prerelease` / `include_prereleases` on `UpdateInfo`. Displays amber **Pre-release** / **PRE** badges in the sidebar/header brand logo, mobile top bar, desktop sidebar footer (for admins and standard users), update banner, update modal (showing the active channel and matching manual command), and Settings Updates card.
+- **Tests & translations**: adds Rust unit tests (`update.rs`) and settings persistence integration test (`integration_tests.rs`), keeping full EN/FR parity (`663 / 663` keys), `0` missing tooltips, and balanced JSX.
+
 ## [v0.7.0]
 - **VPS System Updates in Dashboard (`GET /api/system/host-updates`)**: adds a dedicated **Updates** tab showing available OS package updates tailored to the host distribution (**Debian/Ubuntu `apt`**, **RHEL/Rocky/Alma/Fedora `dnf`**, **Alpine `apk`**, **Arch/Manjaro `pacman`**, **openSUSE/SLES `zypper`**). Uses a pure-Rust APT scanner with exact `dpkg` version comparison, zero subprocesses, and 5-minute caching; supports security-only filtering, reboot-required detection, a copyable SSH update command, optional `/var/log/stackydeck-updates.txt` snapshots for non-APT distros in Docker, and read-only host mounts in `docker-compose.yml` (`/etc/os-release`, `/var/lib/dpkg`, `/var/lib/apt/lists`).
 - **Pinned modal headers and footers**: keeps modal titles fixed at the top and validation/cancel buttons fixed at the bottom while only the body scrolls across all add/edit and action modals (**Apps**, **Nginx Proxy & SSL** ×3, **New/Edit Stack**, **Compose Up/Down options**, **Change Password**, **Update Info**, **Update All / Docker Prune**, and **Execution Output**).

@@ -648,6 +648,30 @@ async fn settings_storage_mode_and_global_env_materialization() {
     assert!(uni["detected_env"]["configs_dir"].is_null());
     assert!(uni["detected_env"]["data_dir"].is_null());
 
+    // include_prereleases defaults to false and persists true/false
+    assert_eq!(uni["include_prereleases"], false);
+    let (st, _, pre_on) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "include_prereleases": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(pre_on["include_prereleases"], true);
+
+    let (st, _, pre_off) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "include_prereleases": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(pre_off["include_prereleases"], false);
+
     let env_uni = fs::read_to_string(dirs.data_dir.join("global.env")).expect("global.env updated");
     assert!(env_uni.contains("STACKS_DIR="));
     assert!(!env_uni.contains("CONFIGS_DIR="));

@@ -219,8 +219,12 @@ export default function App() {
   };
 
   const handleCopyUpdateCmd = async () => {
+    const cmd =
+      updateInfo?.update_available && updateInfo.latest_is_prerelease && updateInfo.latest_version
+        ? `STACKYDECK_IMAGE=ghcr.io/abobier/stackydeck:${updateInfo.latest_version} docker compose up -d`
+        : UPDATE_CMD;
     try {
-      await navigator.clipboard.writeText(UPDATE_CMD);
+      await navigator.clipboard.writeText(cmd);
       setCopiedCmd(true);
       setTimeout(() => setCopiedCmd(false), 2000);
     } catch {
@@ -516,6 +520,21 @@ export default function App() {
   const navItems = [...primaryNavItems, ...adminNavItems];
 
   const currentVersion = updateInfo?.current_version ?? auth.version;
+  const isPrereleaseVersion = (version?: string | null): boolean => {
+    if (!version) return false;
+    const trimmed = version.trim().replace(/^v/i, '');
+    if (trimmed.includes('-')) return true;
+    const parts = trimmed.split('.');
+    const patch = Number.parseInt(parts[2] ?? '0', 10);
+    return Number.isFinite(patch) && patch > 0;
+  };
+  const currentIsPrerelease = Boolean(
+    updateInfo?.current_is_prerelease ?? auth.is_prerelease ?? isPrereleaseVersion(currentVersion)
+  );
+  const manualUpdateCmd =
+    updateInfo?.update_available && updateInfo.latest_is_prerelease && updateInfo.latest_version
+      ? `STACKYDECK_IMAGE=ghcr.io/abobier/stackydeck:${updateInfo.latest_version} docker compose up -d`
+      : UPDATE_CMD;
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 md:h-screen md:flex-row md:overflow-hidden">
@@ -530,7 +549,19 @@ export default function App() {
           >
             <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 rounded-lg" />
             <div>
-              <div className="text-sm font-bold text-white">StackyDeck</div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-bold text-white">StackyDeck</span>
+                {currentIsPrerelease && (
+                  <span
+                    title={t('shell.update.prereleaseInstalledTooltip', {
+                      version: currentVersion ? `v${currentVersion}` : '',
+                    })}
+                    className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-amber-300 ring-1 ring-amber-500/40"
+                  >
+                    {t('shell.update.prereleaseShort')}
+                  </span>
+                )}
+              </div>
               <div className="text-[11px] text-slate-400">{t('shell.subtitle')}</div>
             </div>
           </button>
@@ -544,13 +575,18 @@ export default function App() {
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold transition ${
                     updateInfo?.update_available
                       ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                      : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                      : currentIsPrerelease
+                        ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                        : 'bg-slate-800 text-slate-400 hover:text-slate-200'
                   }`}
                 >
                   {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3" />}
                   {updateInfo?.update_available && updateInfo.latest_version
                     ? `v${updateInfo.latest_version}`
                     : `v${currentVersion}`}
+                  {!updateInfo?.update_available && currentIsPrerelease && (
+                    <span className="text-[9px] uppercase">{t('shell.update.prereleaseShort')}</span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -674,7 +710,9 @@ export default function App() {
                   className={`inline-flex items-center gap-1 truncate rounded-full px-2 py-0.5 text-[11px] font-medium transition ${
                     updateInfo?.update_available
                       ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
-                      : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                      : currentIsPrerelease
+                        ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40 hover:bg-amber-500/30'
+                        : 'bg-slate-800/80 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
                   }`}
                 >
                   {updateInfo?.update_available && <ArrowUpCircle className="h-3 w-3 shrink-0" />}
@@ -683,6 +721,11 @@ export default function App() {
                       ? t('shell.update.available', { version: `v${updateInfo.latest_version}` })
                       : `v${currentVersion}`}
                   </span>
+                  {!updateInfo?.update_available && currentIsPrerelease && (
+                    <span className="rounded bg-amber-500/25 px-1 py-px text-[9px] font-bold uppercase text-amber-200">
+                      {t('shell.update.prereleaseShort')}
+                    </span>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -696,8 +739,18 @@ export default function App() {
                 </button>
               </div>
             ) : (
-              <span className="font-mono text-[11px] text-slate-500">
+              <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-500">
                 {currentVersion ? `v${currentVersion}` : ''}
+                {currentIsPrerelease && (
+                  <span
+                    title={t('shell.update.prereleaseInstalledTooltip', {
+                      version: currentVersion ? `v${currentVersion}` : '',
+                    })}
+                    className="rounded-full bg-amber-500/20 px-1.5 py-px font-sans text-[9px] font-bold uppercase text-amber-300 ring-1 ring-amber-500/40"
+                  >
+                    {t('shell.update.prereleaseShort')}
+                  </span>
+                )}
               </span>
             )}
             <div className="flex shrink-0 items-center gap-1.5">
@@ -716,11 +769,16 @@ export default function App() {
             updateInfo.latest_version &&
             !updateDismissed && (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-200">
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <ArrowUpCircle className="h-4 w-4 shrink-0 text-sky-400" />
                 <span>
                   {t('shell.update.banner', { version: `v${updateInfo.latest_version}` })}
                 </span>
+                {updateInfo.latest_is_prerelease && (
+                  <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/40">
+                    {t('shell.update.prereleaseBannerNotice')}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -933,21 +991,46 @@ export default function App() {
             </div>
 
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs">
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2">
+                <span className="text-slate-400">{t('shell.update.channelLabel')}</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    updateInfo.include_prereleases
+                      ? 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40'
+                      : 'bg-slate-800 text-slate-300'
+                  }`}
+                >
+                  {updateInfo.include_prereleases
+                    ? t('shell.update.channelPrerelease')
+                    : t('shell.update.channelStable')}
+                </span>
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
                   <div className="text-slate-400">{t('shell.update.currentVersion')}</div>
-                  <div className="mt-1 font-mono text-sm font-semibold text-white">
-                    v{updateInfo.current_version}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-sm font-semibold text-white">
+                    <span>v{updateInfo.current_version}</span>
+                    {currentIsPrerelease && (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase text-amber-300 ring-1 ring-amber-500/40">
+                        {t('shell.update.prereleaseBadge')}
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
                   <div className="text-slate-400">{t('shell.update.latestVersion')}</div>
                   <div
-                    className={`mt-1 font-mono text-sm font-semibold ${
+                    className={`mt-1 flex flex-wrap items-center gap-1.5 font-mono text-sm font-semibold ${
                       updateInfo.update_available ? 'text-emerald-400' : 'text-slate-200'
                     }`}
                   >
-                    {updateInfo.latest_version ? `v${updateInfo.latest_version}` : '—'}
+                    <span>{updateInfo.latest_version ? `v${updateInfo.latest_version}` : '—'}</span>
+                    {updateInfo.latest_version && updateInfo.latest_is_prerelease && (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase text-amber-300 ring-1 ring-amber-500/40">
+                        {t('shell.update.prereleaseBadge')}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1006,7 +1089,7 @@ export default function App() {
                     </div>
                     <div className="flex items-center gap-2 rounded-md bg-slate-950 px-2.5 py-2">
                       <code className="flex-1 truncate font-mono text-[11px] text-emerald-300">
-                        {UPDATE_CMD}
+                        {manualUpdateCmd}
                       </code>
                       <button
                         type="button"

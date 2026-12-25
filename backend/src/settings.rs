@@ -200,6 +200,13 @@ pub fn effective_ssl_email(state: &AppState) -> Option<String> {
     read_setting(&state.db, "ssl_email").or_else(|| state.config.admin_email.clone())
 }
 
+pub fn effective_include_prereleases(state: &AppState) -> bool {
+    matches!(
+        read_setting(&state.db, "include_prereleases").as_deref(),
+        Some("true" | "1" | "yes")
+    )
+}
+
 pub const DEFAULT_STACK_LOGS_REFRESH_SECS: i64 = 10;
 
 pub fn effective_stack_logs_refresh_secs(state: &AppState) -> i64 {
@@ -405,6 +412,7 @@ pub struct SettingsResponse {
     pub effective_ssl_email: Option<String>,
     pub metrics_retention_hours: i64,
     pub stack_logs_refresh_secs: i64,
+    pub include_prereleases: bool,
     pub app_version: String,
     pub github_repo: String,
     pub storage_mode: String,
@@ -424,6 +432,7 @@ pub struct UpdateSettingsPayload {
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
     pub stack_logs_refresh_secs: Option<i64>,
+    pub include_prereleases: Option<bool>,
     pub storage_mode: Option<String>,
     pub stacks_dir: Option<String>,
     pub configs_dir: Option<String>,
@@ -448,6 +457,7 @@ fn build_response(state: &AppState) -> SettingsResponse {
         effective_ssl_email: effective_ssl_email(state),
         metrics_retention_hours: effective_retention_hours(state),
         stack_logs_refresh_secs: effective_stack_logs_refresh_secs(state),
+        include_prereleases: effective_include_prereleases(state),
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
         storage_mode: effective_storage_mode(state),
@@ -588,6 +598,18 @@ pub async fn update_settings(
             )
                 .into_response();
         }
+    }
+
+    if let Some(enabled) = payload.include_prereleases {
+        let val = if enabled { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "include_prereleases", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+        *state.update_cache.write().await = None;
     }
 
     if let Some(mode) = payload.storage_mode.as_deref() {

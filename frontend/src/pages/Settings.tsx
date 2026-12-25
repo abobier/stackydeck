@@ -70,6 +70,15 @@ function SecretInput({
   );
 }
 
+function isPrereleaseVersion(version?: string | null): boolean {
+  if (!version) return false;
+  const trimmed = version.trim().replace(/^v/i, '');
+  if (trimmed.includes('-')) return true;
+  const parts = trimmed.split('.');
+  const patch = Number.parseInt(parts[2] ?? '0', 10);
+  return Number.isFinite(patch) && patch > 0;
+}
+
 export default function Settings({
   username,
   role,
@@ -115,6 +124,7 @@ export default function Settings({
   const [stackLogsRefreshSecs, setStackLogsRefreshSecs] = useState(
     DEFAULT_STACK_LOGS_REFRESH_SECS
   );
+  const [includePrereleases, setIncludePrereleases] = useState(false);
   const [storageMode, setStorageMode] = useState<StorageMode>('unified');
   const [stacksDir, setStacksDir] = useState('');
   const [configsDir, setConfigsDir] = useState('');
@@ -148,6 +158,7 @@ export default function Settings({
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
       setStackLogsRefreshSecs(data.stack_logs_refresh_secs ?? DEFAULT_STACK_LOGS_REFRESH_SECS);
+      setIncludePrereleases(Boolean(data.include_prereleases));
       setStorageMode(data.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(data.stacks_dir);
       setConfigsDir(data.configs_dir);
@@ -312,6 +323,7 @@ export default function Settings({
     e.preventDefault();
     setBusy(true);
     setFeedback(null);
+    const prevIncludePrereleases = Boolean(settings?.include_prereleases);
     try {
       const payload: Record<string, unknown> = {
         server_name: serverName,
@@ -319,6 +331,7 @@ export default function Settings({
         ssl_email: sslEmail,
         metrics_retention_hours: Number(retentionHours),
         stack_logs_refresh_secs: Number(stackLogsRefreshSecs),
+        include_prereleases: includePrereleases,
         storage_mode: storageMode,
         stacks_dir: stacksDir,
         global_env: globalEnv,
@@ -337,12 +350,16 @@ export default function Settings({
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
       setStackLogsRefreshSecs(updated.stack_logs_refresh_secs ?? DEFAULT_STACK_LOGS_REFRESH_SECS);
+      setIncludePrereleases(Boolean(updated.include_prereleases));
       setStorageMode(updated.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(updated.stacks_dir);
       setConfigsDir(updated.configs_dir);
       setDataDir(updated.data_dir);
       setGlobalEnv(updated.global_env);
       setFeedback({ type: 'ok', text: t('settings.saved') });
+      if (prevIncludePrereleases !== Boolean(updated.include_prereleases)) {
+        onCheckUpdate(true);
+      }
       onSettingsSaved();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err?.message || String(err) });
@@ -1002,13 +1019,29 @@ export default function Settings({
             </h3>
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="font-mono text-slate-200">
                   v{updateInfo?.current_version ?? settings?.app_version ?? '—'}
                 </span>
+                {(updateInfo?.current_is_prerelease ??
+                  isPrereleaseVersion(updateInfo?.current_version ?? settings?.app_version)) && (
+                  <span
+                    title={t('shell.update.prereleaseInstalledTooltip', {
+                      version: `v${updateInfo?.current_version ?? settings?.app_version ?? ''}`,
+                    })}
+                    className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300 ring-1 ring-amber-500/40"
+                  >
+                    {t('shell.update.prereleaseBadge')}
+                  </span>
+                )}
                 {updateInfo?.update_available && updateInfo.latest_version && (
-                  <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
                     → v{updateInfo.latest_version}
+                    {updateInfo.latest_is_prerelease && (
+                      <span className="rounded bg-amber-500/25 px-1 py-px text-[9px] font-semibold uppercase text-amber-200">
+                        {t('shell.update.prereleaseShort')}
+                      </span>
+                    )}
                   </span>
                 )}
               </div>
@@ -1034,6 +1067,23 @@ export default function Settings({
                 </button>
               </div>
             </div>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
+              <input
+                type="checkbox"
+                checked={includePrereleases}
+                onChange={(e) => setIncludePrereleases(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+              />
+              <div>
+                <div className="font-medium text-slate-200">
+                  {t('settings.updates.includePrereleasesLabel')}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {t('settings.updates.includePrereleasesHelp')}
+                </p>
+              </div>
+            </label>
           </div>
           </>
           )}

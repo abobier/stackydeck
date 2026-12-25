@@ -36,6 +36,7 @@ pub struct AuthStatus {
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub version: String,
+    pub is_prerelease: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -325,6 +326,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
             None
         },
         version: state.config.app_version.clone(),
+        is_prerelease: crate::update::is_prerelease_version(&state.config.app_version),
     })
 }
 

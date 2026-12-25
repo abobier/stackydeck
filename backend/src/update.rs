@@ -52,7 +52,10 @@ fn no_store_json(info: UpdateInfo) -> Response {
         .into_response()
 }
 
-fn is_cache_fresh(info: &UpdateInfo, now: i64) -> bool {
+fn is_cache_fresh(info: &UpdateInfo, now: i64, include_prereleases: bool) -> bool {
+    if info.include_prereleases != include_prereleases {
+        return false;
+    }
     let ttl = if info.error.is_some() {
         ERROR_CACHE_TTL_SECS
     } else {
@@ -104,7 +107,10 @@ fn validate_updater_param(val: &str) -> bool {
 #[derive(Debug, Clone, Serialize)]
 pub struct UpdateInfo {
     pub current_version: String,
+    pub current_is_prerelease: bool,
     pub latest_version: Option<String>,
+    pub latest_is_prerelease: bool,
+    pub include_prereleases: bool,
     pub update_available: bool,
     pub release_url: Option<String>,
     pub release_name: Option<String>,
@@ -115,12 +121,36 @@ pub struct UpdateInfo {
     pub etag: Option<String>,
 }
 
+fn empty_update_info(
+    current: String,
+    include_prereleases: bool,
+    now: i64,
+    error: Option<String>,
+    etag: Option<String>,
+) -> UpdateInfo {
+    let current_is_prerelease = is_prerelease_version(&current);
+    UpdateInfo {
+        current_version: current,
+        current_is_prerelease,
+        latest_version: None,
+        latest_is_prerelease: false,
+        include_prereleases,
+        update_available: false,
+        release_url: None,
+        release_name: None,
+        published_at: None,
+        checked_at: now,
+        error,
+        etag,
+    }
+}
+
 #[derive(Deserialize)]
 pub struct UpdateQuery {
     pub force: Option<bool>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone, Debug)]
 struct GitHubRelease {
     tag_name: String,
     html_url: String,
@@ -136,24 +166,56 @@ fn has_semver_prerelease_suffix(tag: &str) -> bool {
     tag.trim().contains('-')
 }
 
+pub fn is_prerelease_version(version: &str) -> bool {
+    let trimmed = version.trim();
+    if trimmed.contains('-') {
+        return true;
+    }
+    matches!(parse_semver(trimmed), Some((_, _, patch)) if patch > 0)
+}
+
+fn is_valid_docker_tag(tag: &str) -> bool {
+    !tag.is_empty()
+        && tag.len() <= 128
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-')
+}
+
+fn select_latest_release(
+    releases: Vec<GitHubRelease>,
+    include_prereleases: bool,
+) -> Option<GitHubRelease> {
+    releases
+        .into_iter()
+        .filter(|rel| {
+            !rel.draft
+                && (include_prereleases
+                    || (!rel.prerelease && !has_semver_prerelease_suffix(&rel.tag_name)))
+        })
+        .filter(|rel| parse_semver(&rel.tag_name).is_some())
+        .max_by(|a, b| {
+            let va = parse_semver(&a.tag_name).unwrap_or((0, 0, 0));
+            let vb = parse_semver(&b.tag_name).unwrap_or((0, 0, 0));
+            va.cmp(&vb).then_with(|| {
+                let a_stable = !a.prerelease && !has_semver_prerelease_suffix(&a.tag_name);
+                let b_stable = !b.prerelease && !has_semver_prerelease_suffix(&b.tag_name);
+                a_stable.cmp(&b_stable)
+            })
+        })
+}
+
 fn release_to_update_info(
     current: &str,
     rel: GitHubRelease,
+    include_prereleases: bool,
     now: i64,
     etag: Option<String>,
 ) -> UpdateInfo {
-    if rel.prerelease || rel.draft || has_semver_prerelease_suffix(&rel.tag_name) {
-        return UpdateInfo {
-            current_version: current.to_string(),
-            latest_version: None,
-            update_available: false,
-            release_url: None,
-            release_name: None,
-            published_at: None,
-            checked_at: now,
-            error: None,
-            etag,
-        };
+    if rel.draft
+        || (!include_prereleases && (rel.prerelease || has_semver_prerelease_suffix(&rel.tag_name)))
+    {
+        return empty_update_info(current.to_string(), include_prereleases, now, None, etag);
     }
 
     let clean_latest = rel
@@ -161,10 +223,14 @@ fn release_to_update_info(
         .trim()
         .trim_start_matches(|c| c == 'v' || c == 'V')
         .to_string();
+    let latest_is_prerelease = rel.prerelease || is_prerelease_version(&rel.tag_name);
     let available = is_newer_version(current, &rel.tag_name);
     UpdateInfo {
         current_version: current.to_string(),
+        current_is_prerelease: is_prerelease_version(current),
         latest_version: Some(clean_latest),
+        latest_is_prerelease,
+        include_prereleases,
         update_available: available,
         release_url: Some(rel.html_url),
         release_name: rel.name,
@@ -172,6 +238,35 @@ fn release_to_update_info(
         checked_at: now,
         error: None,
         etag,
+    }
+}
+
+fn resolve_target_update_image(
+    current_image: &str,
+    cached: Option<&UpdateInfo>,
+    include_prereleases: bool,
+) -> String {
+    let (repo, _cur_tag) = split_image_ref(current_image);
+    if let Some(info) = cached {
+        if info.update_available {
+            if info.latest_is_prerelease {
+                if include_prereleases {
+                    if let Some(ver) = info.latest_version.as_deref() {
+                        let clean = ver.trim().trim_start_matches(|c| c == 'v' || c == 'V');
+                        if is_valid_docker_tag(clean) {
+                            return format!("{repo}:{clean}");
+                        }
+                    }
+                }
+            } else {
+                return format!("{repo}:latest");
+            }
+        }
+    }
+    if include_prereleases {
+        format!("{repo}:prerelease")
+    } else {
+        current_image.to_string()
     }
 }
 
@@ -197,12 +292,13 @@ pub async fn check_update(
     Query(query): Query<UpdateQuery>,
 ) -> Response {
     let force = query.force.unwrap_or(false);
+    let include_prereleases = crate::settings::effective_include_prereleases(&state);
     let now = Utc::now().timestamp();
 
     // Fast path: return cached result with zero allocations/network I/O
     if !force {
         if let Some(cached) = state.update_cache.read().await.clone() {
-            if is_cache_fresh(&cached, now) {
+            if is_cache_fresh(&cached, now, include_prereleases) {
                 return no_store_json(cached);
             }
         }
@@ -218,7 +314,7 @@ pub async fn check_update(
     let previous = state.update_cache.read().await.clone();
     if !force {
         if let Some(cached) = previous.clone() {
-            if is_cache_fresh(&cached, now) {
+            if is_cache_fresh(&cached, now, include_prereleases) {
                 return no_store_json(cached);
             }
         }
@@ -226,23 +322,17 @@ pub async fn check_update(
 
     let current = state.config.app_version.clone();
     let repo = state.config.github_repo.clone();
-    let url = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let url = if include_prereleases {
+        format!("https://api.github.com/repos/{repo}/releases?per_page=15")
+    } else {
+        format!("https://api.github.com/repos/{repo}/releases/latest")
+    };
 
     let client = match shared_http_client() {
         Ok(c) => c,
         Err(msg) => {
             tracing::warn!("Update check HTTP client init failed: {msg}");
-            let err_info = UpdateInfo {
-                current_version: current,
-                latest_version: None,
-                update_available: false,
-                release_url: None,
-                release_name: None,
-                published_at: None,
-                checked_at: now,
-                error: Some(msg),
-                etag: None,
-            };
+            let err_info = empty_update_info(current, include_prereleases, now, Some(msg), None);
             *state.update_cache.write().await = Some(err_info.clone());
             return no_store_json(err_info);
         }
@@ -252,17 +342,20 @@ pub async fn check_update(
         .get(&url)
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", format!("stackydeck/{current}"));
-    // Bypass ETag on manual refresh (?force=true) so the user always gets a fresh live check
+    // Bypass ETag on manual refresh (?force=true) or channel switch so the user gets a fresh live check
     if !force {
-        if let Some(etag) = previous.as_ref().and_then(|p| p.etag.as_deref()) {
-            req = req.header("If-None-Match", etag);
+        if let Some(prev) = previous.as_ref().filter(|p| p.include_prereleases == include_prereleases) {
+            if let Some(etag) = prev.etag.as_deref() {
+                req = req.header("If-None-Match", etag);
+            }
         }
     }
 
     let info = match req.send().await {
         Ok(resp) if resp.status() == reqwest::StatusCode::NOT_MODIFIED => {
-            if let Some(mut prev) = previous {
+            if let Some(mut prev) = previous.filter(|p| p.include_prereleases == include_prereleases) {
                 prev.current_version = current.clone();
+                prev.current_is_prerelease = is_prerelease_version(&current);
                 prev.update_available = prev
                     .latest_version
                     .as_deref()
@@ -272,17 +365,7 @@ pub async fn check_update(
                 prev.error = None;
                 prev
             } else {
-                UpdateInfo {
-                    current_version: current,
-                    latest_version: None,
-                    update_available: false,
-                    release_url: None,
-                    release_name: None,
-                    published_at: None,
-                    checked_at: now,
-                    error: None,
-                    etag: None,
-                }
+                empty_update_info(current, include_prereleases, now, None, None)
             }
         }
         Ok(resp) if resp.status() == reqwest::StatusCode::NOT_FOUND => {
@@ -291,17 +374,7 @@ pub async fn check_update(
                 .get(reqwest::header::ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            UpdateInfo {
-                current_version: current,
-                latest_version: None,
-                update_available: false,
-                release_url: None,
-                release_name: None,
-                published_at: None,
-                checked_at: now,
-                error: None,
-                etag,
-            }
+            empty_update_info(current, include_prereleases, now, None, etag)
         }
         Ok(resp) if resp.status().is_success() => {
             let etag = resp
@@ -309,20 +382,35 @@ pub async fn check_update(
                 .get(reqwest::header::ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_string);
-            match resp.json::<GitHubRelease>().await {
-                Ok(rel) => release_to_update_info(&current, rel, now, etag),
-                Err(e) => {
-                    tracing::warn!("Update check JSON parse failed: {e}");
-                    UpdateInfo {
-                        current_version: current,
-                        latest_version: None,
-                        update_available: false,
-                        release_url: None,
-                        release_name: None,
-                        published_at: None,
-                        checked_at: now,
-                        error: Some(format!("Failed to parse GitHub release: {e}")),
-                        etag: None,
+            if include_prereleases {
+                match resp.json::<Vec<GitHubRelease>>().await {
+                    Ok(list) => match select_latest_release(list, true) {
+                        Some(rel) => release_to_update_info(&current, rel, true, now, etag),
+                        None => empty_update_info(current, true, now, None, etag),
+                    },
+                    Err(e) => {
+                        tracing::warn!("Update check JSON parse failed: {e}");
+                        empty_update_info(
+                            current,
+                            true,
+                            now,
+                            Some(format!("Failed to parse GitHub releases: {e}")),
+                            None,
+                        )
+                    }
+                }
+            } else {
+                match resp.json::<GitHubRelease>().await {
+                    Ok(rel) => release_to_update_info(&current, rel, false, now, etag),
+                    Err(e) => {
+                        tracing::warn!("Update check JSON parse failed: {e}");
+                        empty_update_info(
+                            current,
+                            false,
+                            now,
+                            Some(format!("Failed to parse GitHub release: {e}")),
+                            None,
+                        )
                     }
                 }
             }
@@ -330,31 +418,23 @@ pub async fn check_update(
         Ok(resp) => {
             let status = resp.status();
             tracing::warn!("Update check GitHub API returned HTTP {status}");
-            UpdateInfo {
-                current_version: current,
-                latest_version: None,
-                update_available: false,
-                release_url: None,
-                release_name: None,
-                published_at: None,
-                checked_at: now,
-                error: Some(format!("GitHub API returned HTTP {status}")),
-                etag: None,
-            }
+            empty_update_info(
+                current,
+                include_prereleases,
+                now,
+                Some(format!("GitHub API returned HTTP {status}")),
+                None,
+            )
         }
         Err(e) => {
             tracing::warn!("Update check request failed: {e}");
-            UpdateInfo {
-                current_version: current,
-                latest_version: None,
-                update_available: false,
-                release_url: None,
-                release_name: None,
-                published_at: None,
-                checked_at: now,
-                error: Some(format!("Update check failed: {e}")),
-                etag: None,
-            }
+            empty_update_info(
+                current,
+                include_prereleases,
+                now,
+                Some(format!("Update check failed: {e}")),
+                None,
+            )
         }
     };
 
@@ -467,7 +547,24 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
             .into_response();
     }
 
-    let (repo, tag) = split_image_ref(&image);
+    let include_prereleases = crate::settings::effective_include_prereleases(&state);
+    let cached_info = state.update_cache.read().await.clone();
+    let target_image =
+        resolve_target_update_image(&image, cached_info.as_ref(), include_prereleases);
+
+    if !validate_updater_param(&target_image) || !is_pullable_registry_image(&target_image) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!(
+                    "Cannot auto-update local image '{target_image}'. Run ./install.sh --update on the VPS instead."
+                )
+            })),
+        )
+            .into_response();
+    }
+
+    let (repo, tag) = split_image_ref(&target_image);
     tracing::info!("Self-update: pulling image {repo}:{tag}...");
     let mut stream = docker.create_image(
         Some(CreateImageOptions {
@@ -487,7 +584,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
                     return (
                         StatusCode::BAD_GATEWAY,
                         Json(serde_json::json!({
-                            "error": format!("Failed to pull {image}: {err}")
+                            "error": format!("Failed to pull {target_image}: {err}")
                         })),
                     )
                         .into_response();
@@ -498,7 +595,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
                 return (
                     StatusCode::BAD_GATEWAY,
                     Json(serde_json::json!({
-                        "error": format!("Failed to pull {image}: {e}")
+                        "error": format!("Failed to pull {target_image}: {e}")
                     })),
                 )
                     .into_response();
@@ -524,16 +621,17 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
         .await;
 
     let updater_cfg = ContainerConfig {
-        image: Some(image.clone()),
+        image: Some(target_image.clone()),
         cmd: Some(vec![
             "/bin/sh".into(),
             "-c".into(),
-            "sleep 2 && cd \"$WORK_DIR\" && /usr/local/bin/docker-compose -p \"$COMPOSE_PROJECT\" up -d --no-build --no-deps \"$COMPOSE_SERVICE\"".into(),
+            "sleep 2 && cd \"$WORK_DIR\" && if [ -f .env ]; then if grep -q '^STACKYDECK_IMAGE=' .env; then sed -i \"s|^STACKYDECK_IMAGE=.*|STACKYDECK_IMAGE=${TARGET_IMAGE}|\" .env; else printf '\\nSTACKYDECK_IMAGE=%s\\n' \"$TARGET_IMAGE\" >> .env; fi; chmod 600 .env 2>/dev/null || true; fi && STACKYDECK_IMAGE=\"$TARGET_IMAGE\" /usr/local/bin/docker-compose -p \"$COMPOSE_PROJECT\" up -d --no-build --no-deps \"$COMPOSE_SERVICE\"".into(),
         ]),
         env: Some(vec![
             format!("WORK_DIR={work_dir}"),
             format!("COMPOSE_PROJECT={project}"),
             format!("COMPOSE_SERVICE={service}"),
+            format!("TARGET_IMAGE={target_image}"),
         ]),
         host_config: Some(HostConfig {
             binds: Some(vec![
@@ -590,7 +688,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
     }
 
     tracing::info!(
-        "Self-update updater started for project={project} service={service} image={image}"
+        "Self-update updater started for project={project} service={service} image={target_image}"
     );
     guard.disarm = true;
 
@@ -599,7 +697,7 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
         Json(serde_json::json!({
             "ok": true,
             "restarting": true,
-            "image": image,
+            "image": target_image,
         })),
     )
         .into_response()
@@ -659,7 +757,10 @@ mod tests {
     fn enforces_success_and_error_cache_ttls() {
         let ok_info = UpdateInfo {
             current_version: "0.2.2".to_string(),
+            current_is_prerelease: true,
             latest_version: Some("0.2.3".to_string()),
+            latest_is_prerelease: true,
+            include_prereleases: false,
             update_available: true,
             release_url: None,
             release_name: None,
@@ -668,20 +769,32 @@ mod tests {
             error: None,
             etag: Some("\"abc\"".to_string()),
         };
-        assert!(is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS - 1));
-        assert!(!is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS));
+        assert!(is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS - 1, false));
+        assert!(!is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS - 1, true));
+        assert!(!is_cache_fresh(&ok_info, 1_000 + CACHE_TTL_SECS, false));
 
         let err_info = UpdateInfo {
             error: Some("timeout".to_string()),
             ..ok_info
         };
-        assert!(is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS - 1));
-        assert!(!is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS));
+        assert!(is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS - 1, false));
+        assert!(!is_cache_fresh(&err_info, 1_000 + ERROR_CACHE_TTL_SECS, false));
     }
 
     #[test]
     fn builds_shared_http_client() {
         assert!(shared_http_client().is_ok());
+    }
+
+    #[test]
+    fn detects_prerelease_versions() {
+        assert!(!is_prerelease_version("0.7.0"));
+        assert!(!is_prerelease_version("v1.0.0"));
+        assert!(!is_prerelease_version("v2.3.0"));
+        assert!(is_prerelease_version("0.7.1"));
+        assert!(is_prerelease_version("v0.7.1"));
+        assert!(is_prerelease_version("v0.8.0-rc1"));
+        assert!(is_prerelease_version("1.0.0-beta.2"));
     }
 
     #[test]
@@ -694,9 +807,15 @@ mod tests {
             prerelease: true,
             draft: false,
         };
-        let info_pre = release_to_update_info("0.6.1", pre, 1_000, None);
+        let info_pre = release_to_update_info("0.7.0", pre.clone(), false, 1_000, None);
         assert!(!info_pre.update_available);
         assert_eq!(info_pre.latest_version, None);
+
+        let info_pre_optin = release_to_update_info("0.7.0", pre, true, 1_000, None);
+        assert!(info_pre_optin.update_available);
+        assert_eq!(info_pre_optin.latest_version.as_deref(), Some("0.7.1"));
+        assert!(info_pre_optin.latest_is_prerelease);
+        assert!(!info_pre_optin.current_is_prerelease);
 
         let draft = GitHubRelease {
             tag_name: "v0.7.0".to_string(),
@@ -706,7 +825,7 @@ mod tests {
             prerelease: false,
             draft: true,
         };
-        let info_draft = release_to_update_info("0.6.1", draft, 1_000, None);
+        let info_draft = release_to_update_info("0.6.1", draft, true, 1_000, None);
         assert!(!info_draft.update_available);
         assert_eq!(info_draft.latest_version, None);
 
@@ -718,7 +837,7 @@ mod tests {
             prerelease: false,
             draft: false,
         };
-        let info_rc = release_to_update_info("0.6.1", rc, 1_000, None);
+        let info_rc = release_to_update_info("0.6.1", rc, false, 1_000, None);
         assert!(!info_rc.update_available);
         assert_eq!(info_rc.latest_version, None);
 
@@ -730,8 +849,110 @@ mod tests {
             prerelease: false,
             draft: false,
         };
-        let info_stable = release_to_update_info("0.6.1", stable, 1_000, None);
+        let info_stable = release_to_update_info("0.6.1", stable, false, 1_000, None);
         assert!(info_stable.update_available);
         assert_eq!(info_stable.latest_version.as_deref(), Some("0.7.0"));
+        assert!(!info_stable.latest_is_prerelease);
+        assert!(info_stable.current_is_prerelease);
+    }
+
+    #[test]
+    fn selects_latest_release_per_channel() {
+        let releases = vec![
+            GitHubRelease {
+                tag_name: "v0.7.0".to_string(),
+                html_url: String::new(),
+                name: None,
+                published_at: None,
+                prerelease: false,
+                draft: false,
+            },
+            GitHubRelease {
+                tag_name: "v0.7.2".to_string(),
+                html_url: String::new(),
+                name: None,
+                published_at: None,
+                prerelease: true,
+                draft: false,
+            },
+            GitHubRelease {
+                tag_name: "v0.8.0".to_string(),
+                html_url: String::new(),
+                name: None,
+                published_at: None,
+                prerelease: false,
+                draft: true,
+            },
+        ];
+
+        assert_eq!(
+            select_latest_release(releases.clone(), false).map(|r| r.tag_name),
+            Some("v0.7.0".to_string())
+        );
+        assert_eq!(
+            select_latest_release(releases, true).map(|r| r.tag_name),
+            Some("v0.7.2".to_string())
+        );
+    }
+
+    #[test]
+    fn resolves_target_update_image_for_channels() {
+        let pre_info = UpdateInfo {
+            current_version: "0.7.0".to_string(),
+            current_is_prerelease: false,
+            latest_version: Some("0.7.1".to_string()),
+            latest_is_prerelease: true,
+            include_prereleases: true,
+            update_available: true,
+            release_url: None,
+            release_name: None,
+            published_at: None,
+            checked_at: 1_000,
+            error: None,
+            etag: None,
+        };
+        assert_eq!(
+            resolve_target_update_image(
+                "ghcr.io/abobier/stackydeck:latest",
+                Some(&pre_info),
+                true
+            ),
+            "ghcr.io/abobier/stackydeck:0.7.1"
+        );
+
+        let stable_info = UpdateInfo {
+            current_version: "0.7.1".to_string(),
+            current_is_prerelease: true,
+            latest_version: Some("0.8.0".to_string()),
+            latest_is_prerelease: false,
+            include_prereleases: true,
+            update_available: true,
+            release_url: None,
+            release_name: None,
+            published_at: None,
+            checked_at: 1_000,
+            error: None,
+            etag: None,
+        };
+        assert_eq!(
+            resolve_target_update_image(
+                "ghcr.io/abobier/stackydeck:0.7.1",
+                Some(&stable_info),
+                true
+            ),
+            "ghcr.io/abobier/stackydeck:latest"
+        );
+        assert_eq!(
+            resolve_target_update_image(
+                "ghcr.io/abobier/stackydeck:0.7.1",
+                Some(&stable_info),
+                false
+            ),
+            "ghcr.io/abobier/stackydeck:latest"
+        );
+        assert_eq!(
+            resolve_target_update_image("ghcr.io/abobier/stackydeck:latest", None, false),
+            "ghcr.io/abobier/stackydeck:latest"
+        );
     }
 }
