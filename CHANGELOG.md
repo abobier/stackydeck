@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.6.1]
+- **Compose wizard default container name**: initializes each service's `container_name` to match its service name (including preset services), automatically keeps `container_name` in sync when renaming the service unless manually customized (`renameWizardService`), and ensures Nginx proxy target detection honors `container_name`.
+- **Tests**: adds unit tests in `frontend/src/composeWizard.test.ts` covering defaulting, renaming, `depends_on` updates, custom `container_name` preservation, and generated YAML.
+
 ## [v0.6.0]
 - **Update all containers (`POST /api/containers/update-all`)**: adds an **Update all** button and confirmation modal on the **Containers** page to pull the latest images and recreate/restart all running Compose stacks (`docker compose pull && docker compose up -d --remove-orphans`), plus pull and restart running standalone containers (with optional checkbox to also update and start stopped stacks). Always excludes protected StackyDeck system containers (`stackydeck`, `stackydeck-nginx`, `stackydeck-certbot`, `stackydeck-updater`) and displays full per-stack/container output in the execution modal.
 - **Docker Prune (`POST /api/containers/prune`)**: adds a **Docker Prune** button and options modal powered directly by `bollard 0.18` (zero extra dependencies or Docker CLI bloat) to permanently remove stopped containers, unused images (all unused `-a` or dangling only), unused volumes (opt-in with danger warning), and unused networks, showing deleted counts, capped item lists, and total reclaimed disk space in the execution modal.

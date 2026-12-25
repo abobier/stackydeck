@@ -4,6 +4,7 @@ import {
   extractComposePortOptions,
   generateComposeYaml,
   parsePortSpec,
+  renameWizardService,
   toWizardServices,
   type WizardService,
 } from './components/NewStackModal';
@@ -163,5 +164,40 @@ services:
     expect(yaml.match(/    networks:\n      - default\n      - stackydeck-net/g)).toHaveLength(2);
     expect(yaml.match(/^networks:$/gm)).toHaveLength(1);
     expect(yaml).toContain('networks:\n  stackydeck-net:\n    external: true');
+  });
+
+  it('defaults containerName to service name and syncs edits unless customized', () => {
+    const first = createEmptyService(0);
+    const second = createEmptyService(1);
+    expect(first.name).toBe('app');
+    expect(first.containerName).toBe('app');
+    expect(second.name).toBe('service-2');
+    expect(second.containerName).toBe('service-2');
+
+    // Syncs containerName and dependsOn when renaming a service
+    let list: WizardService[] = [
+      { ...first, dependsOn: ['service-2'] },
+      second,
+    ];
+    list = renameWizardService(list, 1, 'db');
+    expect(list[1].name).toBe('db');
+    expect(list[1].containerName).toBe('db');
+    expect(list[0].dependsOn).toEqual(['db']);
+
+    // Clearing name and typing a new one keeps containerName synced
+    list = renameWizardService(list, 1, '');
+    expect(list[1].containerName).toBe('');
+    list = renameWizardService(list, 1, 'postgres');
+    expect(list[1].containerName).toBe('postgres');
+
+    // Preserves manually customized containerName
+    list = [list[0], { ...list[1], containerName: 'custom-pg' }];
+    list = renameWizardService(list, 1, 'database');
+    expect(list[1].name).toBe('database');
+    expect(list[1].containerName).toBe('custom-pg');
+
+    // Emits container_name matching the synced service name
+    const syncedYaml = generateComposeYaml([renameWizardService([first], 0, 'my-web')[0]], 'demo');
+    expect(syncedYaml).toContain('  my-web:\n    container_name: my-web');
   });
 });

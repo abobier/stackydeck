@@ -273,9 +273,10 @@ const PRESETS: Preset[] = [
 ];
 
 export function createEmptyService(index: number): WizardService {
+  const defaultName = index === 0 ? 'app' : `service-${index + 1}`;
   return {
-    name: index === 0 ? 'app' : `service-${index + 1}`,
-    containerName: '',
+    name: defaultName,
+    containerName: defaultName,
     image: index === 0 ? 'nginx:alpine' : '',
     restart: 'unless-stopped',
     runAsHostUser: false,
@@ -291,6 +292,31 @@ export function createEmptyService(index: number): WizardService {
     command: '',
     dependsOn: [],
   };
+}
+
+export function renameWizardService(
+  services: WizardService[],
+  idx: number,
+  newName: string
+): WizardService[] {
+  const oldName = services[idx]?.name;
+  return services.map((s, i) => {
+    if (i === idx) {
+      const shouldSyncContainer = !s.containerName.trim() || s.containerName === oldName;
+      return {
+        ...s,
+        name: newName,
+        containerName: shouldSyncContainer ? newName : s.containerName,
+      };
+    }
+    if (oldName && s.dependsOn.includes(oldName)) {
+      return {
+        ...s,
+        dependsOn: s.dependsOn.map((d) => (d === oldName ? newName : d)),
+      };
+    }
+    return s;
+  });
 }
 
 function normalizeRestartPolicy(raw: string): WizardService['restart'] {
@@ -728,7 +754,8 @@ function extractWizardPortOptions(
   const out: DetectedPortOption[] = [];
   for (const svc of services) {
     const svcName = (svc.name.trim() || 'app').replace(/[^a-zA-Z0-9_-]/g, '-');
-    const targetHost = getProxyContainerName(services, svc, stackName) || svcName;
+    const targetHost =
+      svc.containerName.trim() || getProxyContainerName(services, svc, stackName) || svcName;
     for (const p of svc.ports) {
       const containerVal = p.container.trim();
       if (!containerVal) continue;
@@ -873,7 +900,12 @@ export default function NewStackModal({
     }
     const primary = wizardServices.find((s) => s.attachProxyNet) ?? wizardServices[0];
     if (!primary) return '';
-    return getProxyContainerName(wizardServices, primary, stackName) || primary.name || '';
+    return (
+      primary.containerName.trim() ||
+      getProxyContainerName(wizardServices, primary, stackName) ||
+      primary.name ||
+      ''
+    );
   }, [mode, detectedPorts, selectedPortKey, wizardServices, stackName]);
 
   const activeService = wizardServices[activeServiceIdx] ?? wizardServices[0];
@@ -893,21 +925,7 @@ export default function NewStackModal({
   };
 
   const handleServiceNameChange = (idx: number, newName: string) => {
-    setWizardServices((prev) => {
-      const oldName = prev[idx]?.name;
-      return prev.map((s, i) => {
-        if (i === idx) {
-          return { ...s, name: newName };
-        }
-        if (oldName && s.dependsOn.includes(oldName)) {
-          return {
-            ...s,
-            dependsOn: s.dependsOn.map((d) => (d === oldName ? newName : d)),
-          };
-        }
-        return s;
-      });
-    });
+    setWizardServices((prev) => renameWizardService(prev, idx, newName));
   };
 
   const handleRemoveService = (idx: number) => {
@@ -947,6 +965,7 @@ export default function NewStackModal({
     setWizardServices(
       preset.services.map((s) => ({
         ...s,
+        containerName: s.containerName || s.name,
         extraNetworks: [...s.extraNetworks],
         ports: s.ports.map((p) => ({ ...p })),
         volumes: s.volumes.map((v) => ({ ...v })),
