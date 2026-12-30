@@ -14,7 +14,10 @@ use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+
+static CUSTOM_TILE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const ALLOWED_ACCENTS: [&str; 8] = [
     "sky", "emerald", "violet", "amber", "rose", "cyan", "indigo", "slate",
@@ -711,7 +714,8 @@ pub async fn create_app_tile(
         }
     };
     let accent = sanitize_accent(payload.accent.as_deref());
-    let tile_key = format!("custom:{}", Utc::now().timestamp_millis());
+    let seq = CUSTOM_TILE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tile_key = format!("custom:{}-{seq}", Utc::now().timestamp_millis());
 
     if let Err(e) = upsert_tile_row(
         &state.db,
