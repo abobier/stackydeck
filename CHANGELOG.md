@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.11]
+- **More prominent Homepage `Deck` shortcut (`frontend/src/App.tsx`)**: switches the icon to `SlidersHorizontal` + `ArrowUpRight`, styles it as a primary sky-blue button with an always-visible label, and moves it next to the brand header on the left.
+- **Updated login dialog wording (all 5 locales)**: replaces `VPS` with `deck` in `shell.auth.loginSubtitle` and `applications` with `apps` in `homepage.loginSubtitle` across `en`, `fr`, `es`, `it`, and `de`.
+
 ## [v0.7.10]
 - **Shared SSO session cookie between `deck.<base_domain>` and `home.<base_domain>`**:
   - Sets `Domain=<base_domain>` on the auth cookie during login/setup (and migrates existing logged-in host-only sessions automatically on `/api/auth/status`) whenever the standalone Homepage is enabled on a subdomain of `base_domain`.

@@ -23,7 +23,7 @@ export const es: Record<TranslationKey, string> = {
   'shell.nav.proxy': 'Nginx Proxy & SSL',
   'shell.nav.settings': 'Ajustes',
   'shell.nav.sectionAdmin': 'Administración',
-  'shell.auth.loginSubtitle': 'Inicia sesión en tu VPS',
+  'shell.auth.loginSubtitle': 'Inicia sesión en tu deck',
   'shell.auth.setupSubtitle': 'Crear cuenta de administrador',
   'shell.auth.username': 'Correo / Usuario',
   'shell.auth.usernamePlaceholder': 'tu@tudominio.com',
@@ -802,7 +802,7 @@ export const es: Record<TranslationKey, string> = {
   // Standalone Homepage
   'homepage.title': 'Inicio',
   'homepage.subtitle': 'Acceso rápido a tus aplicaciones alojadas.',
-  'homepage.loginSubtitle': 'Inicia sesión para acceder a tus aplicaciones.',
+  'homepage.loginSubtitle': 'Inicia sesión para acceder a tus apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Volver a StackyDeck ({url})',
   'settings.homepage.title': 'Página de inicio dedicada (Homepage)',

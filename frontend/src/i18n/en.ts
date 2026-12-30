@@ -21,7 +21,7 @@ export const en = {
   'shell.nav.proxy': 'Nginx Proxy & SSL',
   'shell.nav.settings': 'Settings',
   'shell.nav.sectionAdmin': 'Administration',
-  'shell.auth.loginSubtitle': 'Sign in to your VPS',
+  'shell.auth.loginSubtitle': 'Sign in to your deck',
   'shell.auth.setupSubtitle': 'Create administrator account',
   'shell.auth.username': 'Email / Username',
   'shell.auth.usernamePlaceholder': 'you@yourdomain.com',
@@ -798,7 +798,7 @@ export const en = {
   // Standalone Homepage
   'homepage.title': 'Home',
   'homepage.subtitle': 'Quick launcher for your hosted applications.',
-  'homepage.loginSubtitle': 'Sign in to access your applications.',
+  'homepage.loginSubtitle': 'Sign in to access your apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Return to StackyDeck ({url})',
   'settings.homepage.title': 'Standalone Homepage',

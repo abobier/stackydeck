@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
+  ArrowUpRight,
   Check,
   Copy,
   ExternalLink,
@@ -18,6 +19,7 @@ import {
   Moon,
   RefreshCw,
   Settings as SettingsIcon,
+  SlidersHorizontal,
   Sun,
   X,
 } from 'lucide-react';
@@ -429,26 +431,29 @@ export default function App() {
       <div className="flex min-h-screen flex-col bg-slate-950">
         <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md">
           <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="flex min-w-0 items-center gap-2.5">
-              <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 shrink-0 rounded-lg" />
-              <div className="min-w-0">
-                <div className="truncate text-sm font-bold text-white">
-                  {auth.homepage_server_name || 'StackyDeck'}
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 shrink-0 rounded-lg" />
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-bold text-white">
+                    {auth.homepage_server_name || 'StackyDeck'}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-400">{t('homepage.title')}</div>
                 </div>
-                <div className="truncate text-[11px] text-slate-400">{t('homepage.title')}</div>
               </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
               {auth.homepage_deck_url && (
                 <a
                   href={auth.homepage_deck_url}
                   title={t('homepage.tooltip.openDeck', { url: auth.homepage_deck_url })}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition hover:bg-sky-500/25"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
                 >
-                  <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden sm:inline">{t('homepage.openDeck')}</span>
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('homepage.openDeck')}</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-80" />
                 </a>
               )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
               <ThemeToggle />
               <LangToggle />
               {auth.authenticated && (
