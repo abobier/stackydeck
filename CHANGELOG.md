@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.12]
+- **Shortcut to standalone Homepage from StackyDeck (`Home`)**:
+  - Exposes `homepage_url` on `GET /api/auth/status` when authenticated on the admin deck host and the standalone Homepage is enabled (resolving `https://` or `http://` based on SSL status, returning `null` when disabled, unauthenticated, or in homepage mode).
+  - Renders a prominent **Home** shortcut button in both the desktop sidebar and mobile top bar (`frontend/src/App.tsx`) matching the style of the **Deck** shortcut on the homepage.
+  - Updates all 5 locales (`en`, `fr`, `es`, `it`, `de`) with `shell.openHome` and `shell.tooltip.openHome`, and extends `standalone_homepage_settings_proxy_and_access_control` in `backend/src/integration_tests.rs`.
+
 ## [v0.7.11]
 - **More prominent Homepage `Deck` shortcut (`frontend/src/App.tsx`)**: switches the icon to `SlidersHorizontal` + `ArrowUpRight`, styles it as a primary sky-blue button with an always-visible label, and moves it next to the brand header on the left.
 - **Updated login dialog wording (all 5 locales)**: replaces `VPS` with `deck` in `shell.auth.loginSubtitle` and `applications` with `apps` in `homepage.loginSubtitle` across `en`, `fr`, `es`, `it`, and `de`.

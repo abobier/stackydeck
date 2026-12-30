@@ -821,6 +821,8 @@ export const fr: Record<TranslationKey, string> = {
   'homepage.loginSubtitle': 'Connectez-vous pour accéder à vos apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Retourner sur StackyDeck ({url})',
+  'shell.openHome': 'Home',
+  'shell.tooltip.openHome': 'Accéder à Home ({url})',
   'settings.homepage.title': 'Page d’accueil dédiée (Homepage)',
   'settings.homepage.subtitle':
     'Expose un lanceur d’applications en lecture seule sur un domaine séparé (ex. home.exemple.com), distinct du deck d’administration.',

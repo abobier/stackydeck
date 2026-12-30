@@ -801,6 +801,8 @@ export const en = {
   'homepage.loginSubtitle': 'Sign in to access your apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Return to StackyDeck ({url})',
+  'shell.openHome': 'Home',
+  'shell.tooltip.openHome': 'Open Home ({url})',
   'settings.homepage.title': 'Standalone Homepage',
   'settings.homepage.subtitle':
     'Expose a clean read-only app launcher on a dedicated domain (e.g. home.example.com) separate from the admin deck.',

@@ -41,6 +41,7 @@ pub struct AuthStatus {
     pub homepage_require_auth: bool,
     pub homepage_server_name: Option<String>,
     pub homepage_deck_url: Option<String>,
+    pub homepage_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -534,6 +535,21 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
     } else {
         None
     };
+    let homepage_url = if !homepage_mode
+        && authenticated
+        && crate::settings::effective_homepage_enabled(&state)
+    {
+        crate::settings::effective_homepage_domain(&state).map(|dom| {
+            let scheme = if crate::proxy::homepage_host_ssl_active(&state) {
+                "https"
+            } else {
+                "http"
+            };
+            format!("{scheme}://{dom}")
+        })
+    } else {
+        None
+    };
 
     let mut resp = Json(AuthStatus {
         initialized,
@@ -562,6 +578,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
         homepage_require_auth,
         homepage_server_name,
         homepage_deck_url,
+        homepage_url,
     })
     .into_response();
 

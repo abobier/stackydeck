@@ -1084,7 +1084,24 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     assert_eq!(status_json["homepage_mode"], true);
     assert_eq!(status_json["homepage_require_auth"], false);
     assert_eq!(status_json["homepage_deck_url"], "http://deck.example.be");
+    assert!(status_json["homepage_url"].is_null());
     assert!(status_json["default_username"].is_null());
+
+    // Check /api/auth/status with Host: deck.example.be while authenticated
+    let deck_status_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/auth/status")
+        .header(header::HOST, "deck.example.be")
+        .header(header::COOKIE, &sa_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let deck_status_resp = app.clone().oneshot(deck_status_req).await.unwrap();
+    assert_eq!(deck_status_resp.status(), StatusCode::OK);
+    let deck_status_bytes = deck_status_resp.into_body().collect().await.unwrap().to_bytes();
+    let deck_status_json: Value = serde_json::from_slice(&deck_status_bytes).unwrap();
+    assert_eq!(deck_status_json["homepage_mode"], false);
+    assert_eq!(deck_status_json["homepage_url"], "http://home.example.be");
+    assert!(deck_status_json["homepage_deck_url"].is_null());
 
     // Public access returns only non-hidden tiles
     let (st, _, tiles) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;
@@ -1230,4 +1247,23 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
         .unwrap()
         .iter()
         .any(|h| h["domains"][0] == "home.example.be"));
+
+    // Once disabled, /api/auth/status on deck host must no longer expose homepage_url
+    let disabled_status_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/auth/status")
+        .header(header::HOST, "deck.example.be")
+        .header(header::COOKIE, &sa_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let disabled_status_resp = app.clone().oneshot(disabled_status_req).await.unwrap();
+    assert_eq!(disabled_status_resp.status(), StatusCode::OK);
+    let disabled_status_bytes = disabled_status_resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let disabled_status_json: Value = serde_json::from_slice(&disabled_status_bytes).unwrap();
+    assert!(disabled_status_json["homepage_url"].is_null());
 }

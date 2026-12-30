@@ -805,6 +805,8 @@ export const it: Record<TranslationKey, string> = {
   'homepage.loginSubtitle': 'Accedi per visualizzare le tue apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Torna a StackyDeck ({url})',
+  'shell.openHome': 'Home',
+  'shell.tooltip.openHome': 'Apri Home ({url})',
   'settings.homepage.title': 'Homepage dedicata',
   'settings.homepage.subtitle':
     'Espone un launcher applicazioni in sola lettura su un dominio separato (es. home.esempio.com), distinto dal pannello di amministrazione.',
