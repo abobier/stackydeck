@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.4]
+- **Pre-save confirmation & automatic redirect on `base_domain` change**:
+  - Adds a live inline warning beneath `base_domain` and a pre-save confirmation modal (`frontend/src/pages/Settings.tsx`) explaining that StackyDeck's access URL (`deck.<old>` → `deck.<new>`, plus `apps.*` if enabled) will change, with DNS reminder and SSH `recover-domain` fallback command.
+  - Provisions Let's Encrypt SSL synchronously for migrated protected admin hosts (`migrate_protected_admin_hosts(..., sync_ssl: true)` in `backend/src/proxy.rs`, falling back to HTTP on Certbot failure) and returns `new_admin_url` from `PUT /api/settings` (`backend/src/settings.rs`).
+  - Prevents bouncing to the dead old domain's login screen by skipping `onSettingsSaved()` / `loadAll()` when `new_admin_url` targets a different host, automatically redirecting to the new URL with an immediate action button in both `Settings.tsx` and `ExecutionOutputModal.tsx` (`DomainMigrationModal.tsx`, `Proxy.tsx`).
+  - Updates all 5 locales (`en`, `fr`, `es`, `it`, `de`, `750 / 750` keys) and extends `base_domain_change_migrates_protected_hosts_and_proposes_app_migration` (`integration_tests.rs`).
+- **Stacked user row in standalone Homepage header (`frontend/src/App.tsx`)**: places the authenticated username and logout button on a right-aligned row directly above the theme selector, language selector, and **Deck** shortcut.
+
 ## [v0.8.3]
 - **Proactive desynchronized domain detection & 1-click migration** (superseding the unbuilt `v0.8.2` tag):
   - Detects proxy hosts (both protected `deck.*` and application hosts, e.g. `*.sslip.io`) that still point to an old parent domain when `base_domain` is already configured (`GET /api/proxy/pending-migrations`, `pending_domain_migrations` in `GET /api/settings`).

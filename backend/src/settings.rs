@@ -502,6 +502,7 @@ pub struct SettingsResponse {
     pub homepage_proxy_warning: Option<String>,
     pub base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
     pub pending_domain_migrations: Vec<crate::proxy::BaseDomainMigrationInfo>,
+    pub new_admin_url: Option<String>,
     pub app_version: String,
     pub github_repo: String,
     pub storage_mode: String,
@@ -537,6 +538,7 @@ fn build_response(
     state: &AppState,
     homepage_proxy_warning: Option<String>,
     base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
+    new_admin_url: Option<String>,
 ) -> SettingsResponse {
     let (detected_hostname, detected_os) = get_detected_host();
     let eff_stacks = effective_stacks_dir(state);
@@ -576,6 +578,7 @@ fn build_response(
         homepage_proxy_warning,
         base_domain_migration,
         pending_domain_migrations: crate::proxy::detect_pending_base_domain_migrations(state),
+        new_admin_url,
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
         storage_mode: effective_storage_mode(state),
@@ -654,7 +657,7 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Response {
-    Json(build_response(&state, None, None)).into_response()
+    Json(build_response(&state, None, None, None)).into_response()
 }
 
 pub async fn update_settings(
@@ -958,8 +961,10 @@ pub async fn update_settings(
             }
         }
         protected_updated =
-            crate::proxy::migrate_protected_admin_hosts(&state, old_b, new_b).await;
+            crate::proxy::migrate_protected_admin_hosts(&state, old_b, new_b, true).await;
     }
+
+    let migrated_admin = !protected_updated.is_empty();
 
     let homepage_proxy_warning = if payload.homepage_enabled.is_some()
         || payload.homepage_domain.is_some()
@@ -1004,10 +1009,17 @@ pub async fn update_settings(
         None
     };
 
+    let new_admin_url = if migrated_admin {
+        crate::proxy::effective_admin_deck_url(&state)
+    } else {
+        None
+    };
+
     Json(build_response(
         &state,
         homepage_proxy_warning,
         base_domain_migration,
+        new_admin_url,
     ))
     .into_response()
 }

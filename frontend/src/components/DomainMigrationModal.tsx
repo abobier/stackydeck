@@ -13,6 +13,15 @@ import type { ExecutionOutputState } from './ExecutionOutputModal';
 import { useI18n } from '../i18n';
 import type { BaseDomainMigrationInfo, MigrateBaseDomainResponse } from '../types';
 
+function isDifferentOriginHost(urlStr?: string | null): boolean {
+  if (!urlStr) return false;
+  try {
+    return new URL(urlStr).host.toLowerCase() !== window.location.host.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
 export default function DomainMigrationModal({
   info,
   defaultIssueSsl,
@@ -66,13 +75,34 @@ export default function DomainMigrationModal({
           include_protected_ssl: includeProtectedSsl,
         }),
       });
+      const switchedHost = isDifferentOriginHost(res.new_admin_url);
+      const output =
+        switchedHost && res.new_admin_url
+          ? `${res.output ? `${res.output}\n\n` : ''}${t('settings.domainMigration.redirectingNotice', { url: res.new_admin_url })}`
+          : res.output;
       onExecChange({
         title: t('settings.domainMigration.title'),
         command: `POST /api/proxy/migrate-base-domain (${info.old_base_domain} -> ${info.new_base_domain})`,
         status: res.ok ? 'ok' : 'err',
-        output: res.output,
+        output,
+        actionLink:
+          switchedHost && res.new_admin_url
+            ? {
+                label: t('settings.domainMigration.openNewDeckNow', { url: res.new_admin_url }),
+                href: res.new_admin_url,
+                title: t('settings.domainMigration.tooltip.openNewDeckUrl', {
+                  url: res.new_admin_url,
+                }),
+              }
+            : undefined,
       });
       onCompleted(res.new_admin_url);
+      if (switchedHost && res.new_admin_url) {
+        const target = res.new_admin_url;
+        window.setTimeout(() => {
+          window.location.assign(target);
+        }, 3000);
+      }
     } catch (err: any) {
       onExecChange({
         title: t('settings.domainMigration.title'),

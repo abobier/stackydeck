@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Loader2, X, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, Copy, ExternalLink, Loader2, X, XCircle } from 'lucide-react';
 import { useI18n } from '../i18n';
 
 export interface ExecutionOutputState {
@@ -8,6 +8,11 @@ export interface ExecutionOutputState {
   status: 'running' | 'ok' | 'err';
   output: string;
   runningHint?: string;
+  actionLink?: {
+    label: string;
+    href: string;
+    title: string;
+  };
 }
 
 export default function ExecutionOutputModal({
@@ -103,7 +108,17 @@ export default function ExecutionOutputModal({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+          {state.status !== 'running' && state.actionLink && (
+            <a
+              href={state.actionLink.href}
+              title={state.actionLink.title}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {state.actionLink.label}
+            </a>
+          )}
           {state.status !== 'running' && (
             <button
               type="button"

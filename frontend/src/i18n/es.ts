@@ -865,4 +865,27 @@ export const es: Record<TranslationKey, string> = {
   'settings.domainMigration.tooltip.openPending':
     'Abrir asistente de migración de {old} a {new}',
   'settings.domainMigration.tooltip.openNewDeckUrl': 'Abrir StackyDeck en {url}',
+  'settings.domainMigration.openNewDeckNow': 'Abrir {url}',
+  'settings.domainMigration.redirectingNotice': 'Redirigiendo automáticamente a {url} en unos segundos...',
+
+  // Base domain change confirmation & redirect
+  'settings.baseDomainChange.inlineWarning':
+    'Cambiar el dominio base de {old} a {new} cambiará la dirección de acceso a StackyDeck (y Apps si está activado) y te redirigirá automáticamente.',
+  'settings.baseDomainChange.modalTitle': 'Confirmar el cambio de dominio base',
+  'settings.baseDomainChange.modalDesc':
+    'Al guardar se moverá StackyDeck de {old} a {new}. La dirección anterior dejará de responder tras recargar Nginx y serás redirigido automáticamente.',
+  'settings.baseDomainChange.dnsHint':
+    'Asegúrate de que los registros DNS (ej. A/AAAA para *.{new}) ya apunten a este VPS antes de confirmar.',
+  'settings.baseDomainChange.sshRecoveryHint':
+    'Si pierdes acceso por navegador, ejecuta por SSH:',
+  'settings.baseDomainChange.cancel': 'Cancelar',
+  'settings.baseDomainChange.confirm': 'Guardar y cambiar a {new}',
+  'settings.baseDomainChange.redirectTitle': 'Cambiando al nuevo dominio',
+  'settings.baseDomainChange.redirectDesc':
+    'StackyDeck se ha movido. Redirigiendo automáticamente a {url}...',
+  'settings.baseDomainChange.openNow': 'Abrir ahora',
+  'settings.baseDomainChange.tooltip.close': 'Cancelar el cambio de dominio base',
+  'settings.baseDomainChange.tooltip.cancel': 'Mantener el dominio actual sin guardar',
+  'settings.baseDomainChange.tooltip.confirm': 'Guardar, migrar los hosts protegidos a {new} y redirigir',
+  'settings.baseDomainChange.tooltip.openNow': 'Abrir StackyDeck en {url} inmediatamente',
 };

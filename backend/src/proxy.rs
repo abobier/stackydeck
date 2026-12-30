@@ -714,6 +714,7 @@ pub async fn migrate_protected_admin_hosts(
     state: &AppState,
     old_base: &str,
     new_base: &str,
+    sync_ssl: bool,
 ) -> Vec<DomainMigrationCandidate> {
     let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
     let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
@@ -773,13 +774,22 @@ pub async fn migrate_protected_admin_hosts(
             );
         }
         if !cert_exists && email_regex().is_match(&next_email) && state.docker.is_some() {
-            spawn_background_certbot(
-                state.clone(),
-                host.id,
-                new_domains.clone(),
-                next_email,
-                "migrated admin",
-            );
+            if sync_ssl {
+                let (ok, msg) = issue_cert_for_host_sync(state, host.id, &next_email).await;
+                if ok {
+                    tracing::info!("SSL certificate enabled for migrated admin host: {msg}");
+                } else {
+                    tracing::warn!("SSL issuance failed for migrated admin host (HTTP remains active): {msg}");
+                }
+            } else {
+                spawn_background_certbot(
+                    state.clone(),
+                    host.id,
+                    new_domains.clone(),
+                    next_email,
+                    "migrated admin",
+                );
+            }
         }
         updated.push(DomainMigrationCandidate {
             host_id: host.id,

@@ -881,4 +881,27 @@ export const fr: Record<TranslationKey, string> = {
   'settings.domainMigration.tooltip.openPending':
     'Ouvrir l’assistant de migration de {old} vers {new}',
   'settings.domainMigration.tooltip.openNewDeckUrl': 'Ouvrir StackyDeck sur {url}',
+  'settings.domainMigration.openNewDeckNow': 'Ouvrir {url}',
+  'settings.domainMigration.redirectingNotice': 'Redirection automatique vers {url} dans quelques secondes...',
+
+  // Base domain change confirmation & redirect
+  'settings.baseDomainChange.inlineWarning':
+    'Changer le domaine de base de {old} vers {new} va modifier l’adresse d’accès à StackyDeck (et Apps si activé) et vous rediriger automatiquement vers la nouvelle URL.',
+  'settings.baseDomainChange.modalTitle': 'Confirmer le changement de domaine de base',
+  'settings.baseDomainChange.modalDesc':
+    'L’enregistrement va déplacer StackyDeck de {old} vers {new}. L’ancienne adresse ne répondra plus après rechargement Nginx et vous serez redirigé automatiquement.',
+  'settings.baseDomainChange.dnsHint':
+    'Vérifiez que les enregistrements DNS (ex. A/AAAA pour *.{new}) pointent déjà vers ce VPS avant de confirmer.',
+  'settings.baseDomainChange.sshRecoveryHint':
+    'En cas de perte d’accès navigateur, exécutez en SSH :',
+  'settings.baseDomainChange.cancel': 'Annuler',
+  'settings.baseDomainChange.confirm': 'Enregistrer & basculer vers {new}',
+  'settings.baseDomainChange.redirectTitle': 'Bascule vers le nouveau domaine',
+  'settings.baseDomainChange.redirectDesc':
+    'StackyDeck a changé d’adresse. Redirection automatique vers {url}...',
+  'settings.baseDomainChange.openNow': 'Ouvrir maintenant',
+  'settings.baseDomainChange.tooltip.close': 'Annuler le changement de domaine de base',
+  'settings.baseDomainChange.tooltip.cancel': 'Conserver le domaine actuel sans enregistrer',
+  'settings.baseDomainChange.tooltip.confirm': 'Enregistrer, migrer les hôtes protégés vers {new} et rediriger',
+  'settings.baseDomainChange.tooltip.openNow': 'Ouvrir immédiatement StackyDeck sur {url}',
 };

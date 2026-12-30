@@ -441,23 +441,10 @@ export default function App() {
                 <div className="truncate text-[11px] text-slate-400">{t('homepage.title')}</div>
               </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <ThemeToggle />
-              <LangToggle />
-              {auth.homepage_deck_url && (
-                <a
-                  href={auth.homepage_deck_url}
-                  title={t('homepage.tooltip.openDeck', { url: auth.homepage_deck_url })}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t('homepage.openDeck')}</span>
-                  <ArrowUpRight className="h-3 w-3 shrink-0 opacity-80" />
-                </a>
-              )}
+            <div className="flex shrink-0 flex-col items-end gap-1.5">
               {auth.authenticated && (
-                <>
-                  <span className="hidden max-w-[160px] truncate text-xs text-slate-300 sm:inline">
+                <div className="flex items-center gap-1.5">
+                  <span className="max-w-[180px] truncate text-xs font-medium text-slate-300">
                     {auth.username}
                   </span>
                   <button
@@ -465,12 +452,27 @@ export default function App() {
                     onClick={handleLogout}
                     title={t('shell.auth.logout')}
                     aria-label={t('shell.auth.logout')}
-                    className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                    className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
                   >
-                    <LogOut className="h-4 w-4" />
+                    <LogOut className="h-3.5 w-3.5" />
                   </button>
-                </>
+                </div>
               )}
+              <div className="flex items-center gap-1.5">
+                <ThemeToggle />
+                <LangToggle />
+                {auth.homepage_deck_url && (
+                  <a
+                    href={auth.homepage_deck_url}
+                    title={t('homepage.tooltip.openDeck', { url: auth.homepage_deck_url })}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('homepage.openDeck')}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0 opacity-80" />
+                  </a>
+                )}
+              </div>
             </div>
           </div>
         </header>

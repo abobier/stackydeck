@@ -861,6 +861,29 @@ export const en = {
   'settings.domainMigration.tooltip.openPending':
     'Open migration assistant to move hosts from {old} to {new}',
   'settings.domainMigration.tooltip.openNewDeckUrl': 'Open StackyDeck at {url}',
+  'settings.domainMigration.openNewDeckNow': 'Open {url}',
+  'settings.domainMigration.redirectingNotice': 'Redirecting automatically to {url} in a few seconds...',
+
+  // Base domain change confirmation & redirect
+  'settings.baseDomainChange.inlineWarning':
+    'Changing the base domain from {old} to {new} will move StackyDeck’s address (and Apps if enabled) and redirect you automatically to the new URL.',
+  'settings.baseDomainChange.modalTitle': 'Confirm base domain change',
+  'settings.baseDomainChange.modalDesc':
+    'Saving will update the StackyDeck domain from {old} to {new}. Your current address will stop responding once Nginx reloads and you will be redirected automatically.',
+  'settings.baseDomainChange.dnsHint':
+    'Make sure DNS records (e.g. A/AAAA for *.{new}) already point to this VPS before confirming.',
+  'settings.baseDomainChange.sshRecoveryHint':
+    'If you lose browser access, run over SSH:',
+  'settings.baseDomainChange.cancel': 'Cancel',
+  'settings.baseDomainChange.confirm': 'Save & switch to {new}',
+  'settings.baseDomainChange.redirectTitle': 'Switching to the new domain',
+  'settings.baseDomainChange.redirectDesc':
+    'StackyDeck has moved. Redirecting automatically to {url}...',
+  'settings.baseDomainChange.openNow': 'Open now',
+  'settings.baseDomainChange.tooltip.close': 'Cancel base domain change',
+  'settings.baseDomainChange.tooltip.cancel': 'Keep current base domain without saving',
+  'settings.baseDomainChange.tooltip.confirm': 'Save settings, migrate protected hosts to {new}, and redirect',
+  'settings.baseDomainChange.tooltip.openNow': 'Open StackyDeck at {url} immediately',
 } as const;
 
 export type TranslationKey = keyof typeof en;

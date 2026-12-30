@@ -12,8 +12,10 @@ import {
   FolderOpen,
   FileKey,
   AlertTriangle,
+  ArrowRight,
   ExternalLink,
   Home,
+  Loader2,
   Plus,
   Users,
   Trash2,
@@ -23,6 +25,7 @@ import {
   Moon,
   Sun,
   UserPlus,
+  X,
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -152,6 +155,8 @@ export default function Settings({
   // Base domain migration modal state
   const [migrationInfo, setMigrationInfo] = useState<BaseDomainMigrationInfo | null>(null);
   const [newAdminUrl, setNewAdminUrl] = useState<string | null>(null);
+  const [showBaseDomainConfirm, setShowBaseDomainConfirm] = useState(false);
+  const [redirectingUrl, setRedirectingUrl] = useState<string | null>(null);
   const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
 
   // Admin user management state
@@ -342,8 +347,23 @@ export default function Settings({
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const isDifferentOriginHost = (urlStr?: string | null): boolean => {
+    if (!urlStr) return false;
+    try {
+      return new URL(urlStr).host.toLowerCase() !== window.location.host.toLowerCase();
+    } catch {
+      return false;
+    }
+  };
+
+  const currentEffectiveBase = (settings?.effective_base_domain || '').trim().toLowerCase();
+  const nextEnteredBase = baseDomain.trim().toLowerCase();
+  const willChangeBaseDomain = Boolean(
+    currentEffectiveBase && nextEnteredBase && currentEffectiveBase !== nextEnteredBase
+  );
+
+  const performSave = async () => {
+    setShowBaseDomainConfirm(false);
     setBusy(true);
     setFeedback(null);
     const prevIncludePrereleases = Boolean(settings?.include_prereleases);
@@ -388,6 +408,19 @@ export default function Settings({
       setDataDir(updated.data_dir);
       setGlobalEnv(updated.global_env);
       setFeedback({ type: 'ok', text: t('settings.saved') });
+
+      const switchedHost = isDifferentOriginHost(updated.new_admin_url);
+      if (switchedHost && updated.new_admin_url) {
+        // Avoid calling onSettingsSaved() on the old domain (would bounce to login).
+        const target = updated.new_admin_url;
+        setNewAdminUrl(target);
+        setRedirectingUrl(target);
+        window.setTimeout(() => {
+          window.location.assign(target);
+        }, 2000);
+        return;
+      }
+
       if (
         updated.base_domain_migration &&
         (updated.base_domain_migration.protected_updated.length > 0 ||
@@ -405,6 +438,15 @@ export default function Settings({
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (willChangeBaseDomain) {
+      setShowBaseDomainConfirm(true);
+      return;
+    }
+    await performSave();
   };
 
   const insertDetectedDefaults = () => {
@@ -973,6 +1015,17 @@ export default function Settings({
               <p className="mt-1 text-[11px] text-slate-400">
                 {t('settings.proxy.baseDomainHelp')}
               </p>
+              {willChangeBaseDomain && (
+                <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                  <span>
+                    {t('settings.baseDomainChange.inlineWarning', {
+                      old: currentEffectiveBase,
+                      new: nextEnteredBase,
+                    })}
+                  </span>
+                </div>
+              )}
               {settings?.pending_domain_migrations &&
                 settings.pending_domain_migrations.length > 0 && (
                   <div className="mt-2 space-y-1.5">
@@ -1596,10 +1649,120 @@ export default function Settings({
           onExecChange={setExecModal}
           onCompleted={(adminUrl) => {
             if (adminUrl) setNewAdminUrl(adminUrl);
-            loadSettings();
-            onSettingsSaved();
+            if (!isDifferentOriginHost(adminUrl)) {
+              loadSettings();
+              onSettingsSaved();
+            }
           }}
         />
+      )}
+
+      {showBaseDomainConfirm && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          onClick={(ev) => {
+            if (ev.target === ev.currentTarget) setShowBaseDomainConfirm(false);
+          }}
+        >
+          <div className="flex max-h-[85dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-amber-500/40 bg-slate-900 shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+                <span>{t('settings.baseDomainChange.modalTitle')}</span>
+              </h3>
+              <button
+                type="button"
+                title={t('settings.baseDomainChange.tooltip.close')}
+                aria-label={t('settings.baseDomainChange.tooltip.close')}
+                onClick={() => setShowBaseDomainConfirm(false)}
+                className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs text-slate-200">
+              <p>
+                {t('settings.baseDomainChange.modalDesc', {
+                  old: currentEffectiveBase,
+                  new: nextEnteredBase,
+                })}
+              </p>
+              <div className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-3 font-mono text-[11px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-slate-400 line-through">deck.{currentEffectiveBase}</span>
+                  <ArrowRight className="h-3 w-3 shrink-0 text-sky-400" />
+                  <span className="font-semibold text-sky-300">deck.{nextEnteredBase}</span>
+                </div>
+                {homepageEnabled && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-slate-400 line-through">
+                      {settings?.effective_homepage_domain || `apps.${currentEffectiveBase}`}
+                    </span>
+                    <ArrowRight className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <span className="font-semibold text-emerald-300">
+                      apps.{nextEnteredBase}
+                    </span>
+                  </div>
+                )}
+              </div>
+              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
+                {t('settings.baseDomainChange.dnsHint', { new: nextEnteredBase })}
+              </div>
+              <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-950 p-2.5 text-[11px] text-slate-400">
+                <div>{t('settings.baseDomainChange.sshRecoveryHint')}</div>
+                <code className="block overflow-x-auto font-mono text-sky-300">
+                  docker exec -it stackydeck stackydeck recover-domain deck.{nextEnteredBase}
+                </code>
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+              <button
+                type="button"
+                title={t('settings.baseDomainChange.tooltip.cancel')}
+                onClick={() => setShowBaseDomainConfirm(false)}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                {t('settings.baseDomainChange.cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                title={t('settings.baseDomainChange.tooltip.confirm', { new: nextEnteredBase })}
+                onClick={performSave}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {t('settings.baseDomainChange.confirm', { new: nextEnteredBase })}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {redirectingUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-emerald-500/40 bg-slate-900 p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+              <Loader2 className="h-6 w-6 animate-spin" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold text-white">
+                {t('settings.baseDomainChange.redirectTitle')}
+              </h3>
+              <p className="text-xs text-slate-300">
+                {t('settings.baseDomainChange.redirectDesc', { url: redirectingUrl })}
+              </p>
+            </div>
+            <a
+              href={redirectingUrl}
+              title={t('settings.baseDomainChange.tooltip.openNow', { url: redirectingUrl })}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              {t('settings.baseDomainChange.openNow')} ({redirectingUrl})
+            </a>
+          </div>
+        </div>
       )}
 
       {execModal && <ExecutionOutputModal state={execModal} onClose={() => setExecModal(null)} />}

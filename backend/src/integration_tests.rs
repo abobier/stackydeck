@@ -1406,6 +1406,7 @@ async fn base_domain_change_migrates_protected_hosts_and_proposes_app_migration(
     assert_eq!(st, StatusCode::OK);
     assert_eq!(updated["effective_base_domain"], "new.be");
     assert_eq!(updated["effective_homepage_domain"], "apps.new.be");
+    assert_eq!(updated["new_admin_url"], "http://deck.new.be");
 
     let mig = &updated["base_domain_migration"];
     assert_eq!(mig["old_base_domain"], "old.be");

@@ -1403,7 +1403,18 @@ export default function Proxy({
           onExecChange={setExecModal}
           onCompleted={(adminUrl) => {
             if (adminUrl) setNewAdminUrl(adminUrl);
-            loadAll();
+            let switchedHost = false;
+            if (adminUrl) {
+              try {
+                switchedHost =
+                  new URL(adminUrl).host.toLowerCase() !== window.location.host.toLowerCase();
+              } catch {
+                switchedHost = false;
+              }
+            }
+            if (!switchedHost) {
+              loadAll();
+            }
           }}
         />
       )}
