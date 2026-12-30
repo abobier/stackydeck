@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.15]
+- **Test fix**: adds the missing `login_show_hostname` field to the two `UpdateSettingsPayload` initializers in `validates_settings_payload_properly` (`backend/src/settings.rs`), superseding the unbuilt `v0.7.14` tag.
+- **Includes all `v0.7.14` features**: opt-in `login_show_hostname` setting (default `false`) in **Settings → General → Server & Identity** and displaying the hostname in parentheses in the Deck sign-in subtitle (`login_hostname` on `GET /api/auth/status`).
+
 ## [v0.7.14]
 - **Optional hostname on the Deck sign-in screen**:
   - Adds a `login_show_hostname` setting (default `false`) in **Settings → General → Server & Identity**, exposed in `SettingsResponse` / `UpdateSettingsPayload` (`backend/src/settings.rs`).

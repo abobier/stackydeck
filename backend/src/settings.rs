@@ -919,6 +919,7 @@ mod tests {
     fn validates_settings_payload_properly() {
         assert!(validate_settings_payload(&UpdateSettingsPayload {
             server_name: Some("vps-prod".to_string()),
+            login_show_hostname: Some(true),
             base_domain: Some("example.be".to_string()),
             ssl_email: Some("admin@example.be".to_string()),
             metrics_retention_hours: Some(168),
@@ -937,6 +938,7 @@ mod tests {
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
             server_name: Some("".to_string()),
+            login_show_hostname: Some(false),
             base_domain: Some("".to_string()),
             ssl_email: Some("".to_string()),
             metrics_retention_hours: Some(72),
