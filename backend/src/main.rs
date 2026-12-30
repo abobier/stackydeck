@@ -149,6 +149,18 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
             put(proxy::update_host).delete(proxy::delete_host),
         )
         .route("/api/proxy/hosts/:id/ssl", post(proxy::issue_ssl))
+        .route(
+            "/api/proxy/redirects",
+            get(proxy::list_redirects).post(proxy::create_redirect),
+        )
+        .route(
+            "/api/proxy/redirects/:id",
+            put(proxy::update_redirect).delete(proxy::delete_redirect),
+        )
+        .route(
+            "/api/proxy/redirects/:id/ssl",
+            post(proxy::issue_redirect_ssl),
+        )
         .route("/api/proxy/reload", post(proxy::reload_nginx))
         .route("/api/proxy/renew", post(proxy::renew_all_ssl))
         .route(
@@ -311,6 +323,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     proxy::sync_all_configs(&app_state).await;
     proxy::bootstrap_admin_host(app_state.clone()).await;
     let _ = proxy::sync_homepage_host(&app_state).await;
+    let _ = proxy::sync_fallback_404_config(&app_state).await;
 
     let app = build_app(app_state);
 

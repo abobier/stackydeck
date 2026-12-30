@@ -645,6 +645,42 @@ export const de: Record<TranslationKey, string> = {
   'proxy.tooltip.reload': 'Nginx-Syntax prüfen und Konfiguration neu laden',
   'proxy.tooltip.renew': "Alle Let's-Encrypt-SSL-Zertifikate erneuern",
   'proxy.tooltip.newHost': 'Einen neuen Nginx-Reverse-Proxy-Host hinzufügen',
+
+  // Redirection Hosts tab
+  'proxy.tabs.hosts': 'Proxy-Hosts',
+  'proxy.tabs.redirects': 'Weiterleitungen',
+  'proxy.tabs.tooltip.hosts': 'Nginx-Reverse-Proxy-Hosts verwalten',
+  'proxy.tabs.tooltip.redirects': 'HTTP/HTTPS-Domain-Weiterleitungen verwalten',
+  'proxy.redirects.newBtn': 'Neue Weiterleitung',
+  'proxy.redirects.tooltip.newBtn': 'Neue HTTP/HTTPS-Domain-Weiterleitung hinzufügen',
+  'proxy.redirects.empty': 'Noch keine Weiterleitung konfiguriert.',
+  'proxy.redirects.colDestination': 'Ziel',
+  'proxy.redirects.preservePathBadge': 'Pfad behalten',
+  'proxy.redirects.created': 'Weiterleitung erstellt und Nginx neu geladen.',
+  'proxy.redirects.updated': 'Weiterleitung aktualisiert und Nginx neu geladen.',
+  'proxy.redirects.deleted': 'Weiterleitung gelöscht und Nginx neu geladen.',
+  'proxy.redirects.confirmDelete': 'Weiterleitung für "{domains}" löschen?',
+  'proxy.redirects.tooltip.ssl': 'Let’s-Encrypt-SSL-Zertifikat für diese Weiterleitung ausstellen/erneuern',
+  'proxy.redirects.tooltip.edit': 'Diese Weiterleitung bearbeiten',
+  'proxy.redirects.tooltip.delete': 'Diese Weiterleitung löschen',
+  'proxy.redirects.modal.createTitle': 'Neue Weiterleitung',
+  'proxy.redirects.modal.editTitle': 'Weiterleitung bearbeiten',
+  'proxy.redirects.modal.domainsLabel': 'Quell-Domains (kommagetrennt)',
+  'proxy.redirects.modal.domainsPlaceholder': 'beispiel.de, www.beispiel.de',
+  'proxy.redirects.modal.schemeLabel': 'Ziel-Schema',
+  'proxy.redirects.modal.schemeAuto': 'Auto ($scheme)',
+  'proxy.redirects.modal.targetLabel': 'Ziel-Domain oder URL-Pfad',
+  'proxy.redirects.modal.targetPlaceholder': 'apps.beispiel.de',
+  'proxy.redirects.modal.codeLabel': 'HTTP-Statuscode',
+  'proxy.redirects.modal.code301': '301 — Permanent',
+  'proxy.redirects.modal.code302': '302 — Temporär',
+  'proxy.redirects.modal.code307': '307 — Temporär (strikt)',
+  'proxy.redirects.modal.code308': '308 — Permanent (strikt)',
+  'proxy.redirects.modal.previewLabel': 'Nginx-Weiterleitungsvorschau',
+  'proxy.redirects.modal.preservePath': 'Pfad & Query-String behalten ($request_uri)',
+  'proxy.redirects.modal.forceSsl': 'HTTPS erzwingen, wenn SSL-Zertifikat aktiv ist',
+  'proxy.redirects.modal.enabled': 'Aktiviert',
+  'proxy.redirects.modal.customNginxLabel': 'Eigene Nginx-Direktiven (optional)',
   'proxy.tooltip.toggleUnproxied': 'Container ohne Proxy-Host ein- oder ausblenden',
   'proxy.tooltip.configureAssistant': 'Automatischen Proxy & SSL Assistenten öffnen',
 
@@ -888,4 +924,30 @@ export const de: Record<TranslationKey, string> = {
   'settings.baseDomainChange.tooltip.cancel': 'Aktuelle Basis-Domain ohne Speichern behalten',
   'settings.baseDomainChange.tooltip.confirm': 'Speichern, geschützte Hosts nach {new} migrieren und weiterleiten',
   'settings.baseDomainChange.tooltip.openNow': 'StackyDeck sofort unter {url} öffnen',
+
+  // Built-in 404 page & unknown subdomain redirection
+  'notFound.badge': 'Subdomain nicht gefunden',
+  'notFound.defaultTitle': 'Seite nicht gefunden',
+  'notFound.defaultMessage':
+    'Die angeforderte Adresse ist auf diesem Server nicht konfiguriert. Überprüfe die URL oder kehre zur App-Übersicht zurück.',
+  'notFound.goApps': 'Zu Apps',
+  'notFound.tooltip.goApps': 'App-Übersicht öffnen ({url})',
+  'settings.fallback404.title': '404-Weiterleitung / Unbekannte Subdomains',
+  'settings.fallback404.subtitle':
+    'Leitet unbekannte Subdomains (*.beispiel.de) automatisch auf eine integrierte 404-Seite (404.beispiel.de) oder eine benutzerdefinierte URL weiter.',
+  'settings.fallback404.enableLabel': 'Automatische Weiterleitung für unbekannte Subdomains aktivieren',
+  'settings.fallback404.enableHelp':
+    'Jede HTTP-Anfrage an eine nicht konfigurierte Subdomain wird weitergeleitet (302). Bestehende Proxy-Hosts, Weiterleitungen, Deck und Apps haben immer Vorrang.',
+  'settings.fallback404.urlLabel': 'Benutzerdefinierte Weiterleitungs-URL (optional)',
+  'settings.fallback404.urlPlaceholder': 'Leer lassen für http(s)://{domain}',
+  'settings.fallback404.urlHelp':
+    'Leer lassen, um die integrierte 404-Seite auf {domain} (mit automatischem SSL) anzuzeigen, oder eine vollständige URL eingeben (z. B. https://apps.beispiel.de).',
+  'settings.fallback404.titleLabel': 'Titel der 404-Seite (optional)',
+  'settings.fallback404.titlePlaceholder': 'Seite nicht gefunden',
+  'settings.fallback404.messageLabel': 'Nachricht der 404-Seite (optional)',
+  'settings.fallback404.messagePlaceholder':
+    'Die angeforderte Adresse ist auf diesem Server nicht konfiguriert.',
+  'settings.fallback404.dnsHint':
+    'Erfordert einen Wildcard-DNS-Eintrag (*.{base} → VPS-IP). Let’s Encrypt HTTP-01 sichert 404.{base} ab; HTTPS-Anfragen an unbekannte Subdomains zeigen eine TLS-Warnung, da Wildcard-Zertifikate DNS-01 erfordern.',
+  'settings.fallback404.tooltip.openTarget': '404-Weiterleitungsziel in einem neuen Tab öffnen',
 };

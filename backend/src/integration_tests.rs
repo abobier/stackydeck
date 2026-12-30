@@ -1584,3 +1584,198 @@ async fn proactive_pending_migration_and_cli_recovery() {
     let listed = crate::proxy::cli_list_domains(&state);
     assert!(listed.contains("deck.recovery.be"));
 }
+
+#[tokio::test]
+async fn redirect_hosts_crud_nginx_files_and_conflict_guard() {
+    let (app, _state, dirs) = test_app("redirects_crud");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // 1. Create redirect abobier.be, www.abobier.be -> https://apps.abobier.be (301, preserve_path)
+    let (st, _, created) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/redirects",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["abobier.be", "www.abobier.be"],
+            "forward_scheme": "https",
+            "forward_domain": "apps.abobier.be",
+            "http_code": 301,
+            "preserve_path": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let rid = created["id"].as_i64().unwrap();
+    let conf_file = dirs.nginx_conf_dir.join(format!("redirect-{rid}.conf"));
+    let conf_txt = fs::read_to_string(&conf_file).expect("redirect nginx conf written");
+    assert!(conf_txt.contains("server_name abobier.be www.abobier.be;"));
+    assert!(conf_txt.contains("return 301 https://apps.abobier.be$request_uri;"));
+
+    // 2. Conflicting domain returns 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/redirects",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["www.abobier.be"],
+            "forward_scheme": "https",
+            "forward_domain": "other.example.org",
+            "http_code": 302
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 3. Update redirect -> 302, preserve_path=false, with path
+    let (st, _, updated) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/proxy/redirects/{rid}"),
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["abobier.be", "www.abobier.be"],
+            "forward_scheme": "https",
+            "forward_domain": "example.org/landing",
+            "http_code": 302,
+            "preserve_path": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["http_code"], 302);
+    assert_eq!(updated["preserve_path"], false);
+    let conf_updated = fs::read_to_string(&conf_file).expect("updated redirect nginx conf");
+    assert!(conf_updated.contains("return 302 https://example.org/landing;"));
+
+    // 4. Delete redirect removes file and empties list
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/proxy/redirects/{rid}"),
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!conf_file.exists());
+    let (st, _, list_after) =
+        send_req(&app, Method::GET, "/api/proxy/redirects", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_after.as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn fallback_404_nginx_config_isolation_and_custom_url() {
+    let (app, _state, dirs) = test_app("fallback_404");
+    let sa_cookie = setup_superadmin(&app).await;
+    let conf_file = dirs.nginx_conf_dir.join("fallback-404.conf");
+
+    // 1. Enabling without a base domain fails with 400 Bad Request
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "fallback_404_enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 2. Enable built-in 404 page with custom title/message and standalone homepage
+    let (st, _, body) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({
+            "base_domain": "abobier.be",
+            "fallback_404_enabled": true,
+            "fallback_404_url": "",
+            "fallback_404_title": "Oups, introuvable",
+            "fallback_404_message": "Ce sous-domaine n'existe pas.",
+            "homepage_enabled": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["fallback_404_enabled"], true);
+    assert_eq!(body["fallback_404_domain"], "404.abobier.be");
+    assert_eq!(body["fallback_404_effective_target"], "http://404.abobier.be");
+
+    // 3. Verify generated Nginx fallback-404.conf
+    let conf_txt = fs::read_to_string(&conf_file).expect("fallback-404.conf written");
+    assert!(conf_txt.contains("server_name *.abobier.be;"));
+    assert!(conf_txt.contains("return 302 http://404.abobier.be;"));
+    assert!(conf_txt.contains("server_name 404.abobier.be;"));
+    assert!(!conf_txt.contains("default_server"));
+
+    // 4. GET /api/auth/status on 404.abobier.be returns isolated not_found_mode even with admin cookie
+    let status_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/auth/status")
+        .header(header::HOST, "404.abobier.be")
+        .header(header::COOKIE, &sa_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let status_resp = app.clone().oneshot(status_req).await.unwrap();
+    assert_eq!(status_resp.status(), StatusCode::OK);
+    let status_bytes = status_resp.into_body().collect().await.unwrap().to_bytes();
+    let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
+    assert_eq!(status_json["not_found_mode"], true);
+    assert_eq!(status_json["authenticated"], false);
+    assert_eq!(status_json["not_found_title"], "Oups, introuvable");
+    assert_eq!(
+        status_json["not_found_message"],
+        "Ce sous-domaine n'existe pas."
+    );
+    assert_eq!(status_json["not_found_apps_url"], "http://apps.abobier.be");
+
+    // 5. All other /api/* endpoints are blocked with 403 on 404.abobier.be
+    for path in ["/api/settings", "/api/apps"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header(header::HOST, "404.abobier.be")
+            .header(header::COOKIE, &sa_cookie)
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "expected 403 for {path} on 404 host"
+        );
+    }
+
+    // 6. Switch to custom redirect URL -> drops built-in 404 server block
+    let (st, _, body_custom) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "fallback_404_url": "https://example.org/custom-404" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(
+        body_custom["fallback_404_effective_target"],
+        "https://example.org/custom-404"
+    );
+    let conf_custom = fs::read_to_string(&conf_file).expect("updated fallback-404.conf");
+    assert!(conf_custom.contains("return 302 https://example.org/custom-404;"));
+    assert!(!conf_custom.contains("server_name 404.abobier.be;"));
+
+    // 7. Disable removes fallback-404.conf
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "fallback_404_enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!conf_file.exists());
+}

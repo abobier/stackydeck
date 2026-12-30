@@ -142,6 +142,10 @@ export default function Settings({
   const [homepageEnabled, setHomepageEnabled] = useState(false);
   const [homepageDomain, setHomepageDomain] = useState('');
   const [homepageRequireAuth, setHomepageRequireAuth] = useState(false);
+  const [fallback404Enabled, setFallback404Enabled] = useState(false);
+  const [fallback404Url, setFallback404Url] = useState('');
+  const [fallback404Title, setFallback404Title] = useState('');
+  const [fallback404Message, setFallback404Message] = useState('');
   const [storageMode, setStorageMode] = useState<StorageMode>('unified');
   const [stacksDir, setStacksDir] = useState('');
   const [configsDir, setConfigsDir] = useState('');
@@ -187,6 +191,10 @@ export default function Settings({
       setHomepageEnabled(Boolean(data.homepage_enabled));
       setHomepageDomain(data.homepage_domain ?? '');
       setHomepageRequireAuth(Boolean(data.homepage_require_auth));
+      setFallback404Enabled(Boolean(data.fallback_404_enabled));
+      setFallback404Url(data.fallback_404_url ?? '');
+      setFallback404Title(data.fallback_404_title ?? '');
+      setFallback404Message(data.fallback_404_message ?? '');
       setStorageMode(data.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(data.stacks_dir);
       setConfigsDir(data.configs_dir);
@@ -379,6 +387,10 @@ export default function Settings({
         homepage_enabled: homepageEnabled,
         homepage_domain: homepageDomain.trim(),
         homepage_require_auth: homepageRequireAuth,
+        fallback_404_enabled: fallback404Enabled,
+        fallback_404_url: fallback404Url.trim(),
+        fallback_404_title: fallback404Title.trim(),
+        fallback_404_message: fallback404Message.trim(),
         storage_mode: storageMode,
         stacks_dir: stacksDir,
         global_env: globalEnv,
@@ -402,6 +414,10 @@ export default function Settings({
       setHomepageEnabled(Boolean(updated.homepage_enabled));
       setHomepageDomain(updated.homepage_domain ?? '');
       setHomepageRequireAuth(Boolean(updated.homepage_require_auth));
+      setFallback404Enabled(Boolean(updated.fallback_404_enabled));
+      setFallback404Url(updated.fallback_404_url ?? '');
+      setFallback404Title(updated.fallback_404_title ?? '');
+      setFallback404Message(updated.fallback_404_message ?? '');
       setStorageMode(updated.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(updated.stacks_dir);
       setConfigsDir(updated.configs_dir);
@@ -1326,6 +1342,126 @@ export default function Settings({
                     {t('settings.homepage.dnsHint', {
                       domain: resolvedHomepagePreview,
                     })}
+                  </p>
+                </div>
+              );
+            })()}
+          </div>
+
+          {/* 404 / Unknown Subdomain Redirection */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <AlertTriangle className="h-4 w-4 text-amber-400" />
+                  {t('settings.fallback404.title')}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {t('settings.fallback404.subtitle')}
+                </p>
+              </div>
+              {settings?.fallback_404_enabled && settings.fallback_404_effective_target && (
+                <a
+                  href={settings.fallback_404_effective_target}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={t('settings.fallback404.tooltip.openTarget')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/25"
+                >
+                  {settings.fallback_404_ssl_active && !settings.fallback_404_url && (
+                    <Lock className="h-3 w-3" />
+                  )}
+                  <span className="font-mono">{settings.fallback_404_effective_target}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            {settings?.fallback_404_warning && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{settings.fallback_404_warning}</span>
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
+              <input
+                type="checkbox"
+                checked={fallback404Enabled}
+                onChange={(e) => setFallback404Enabled(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+              />
+              <div>
+                <div className="font-medium text-slate-200">
+                  {t('settings.fallback404.enableLabel')}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {t('settings.fallback404.enableHelp')}
+                </p>
+              </div>
+            </label>
+
+            {(() => {
+              const effectiveBase =
+                baseDomain.trim() || settings?.effective_base_domain || 'example.com';
+              const builtinDomain = `404.${effectiveBase}`;
+              const trimmedUrl = fallback404Url.trim();
+              const previewTarget = trimmedUrl || builtinDomain;
+              return (
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                      <span>{t('settings.fallback404.urlLabel')}</span>
+                      <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                        *.{effectiveBase}
+                        <ArrowRight className="h-2.5 w-2.5" />
+                        {previewTarget}
+                      </span>
+                    </label>
+                    <input
+                      value={fallback404Url}
+                      onChange={(e) => setFallback404Url(e.target.value)}
+                      placeholder={t('settings.fallback404.urlPlaceholder', {
+                        domain: builtinDomain,
+                      })}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-lg"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {t('settings.fallback404.urlHelp', { domain: builtinDomain })}
+                    </p>
+                  </div>
+
+                  {!trimmedUrl && (
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs text-slate-300">
+                          {t('settings.fallback404.titleLabel')}
+                        </label>
+                        <input
+                          value={fallback404Title}
+                          onChange={(e) => setFallback404Title(e.target.value)}
+                          maxLength={120}
+                          placeholder={t('settings.fallback404.titlePlaceholder')}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs text-slate-300">
+                          {t('settings.fallback404.messageLabel')}
+                        </label>
+                        <input
+                          value={fallback404Message}
+                          onChange={(e) => setFallback404Message(e.target.value)}
+                          maxLength={400}
+                          placeholder={t('settings.fallback404.messagePlaceholder')}
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <p className="text-[11px] text-slate-500">
+                    {t('settings.fallback404.dnsHint', { base: effectiveBase })}
                   </p>
                 </div>
               );

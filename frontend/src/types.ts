@@ -15,6 +15,10 @@ export interface AuthStatus {
   homepage_deck_url?: string | null;
   homepage_url?: string | null;
   login_hostname?: string | null;
+  not_found_mode?: boolean;
+  not_found_title?: string | null;
+  not_found_message?: string | null;
+  not_found_apps_url?: string | null;
 }
 
 export interface UserAccount {
@@ -151,6 +155,23 @@ export interface ProxyHost {
   updated_at: number;
 }
 
+export interface RedirectHost {
+  id: number;
+  domains: string[];
+  forward_scheme: 'https' | 'http' | '$scheme' | string;
+  forward_domain: string;
+  http_code: number;
+  preserve_path: boolean;
+  ssl_enabled: boolean;
+  force_ssl: boolean;
+  custom_nginx: string;
+  enabled: boolean;
+  ssl_email: string;
+  cert_exists: boolean;
+  created_at: number;
+  updated_at: number;
+}
+
 export interface UpdateInfo {
   current_version: string;
   current_is_prerelease?: boolean;
@@ -198,6 +219,14 @@ export interface AppSettings {
   homepage_ssl_active?: boolean;
   homepage_url?: string | null;
   homepage_proxy_warning?: string | null;
+  fallback_404_enabled?: boolean;
+  fallback_404_url?: string;
+  fallback_404_domain?: string | null;
+  fallback_404_ssl_active?: boolean;
+  fallback_404_effective_target?: string | null;
+  fallback_404_title?: string;
+  fallback_404_message?: string;
+  fallback_404_warning?: string | null;
   base_domain_migration?: BaseDomainMigrationInfo | null;
   pending_domain_migrations?: BaseDomainMigrationInfo[];
   new_admin_url?: string | null;

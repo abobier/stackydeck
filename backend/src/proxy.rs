@@ -291,6 +291,287 @@ pub struct IssueSslPayload {
     pub force_ssl: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RedirectHost {
+    pub id: i64,
+    pub domains: Vec<String>,
+    pub forward_scheme: String,
+    pub forward_domain: String,
+    pub http_code: u16,
+    pub preserve_path: bool,
+    pub ssl_enabled: bool,
+    pub force_ssl: bool,
+    pub custom_nginx: String,
+    pub enabled: bool,
+    pub ssl_email: String,
+    pub cert_exists: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Deserialize)]
+pub struct RedirectHostPayload {
+    pub domains: Vec<String>,
+    pub forward_scheme: Option<String>,
+    pub forward_domain: String,
+    pub http_code: Option<u16>,
+    pub preserve_path: Option<bool>,
+    pub force_ssl: Option<bool>,
+    pub custom_nginx: Option<String>,
+    pub enabled: Option<bool>,
+    pub ssl_email: Option<String>,
+}
+
+fn redirect_conf_path(dir: &PathBuf, id: i64) -> PathBuf {
+    dir.join(format!("redirect-{id}.conf"))
+}
+
+fn validate_redirect_payload(
+    p: &RedirectHostPayload,
+) -> Result<(Vec<String>, String, String, u16, bool), String> {
+    let mut domains = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in &p.domains {
+        let d = raw.trim().to_lowercase();
+        if d.is_empty() {
+            continue;
+        }
+        if !domain_regex().is_match(&d) {
+            return Err(format!("Invalid source domain name: '{d}'."));
+        }
+        if seen.insert(d.clone()) {
+            domains.push(d);
+        }
+    }
+    if domains.is_empty() {
+        return Err("At least one source domain name is required.".to_string());
+    }
+
+    let scheme = p
+        .forward_scheme
+        .as_deref()
+        .unwrap_or("https")
+        .trim()
+        .to_lowercase();
+    if scheme != "https" && scheme != "http" && scheme != "$scheme" {
+        return Err("Redirect scheme must be 'https', 'http', or '$scheme'.".to_string());
+    }
+
+    let preserve_path = p.preserve_path.unwrap_or(true);
+    let mut target = p.forward_domain.trim().to_string();
+    if let Some(rest) = target
+        .strip_prefix("https://")
+        .or_else(|| target.strip_prefix("http://"))
+    {
+        target = rest.to_string();
+    }
+    if preserve_path {
+        target = target.trim_end_matches('/').to_string();
+    }
+    if target.is_empty()
+        || target.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, ';' | '{' | '}' | '\'' | '"' | '\\' | '$')
+        })
+    {
+        return Err("Invalid redirect destination domain or URL path.".to_string());
+    }
+    let host_part = target.split('/').next().unwrap_or("");
+    let bare_host = match host_part.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host_part,
+    };
+    if bare_host.is_empty() || !domain_regex().is_match(bare_host) {
+        return Err(format!(
+            "Invalid destination host '{bare_host}'. Example: apps.example.com"
+        ));
+    }
+
+    let http_code = p.http_code.unwrap_or(301);
+    if !matches!(http_code, 301 | 302 | 307 | 308) {
+        return Err("HTTP redirect status code must be 301, 302, 307, or 308.".to_string());
+    }
+
+    Ok((domains, scheme, target, http_code, preserve_path))
+}
+
+pub(crate) fn find_conflicting_domain(
+    state: &AppState,
+    domains: &[String],
+    ignore_proxy_id: Option<i64>,
+    ignore_redirect_id: Option<i64>,
+) -> Option<String> {
+    if let Ok(hosts) = load_all_hosts(state) {
+        for h in hosts {
+            if Some(h.id) == ignore_proxy_id {
+                continue;
+            }
+            for d in &h.domains {
+                if domains.iter().any(|cand| cand.eq_ignore_ascii_case(d)) {
+                    return Some(d.clone());
+                }
+            }
+        }
+    }
+    if let Ok(redirects) = load_all_redirects(state) {
+        for r in redirects {
+            if Some(r.id) == ignore_redirect_id {
+                continue;
+            }
+            for d in &r.domains {
+                if domains.iter().any(|cand| cand.eq_ignore_ascii_case(d)) {
+                    return Some(d.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn render_redirect_nginx_config(host: &RedirectHost) -> String {
+    if !host.enabled {
+        return format!("# Disabled redirect host #{}\n", host.id);
+    }
+
+    let server_names = host.domains.join(" ");
+    let primary = host.domains.first().cloned().unwrap_or_default();
+    let target = if host.preserve_path {
+        format!("{}://{}$request_uri", host.forward_scheme, host.forward_domain)
+    } else {
+        format!("{}://{}", host.forward_scheme, host.forward_domain)
+    };
+    let redirect_block = format!(
+        "    location / {{\n        return {} {};\n    }}\n",
+        host.http_code, target
+    );
+    let custom = if host.custom_nginx.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n{}\n", host.custom_nginx.trim())
+    };
+
+    if host.ssl_enabled && host.cert_exists && !primary.is_empty() {
+        let http_body = if host.force_ssl {
+            "    location / {\n        return 301 https://$host$request_uri;\n    }\n".to_string()
+        } else {
+            format!("{redirect_block}{custom}")
+        };
+        format!(
+            "# Auto-generated by StackyDeck (redirect #{id})\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name {server_names};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n{http_body}}}\n\nserver {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    server_name {server_names};\n\n    ssl_certificate /etc/letsencrypt/live/{primary}/fullchain.pem;\n    ssl_certificate_key /etc/letsencrypt/live/{primary}/privkey.pem;\n    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_prefer_server_ciphers off;\n    ssl_session_cache shared:SSL:10m;\n    ssl_session_timeout 1d;\n\n{redirect_block}{custom}}}\n",
+            id = host.id,
+        )
+    } else {
+        format!(
+            "# Auto-generated by StackyDeck (redirect #{id})\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name {server_names};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n{redirect_block}{custom}}}\n",
+            id = host.id,
+        )
+    }
+}
+
+fn load_redirect_by_id(state: &AppState, id: i64) -> Result<Option<RedirectHost>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    conn.query_row(
+        "SELECT id, domains, forward_scheme, forward_domain, http_code, preserve_path, ssl_enabled, force_ssl, custom_nginx, enabled, ssl_email, created_at, updated_at
+         FROM redirect_hosts WHERE id = ?1",
+        [id],
+        |row| {
+            let domains_str: String = row.get(1)?;
+            let domains: Vec<String> = domains_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let primary = domains.first().cloned().unwrap_or_default();
+            let cert_exists = !primary.is_empty()
+                && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            Ok(RedirectHost {
+                id: row.get(0)?,
+                domains,
+                forward_scheme: row.get(2)?,
+                forward_domain: row.get(3)?,
+                http_code: row.get::<_, i64>(4)? as u16,
+                preserve_path: row.get::<_, i64>(5)? != 0,
+                ssl_enabled: row.get::<_, i64>(6)? != 0,
+                force_ssl: row.get::<_, i64>(7)? != 0,
+                custom_nginx: row.get(8)?,
+                enabled: row.get::<_, i64>(9)? != 0,
+                ssl_email: row.get(10)?,
+                cert_exists,
+                created_at: row.get(11)?,
+                updated_at: row.get(12)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn load_all_redirects(state: &AppState) -> Result<Vec<RedirectHost>, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, domains, forward_scheme, forward_domain, http_code, preserve_path, ssl_enabled, force_ssl, custom_nginx, enabled, ssl_email, created_at, updated_at
+             FROM redirect_hosts ORDER BY id ASC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let domains_str: String = row.get(1)?;
+            let domains: Vec<String> = domains_str
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
+            let primary = domains.first().cloned().unwrap_or_default();
+            let cert_exists = !primary.is_empty()
+                && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            Ok(RedirectHost {
+                id: row.get(0)?,
+                domains,
+                forward_scheme: row.get(2)?,
+                forward_domain: row.get(3)?,
+                http_code: row.get::<_, i64>(4)? as u16,
+                preserve_path: row.get::<_, i64>(5)? != 0,
+                ssl_enabled: row.get::<_, i64>(6)? != 0,
+                force_ssl: row.get::<_, i64>(7)? != 0,
+                custom_nginx: row.get(8)?,
+                enabled: row.get::<_, i64>(9)? != 0,
+                ssl_email: row.get(10)?,
+                cert_exists,
+                created_at: row.get(11)?,
+                updated_at: row.get(12)?,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    Ok(rows.filter_map(Result::ok).collect())
+}
+
+async fn write_and_apply_redirect(state: &AppState, host: &RedirectHost) -> Result<String, String> {
+    let path = redirect_conf_path(&state.config.nginx_conf_dir, host.id);
+    let previous = fs::read_to_string(&path).ok();
+    let rendered = render_redirect_nginx_config(host);
+
+    fs::write(&path, &rendered).map_err(|e| format!("Failed to write Nginx redirect config: {e}"))?;
+
+    match test_and_reload_nginx(state).await {
+        Ok(out) => Ok(out),
+        Err(err) => {
+            match previous {
+                Some(old) => {
+                    let _ = fs::write(&path, old);
+                }
+                None => {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            Err(err)
+        }
+    }
+}
+
 fn domain_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -338,14 +619,7 @@ pub fn is_stackydeck_proxy_host(forward_host: &str, forward_port: u16) -> bool {
 
 pub fn domain_exists(state: &AppState, domain: &str) -> bool {
     let needle = domain.trim().to_lowercase();
-    load_all_hosts(state)
-        .ok()
-        .map(|hosts| {
-            hosts
-                .into_iter()
-                .any(|h| h.domains.iter().any(|d| d.eq_ignore_ascii_case(&needle)))
-        })
-        .unwrap_or(false)
+    find_conflicting_domain(state, &[needle], None, None).is_some()
 }
 
 fn validate_payload(p: &ProxyHostPayload) -> Result<Vec<String>, String> {
@@ -590,15 +864,21 @@ async fn write_and_apply_host(state: &AppState, host: &ProxyHost) -> Result<Stri
     }
 }
 
-/// Regenerates all proxy host files on startup to guarantee disk matches SQLite.
+/// Regenerates all proxy and redirect host files on startup to guarantee disk matches SQLite.
 pub async fn sync_all_configs(state: &AppState) {
     if let Ok(hosts) = load_all_hosts(state) {
         for h in &hosts {
             let path = conf_path(&state.config.nginx_conf_dir, h.id);
             let _ = fs::write(&path, render_nginx_config(h));
         }
-        let _ = test_and_reload_nginx(state).await;
     }
+    if let Ok(redirects) = load_all_redirects(state) {
+        for r in &redirects {
+            let path = redirect_conf_path(&state.config.nginx_conf_dir, r.id);
+            let _ = fs::write(&path, render_redirect_nginx_config(r));
+        }
+    }
+    let _ = test_and_reload_nginx(state).await;
 }
 
 /// Automatically registers the StackyDeck admin domain (e.g. `deck.example.be`) as a Nginx Proxy Host
@@ -1466,6 +1746,150 @@ pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
     Ok(())
 }
 
+fn fallback_404_conf_path(dir: &std::path::Path) -> PathBuf {
+    dir.join("fallback-404.conf")
+}
+
+pub fn fallback_404_ssl_active(state: &AppState) -> bool {
+    if !crate::settings::effective_fallback_404_enabled(state) {
+        return false;
+    }
+    let Some(dom) = crate::settings::effective_fallback_404_domain(state) else {
+        return false;
+    };
+    cert_path(&state.config.letsencrypt_dir, &dom).exists()
+}
+
+/// Renders the Nginx configuration for unknown subdomain redirection (`*.<base_domain>`).
+/// Note: NEVER emits `default_server` because `/etc/nginx/nginx.conf` already declares it.
+pub fn render_fallback_404_nginx_config(
+    base_domain: &str,
+    custom_url: Option<&str>,
+    cert_exists: bool,
+) -> String {
+    let base = base_domain.trim().to_lowercase();
+    let custom = custom_url.map(str::trim).filter(|s| !s.is_empty());
+    let domain_404 = format!("404.{base}");
+    let target_url = match custom {
+        Some(u) => u.to_string(),
+        None => {
+            if cert_exists {
+                format!("https://{domain_404}")
+            } else {
+                format!("http://{domain_404}")
+            }
+        }
+    };
+
+    let mut out = format!(
+        "# Auto-generated by StackyDeck (404 fallback for unknown subdomains)\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name *.{base};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n    location / {{\n        return 302 {target_url};\n    }}\n}}\n"
+    );
+
+    if custom.is_none() {
+        let proxy_location = "    location / {\n        set $upstream http://stackydeck:3001;\n        proxy_pass $upstream;\n        proxy_http_version 1.1;\n        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n    }\n";
+        if cert_exists {
+            out.push_str(&format!(
+                "\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name {domain_404};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n    location / {{\n        return 301 https://$host$request_uri;\n    }}\n}}\n\nserver {{\n    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;\n    server_name {domain_404};\n\n    ssl_certificate /etc/letsencrypt/live/{domain_404}/fullchain.pem;\n    ssl_certificate_key /etc/letsencrypt/live/{domain_404}/privkey.pem;\n    ssl_protocols TLSv1.2 TLSv1.3;\n    ssl_prefer_server_ciphers off;\n    ssl_session_cache shared:SSL:10m;\n    ssl_session_timeout 1d;\n\n    resolver 127.0.0.11 valid=30s ipv6=off;\n\n{proxy_location}}}\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "\nserver {{\n    listen 80;\n    listen [::]:80;\n    server_name {domain_404};\n\n    location /.well-known/acme-challenge/ {{\n        root /var/www/certbot;\n    }}\n\n    resolver 127.0.0.11 valid=30s ipv6=off;\n\n{proxy_location}}}\n"
+            ));
+        }
+    }
+
+    out
+}
+
+fn spawn_background_fallback_404_certbot(state: AppState, domain: String, email: String) {
+    if domain.is_empty() || !email_regex().is_match(&email) || state.docker.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        let _guard = certbot_lock().lock().await;
+        let Some(docker) = state.docker.as_ref() else {
+            return;
+        };
+        tracing::info!("Automatically provisioning Let's Encrypt SSL certificate for 404 fallback ({domain})...");
+        let cmd = vec![
+            "certbot".to_string(),
+            "certonly".to_string(),
+            "--webroot".to_string(),
+            "-w".to_string(),
+            "/var/www/certbot".to_string(),
+            "--email".to_string(),
+            email,
+            "--agree-tos".to_string(),
+            "--non-interactive".to_string(),
+            "--keep-until-expiring".to_string(),
+            "--expand".to_string(),
+            "-d".to_string(),
+            domain.clone(),
+        ];
+        match exec_in_container(docker, &state.config.certbot_container, cmd).await {
+            Ok((0, _)) => {
+                if cert_path(&state.config.letsencrypt_dir, &domain).exists() {
+                    let _ = sync_fallback_404_config(&state).await;
+                    tracing::info!("SSL certificate enabled for 404 fallback ({domain})");
+                }
+            }
+            Ok((_, out)) => {
+                tracing::warn!("Automatic Certbot issuance failed for 404 fallback ({domain}): {out}");
+            }
+            Err(e) => {
+                tracing::warn!("Certbot exec error for 404 fallback ({domain}): {e}");
+            }
+        }
+    });
+}
+
+/// Synchronizes `/etc/nginx/conf.d/fallback-404.conf` for unknown subdomain redirection
+/// and removes it cleanly when disabled or when no base domain is configured.
+pub async fn sync_fallback_404_config(state: &AppState) -> Result<(), String> {
+    let path = fallback_404_conf_path(&state.config.nginx_conf_dir);
+    let enabled = crate::settings::effective_fallback_404_enabled(state);
+    let base_opt = crate::settings::effective_base_domain(state);
+
+    if !enabled || base_opt.is_none() {
+        if path.exists() {
+            let _ = fs::remove_file(&path);
+            let _ = test_and_reload_nginx(state).await;
+        }
+        return Ok(());
+    }
+
+    let base = base_opt.unwrap();
+    let custom_url = crate::settings::effective_fallback_404_url(state);
+    let domain_404 = format!("404.{base}");
+    let cert_exists = custom_url.is_none() && cert_path(&state.config.letsencrypt_dir, &domain_404).exists();
+
+    let rendered = render_fallback_404_nginx_config(&base, custom_url.as_deref(), cert_exists);
+    let previous = fs::read_to_string(&path).ok();
+    fs::write(&path, &rendered)
+        .map_err(|e| format!("Failed to write fallback 404 Nginx config: {e}"))?;
+
+    if let Err(err) = test_and_reload_nginx(state).await {
+        match previous {
+            Some(old) => {
+                let _ = fs::write(&path, old);
+            }
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        return Err(err);
+    }
+
+    if custom_url.is_none() && !cert_exists {
+        let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
+        if email_regex().is_match(&email) && state.docker.is_some() {
+            spawn_background_fallback_404_certbot(state.clone(), domain_404, email);
+        }
+    }
+
+    Ok(())
+}
+
 pub async fn list_hosts(State(state): State<AppState>) -> Response {
     match load_all_hosts(&state) {
         Ok(hosts) => Json(hosts).into_response(),
@@ -1819,6 +2243,337 @@ pub async fn issue_ssl(
     .into_response()
 }
 
+pub async fn list_redirects(State(state): State<AppState>) -> Response {
+    match load_all_redirects(&state) {
+        Ok(list) => Json(list).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": e })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn create_redirect(
+    State(state): State<AppState>,
+    Json(payload): Json<RedirectHostPayload>,
+) -> Response {
+    let (domains, forward_scheme, forward_domain, http_code, preserve_path) =
+        match validate_redirect_payload(&payload) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        };
+
+    if let Some(dup) = find_conflicting_domain(&state, &domains, None, None) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Domain '{dup}' is already used by another proxy or redirect host.")
+            })),
+        )
+            .into_response();
+    }
+
+    let now = Utc::now().timestamp();
+    let force_ssl = payload.force_ssl.unwrap_or(true);
+    let custom_nginx = payload.custom_nginx.unwrap_or_default();
+    let enabled = payload.enabled.unwrap_or(true);
+    let ssl_email = payload.ssl_email.unwrap_or_default().trim().to_string();
+
+    let id: i64 = match state.db.lock().map_err(|e| e.to_string()).and_then(|conn| {
+        conn.execute(
+            "INSERT INTO redirect_hosts (domains, forward_scheme, forward_domain, http_code, preserve_path, ssl_enabled, force_ssl, custom_nginx, enabled, ssl_email, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?8, ?9, ?10, ?10)",
+            rusqlite::params![
+                domains.join(","),
+                forward_scheme,
+                forward_domain,
+                http_code as i64,
+                if preserve_path { 1 } else { 0 },
+                if force_ssl { 1 } else { 0 },
+                custom_nginx,
+                if enabled { 1 } else { 0 },
+                ssl_email,
+                now
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(conn.last_insert_rowid())
+    }) {
+        Ok(v) => v,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    };
+
+    let Ok(Some(redirect)) = load_redirect_by_id(&state, id) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": "Failed to reload created redirect host." })),
+        )
+            .into_response();
+    };
+
+    if let Err(err) = write_and_apply_redirect(&state, &redirect).await {
+        if let Ok(conn) = state.db.lock() {
+            let _ = conn.execute("DELETE FROM redirect_hosts WHERE id = ?1", [id]);
+        }
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    (StatusCode::CREATED, Json(redirect)).into_response()
+}
+
+pub async fn update_redirect(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<RedirectHostPayload>,
+) -> Response {
+    let (domains, forward_scheme, forward_domain, http_code, preserve_path) =
+        match validate_redirect_payload(&payload) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        };
+
+    let Ok(Some(existing)) = load_redirect_by_id(&state, id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Redirect host not found." })),
+        )
+            .into_response();
+    };
+
+    if let Some(dup) = find_conflicting_domain(&state, &domains, None, Some(id)) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Domain '{dup}' is already used by another proxy or redirect host.")
+            })),
+        )
+            .into_response();
+    }
+
+    let now = Utc::now().timestamp();
+    let cert_exists = !domains.is_empty()
+        && cert_path(&state.config.letsencrypt_dir, &domains[0]).exists();
+    let updated = RedirectHost {
+        id,
+        domains: domains.clone(),
+        forward_scheme,
+        forward_domain,
+        http_code,
+        preserve_path,
+        ssl_enabled: existing.ssl_enabled && cert_exists,
+        force_ssl: payload.force_ssl.unwrap_or(existing.force_ssl),
+        custom_nginx: payload
+            .custom_nginx
+            .unwrap_or_else(|| existing.custom_nginx.clone()),
+        enabled: payload.enabled.unwrap_or(existing.enabled),
+        ssl_email: payload
+            .ssl_email
+            .unwrap_or_else(|| existing.ssl_email.clone())
+            .trim()
+            .to_string(),
+        cert_exists,
+        created_at: existing.created_at,
+        updated_at: now,
+    };
+
+    if let Err(err) = write_and_apply_redirect(&state, &updated).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    if let Ok(conn) = state.db.lock() {
+        let _ = conn.execute(
+            "UPDATE redirect_hosts
+             SET domains = ?1, forward_scheme = ?2, forward_domain = ?3, http_code = ?4, preserve_path = ?5,
+                 ssl_enabled = ?6, force_ssl = ?7, custom_nginx = ?8, enabled = ?9, ssl_email = ?10, updated_at = ?11
+             WHERE id = ?12",
+            rusqlite::params![
+                updated.domains.join(","),
+                updated.forward_scheme,
+                updated.forward_domain,
+                updated.http_code as i64,
+                if updated.preserve_path { 1 } else { 0 },
+                if updated.ssl_enabled { 1 } else { 0 },
+                if updated.force_ssl { 1 } else { 0 },
+                updated.custom_nginx,
+                if updated.enabled { 1 } else { 0 },
+                updated.ssl_email,
+                now,
+                id
+            ],
+        );
+    }
+
+    Json(updated).into_response()
+}
+
+pub async fn delete_redirect(State(state): State<AppState>, Path(id): Path<i64>) -> Response {
+    let Ok(Some(_)) = load_redirect_by_id(&state, id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Redirect host not found." })),
+        )
+            .into_response();
+    };
+
+    let path = redirect_conf_path(&state.config.nginx_conf_dir, id);
+    let _ = fs::remove_file(&path);
+    if let Ok(conn) = state.db.lock() {
+        let _ = conn.execute("DELETE FROM redirect_hosts WHERE id = ?1", [id]);
+    }
+    let _ = test_and_reload_nginx(&state).await;
+
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+pub async fn issue_redirect_ssl(
+    State(state): State<AppState>,
+    Path(id): Path<i64>,
+    Json(payload): Json<IssueSslPayload>,
+) -> Response {
+    let email = payload.email.trim().to_string();
+    if !email_regex().is_match(&email) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Invalid email address for Let's Encrypt." })),
+        )
+            .into_response();
+    }
+
+    let Ok(Some(mut redirect)) = load_redirect_by_id(&state, id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Redirect host not found." })),
+        )
+            .into_response();
+    };
+
+    let Some(docker) = state.docker.as_ref() else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": "Docker unavailable." })),
+        )
+            .into_response();
+    };
+
+    // 1. Ensure HTTP block with ACME challenge location is active in Nginx first
+    redirect.enabled = true;
+    if !redirect.cert_exists {
+        redirect.ssl_enabled = false;
+    }
+    if let Err(err) = write_and_apply_redirect(&state, &redirect).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    // 2. Run certbot certonly inside certbot container (serialized via certbot_lock)
+    let _certbot_guard = certbot_lock().lock().await;
+    let mut cmd = vec![
+        "certbot".to_string(),
+        "certonly".to_string(),
+        "--webroot".to_string(),
+        "-w".to_string(),
+        "/var/www/certbot".to_string(),
+        "--email".to_string(),
+        email.clone(),
+        "--agree-tos".to_string(),
+        "--non-interactive".to_string(),
+        "--keep-until-expiring".to_string(),
+        "--expand".to_string(),
+    ];
+    for d in &redirect.domains {
+        cmd.push("-d".to_string());
+        cmd.push(d.clone());
+    }
+
+    let (exit_code, certbot_out) =
+        match exec_in_container(docker, &state.config.certbot_container, cmd).await {
+            Ok(res) => res,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        };
+
+    if exit_code != 0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Certbot failed (make sure DNS points to your VPS and port 80 is open):\n{certbot_out}")
+            })),
+        )
+            .into_response();
+    }
+
+    // 3. Enable SSL in DB and regenerate Nginx config
+    let primary = redirect.domains.first().cloned().unwrap_or_default();
+    redirect.cert_exists = cert_path(&state.config.letsencrypt_dir, &primary).exists();
+    redirect.ssl_enabled = redirect.cert_exists;
+    redirect.force_ssl = payload.force_ssl.unwrap_or(true);
+    redirect.ssl_email = email.clone();
+    redirect.updated_at = Utc::now().timestamp();
+
+    if let Err(err) = write_and_apply_redirect(&state, &redirect).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response();
+    }
+
+    if let Ok(conn) = state.db.lock() {
+        let _ = conn.execute(
+            "UPDATE redirect_hosts SET ssl_enabled = ?1, force_ssl = ?2, ssl_email = ?3, enabled = 1, updated_at = ?4 WHERE id = ?5",
+            rusqlite::params![
+                if redirect.ssl_enabled { 1 } else { 0 },
+                if redirect.force_ssl { 1 } else { 0 },
+                redirect.ssl_email,
+                redirect.updated_at,
+                id
+            ],
+        );
+    }
+
+    Json(serde_json::json!({
+        "ok": true,
+        "redirect": redirect,
+        "output": certbot_out
+    }))
+    .into_response()
+}
+
 pub async fn reload_nginx(State(state): State<AppState>) -> Response {
     match test_and_reload_nginx(&state).await {
         Ok(out) => Json(serde_json::json!({ "ok": true, "output": out })).into_response(),
@@ -1971,5 +2726,120 @@ mod tests {
             rewrite_host_domains(&["app.other.org".to_string()], "old.be", "new.be"),
             None
         );
+    }
+
+    #[test]
+    fn renders_redirect_nginx_configs_and_validates_payload() {
+        let ok = validate_redirect_payload(&RedirectHostPayload {
+            domains: vec!["abobier.be".into(), "WWW.ABOBIER.BE".into(), "abobier.be".into()],
+            forward_scheme: Some("https".into()),
+            forward_domain: "https://apps.abobier.be/".into(),
+            http_code: Some(301),
+            preserve_path: Some(true),
+            force_ssl: Some(true),
+            custom_nginx: None,
+            enabled: Some(true),
+            ssl_email: None,
+        })
+        .expect("valid redirect payload");
+        assert_eq!(ok.0, vec!["abobier.be", "www.abobier.be"]);
+        assert_eq!(ok.1, "https");
+        assert_eq!(ok.2, "apps.abobier.be");
+        assert_eq!(ok.3, 301);
+        assert!(ok.4);
+
+        // Reject invalid status code and Nginx injection attempts
+        assert!(validate_redirect_payload(&RedirectHostPayload {
+            domains: vec!["a.example.be".into()],
+            forward_scheme: Some("https".into()),
+            forward_domain: "b.example.be".into(),
+            http_code: Some(200),
+            preserve_path: Some(true),
+            force_ssl: None,
+            custom_nginx: None,
+            enabled: None,
+            ssl_email: None,
+        })
+        .is_err());
+
+        for bad_target in ["b.example.be; evil", "b.example.be/$var", "b.example.be path"] {
+            assert!(
+                validate_redirect_payload(&RedirectHostPayload {
+                    domains: vec!["a.example.be".into()],
+                    forward_scheme: Some("https".into()),
+                    forward_domain: bad_target.into(),
+                    http_code: Some(301),
+                    preserve_path: Some(true),
+                    force_ssl: None,
+                    custom_nginx: None,
+                    enabled: None,
+                    ssl_email: None,
+                })
+                .is_err(),
+                "expected rejection for {bad_target}"
+            );
+        }
+
+        let http_host = RedirectHost {
+            id: 7,
+            domains: vec!["abobier.be".into(), "www.abobier.be".into()],
+            forward_scheme: "https".into(),
+            forward_domain: "apps.abobier.be".into(),
+            http_code: 301,
+            preserve_path: true,
+            ssl_enabled: false,
+            force_ssl: true,
+            custom_nginx: "".into(),
+            enabled: true,
+            ssl_email: "".into(),
+            cert_exists: false,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let conf_http = render_redirect_nginx_config(&http_host);
+        assert!(conf_http.contains("server_name abobier.be www.abobier.be;"));
+        assert!(conf_http.contains("return 301 https://apps.abobier.be$request_uri;"));
+        assert!(conf_http.contains("location /.well-known/acme-challenge/"));
+
+        let https_host = RedirectHost {
+            ssl_enabled: true,
+            cert_exists: true,
+            preserve_path: false,
+            http_code: 302,
+            forward_domain: "apps.abobier.be/welcome".into(),
+            ..http_host
+        };
+        let conf_https = render_redirect_nginx_config(&https_host);
+        assert!(conf_https.contains("listen 443 ssl;"));
+        assert!(conf_https.contains("return 301 https://$host$request_uri;"));
+        assert!(conf_https.contains("return 302 https://apps.abobier.be/welcome;"));
+    }
+
+    #[test]
+    fn renders_fallback_404_nginx_config_for_builtin_and_custom_url() {
+        let builtin_http = render_fallback_404_nginx_config("abobier.be", None, false);
+        assert!(builtin_http.contains("server_name *.abobier.be;"));
+        assert!(builtin_http.contains("return 302 http://404.abobier.be;"));
+        assert!(builtin_http.contains("server_name 404.abobier.be;"));
+        assert!(builtin_http.contains("set $upstream http://stackydeck:3001;"));
+        assert!(builtin_http.contains("location /.well-known/acme-challenge/"));
+        assert!(!builtin_http.contains("default_server"));
+
+        let builtin_https = render_fallback_404_nginx_config("abobier.be", None, true);
+        assert!(builtin_https.contains("server_name *.abobier.be;"));
+        assert!(builtin_https.contains("return 302 https://404.abobier.be;"));
+        assert!(builtin_https.contains("listen 443 ssl;"));
+        assert!(builtin_https.contains("/etc/letsencrypt/live/404.abobier.be/fullchain.pem"));
+        assert!(!builtin_https.contains("default_server"));
+
+        let custom = render_fallback_404_nginx_config(
+            "abobier.be",
+            Some("https://apps.abobier.be"),
+            false,
+        );
+        assert!(custom.contains("server_name *.abobier.be;"));
+        assert!(custom.contains("return 302 https://apps.abobier.be;"));
+        assert!(!custom.contains("server_name 404.abobier.be;"));
+        assert!(!custom.contains("default_server"));
     }
 }

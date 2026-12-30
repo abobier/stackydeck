@@ -286,6 +286,73 @@ pub fn write_homepage_proxy_host_id(state: &AppState, id: Option<i64>) -> Result
     }
 }
 
+pub fn effective_fallback_404_enabled(state: &AppState) -> bool {
+    matches!(
+        read_setting(&state.db, "fallback_404_enabled").as_deref(),
+        Some("true" | "1" | "yes")
+    )
+}
+
+pub fn effective_fallback_404_url(state: &AppState) -> Option<String> {
+    read_setting(&state.db, "fallback_404_url")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+pub fn effective_fallback_404_domain(state: &AppState) -> Option<String> {
+    if effective_fallback_404_url(state).is_some() {
+        return None;
+    }
+    effective_base_domain(state).map(|b| format!("404.{b}"))
+}
+
+pub fn effective_fallback_404_title(state: &AppState) -> Option<String> {
+    read_setting(&state.db, "fallback_404_title")
+}
+
+pub fn effective_fallback_404_message(state: &AppState) -> Option<String> {
+    read_setting_raw(&state.db, "fallback_404_message")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn validate_fallback_404_url(raw: &str) -> Result<(), String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(());
+    }
+    if t.len() > 512
+        || t.chars().any(|c| {
+            c.is_whitespace()
+                || c.is_control()
+                || matches!(c, ';' | '{' | '}' | '\'' | '"' | '\\' | '$')
+        })
+    {
+        return Err(
+            "Invalid 404 redirect URL (must be at most 512 characters without spaces or special characters)."
+                .to_string(),
+        );
+    }
+    let rest = t
+        .strip_prefix("https://")
+        .or_else(|| t.strip_prefix("http://"))
+        .ok_or_else(|| "404 redirect URL must start with http:// or https://.".to_string())?;
+    let host_part = rest
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    let bare_host = match host_part.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => host_part,
+    };
+    if bare_host.is_empty() || !domain_regex().is_match(bare_host) {
+        return Err(format!(
+            "Invalid host '{bare_host}' in 404 redirect URL (example: https://apps.example.com)."
+        ));
+    }
+    Ok(())
+}
+
 pub const DEFAULT_STACK_LOGS_REFRESH_SECS: i64 = 10;
 
 pub fn effective_stack_logs_refresh_secs(state: &AppState) -> i64 {
@@ -500,6 +567,14 @@ pub struct SettingsResponse {
     pub homepage_ssl_active: bool,
     pub homepage_url: Option<String>,
     pub homepage_proxy_warning: Option<String>,
+    pub fallback_404_enabled: bool,
+    pub fallback_404_url: String,
+    pub fallback_404_domain: Option<String>,
+    pub fallback_404_ssl_active: bool,
+    pub fallback_404_effective_target: Option<String>,
+    pub fallback_404_title: String,
+    pub fallback_404_message: String,
+    pub fallback_404_warning: Option<String>,
     pub base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
     pub pending_domain_migrations: Vec<crate::proxy::BaseDomainMigrationInfo>,
     pub new_admin_url: Option<String>,
@@ -527,6 +602,10 @@ pub struct UpdateSettingsPayload {
     pub homepage_enabled: Option<bool>,
     pub homepage_domain: Option<String>,
     pub homepage_require_auth: Option<bool>,
+    pub fallback_404_enabled: Option<bool>,
+    pub fallback_404_url: Option<String>,
+    pub fallback_404_title: Option<String>,
+    pub fallback_404_message: Option<String>,
     pub storage_mode: Option<String>,
     pub stacks_dir: Option<String>,
     pub configs_dir: Option<String>,
@@ -537,6 +616,7 @@ pub struct UpdateSettingsPayload {
 fn build_response(
     state: &AppState,
     homepage_proxy_warning: Option<String>,
+    fallback_404_warning: Option<String>,
     base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
     new_admin_url: Option<String>,
 ) -> SettingsResponse {
@@ -553,6 +633,24 @@ fn build_response(
         effective_homepage_domain.as_ref().map(|dom| {
             let scheme = if homepage_ssl_active { "https" } else { "http" };
             format!("{scheme}://{dom}")
+        })
+    } else {
+        None
+    };
+    let fallback_404_enabled = effective_fallback_404_enabled(state);
+    let fallback_404_url_opt = effective_fallback_404_url(state);
+    let fallback_404_domain = effective_fallback_404_domain(state);
+    let fallback_404_ssl_active = crate::proxy::fallback_404_ssl_active(state);
+    let fallback_404_effective_target = if fallback_404_enabled {
+        fallback_404_url_opt.clone().or_else(|| {
+            fallback_404_domain.as_ref().map(|dom| {
+                let scheme = if fallback_404_ssl_active {
+                    "https"
+                } else {
+                    "http"
+                };
+                format!("{scheme}://{dom}")
+            })
         })
     } else {
         None
@@ -576,6 +674,14 @@ fn build_response(
         homepage_ssl_active,
         homepage_url,
         homepage_proxy_warning,
+        fallback_404_enabled,
+        fallback_404_url: fallback_404_url_opt.unwrap_or_default(),
+        fallback_404_domain,
+        fallback_404_ssl_active,
+        fallback_404_effective_target,
+        fallback_404_title: effective_fallback_404_title(state).unwrap_or_default(),
+        fallback_404_message: effective_fallback_404_message(state).unwrap_or_default(),
+        fallback_404_warning,
         base_domain_migration,
         pending_domain_migrations: crate::proxy::detect_pending_base_domain_migrations(state),
         new_admin_url,
@@ -612,6 +718,30 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
         if !t.is_empty() && !domain_regex().is_match(t) && !subdomain_label_regex().is_match(t) {
             return Err(
                 "Invalid homepage domain or subdomain (e.g. apps.example.com or apps)."
+                    .to_string(),
+            );
+        }
+    }
+    if let Some(url) = p.fallback_404_url.as_deref() {
+        validate_fallback_404_url(url)?;
+    }
+    if let Some(title) = p.fallback_404_title.as_deref() {
+        let t = title.trim();
+        if t.chars().count() > 120 || t.chars().any(|c| c.is_control()) {
+            return Err(
+                "404 page title must be at most 120 characters without control characters."
+                    .to_string(),
+            );
+        }
+    }
+    if let Some(msg) = p.fallback_404_message.as_deref() {
+        let t = msg.trim();
+        if t.chars().count() > 400
+            || t.chars()
+                .any(|c| c == '\0' || (c.is_control() && c != '\n' && c != '\r'))
+        {
+            return Err(
+                "404 page message must be at most 400 characters without control characters."
                     .to_string(),
             );
         }
@@ -657,7 +787,7 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Response {
-    Json(build_response(&state, None, None, None)).into_response()
+    Json(build_response(&state, None, None, None, None)).into_response()
 }
 
 pub async fn update_settings(
@@ -731,6 +861,70 @@ pub async fn update_settings(
                 })),
             )
                 .into_response();
+        }
+    }
+
+    // Validate prospective 404 fallback configuration before mutating settings
+    let next_fallback_404_enabled = payload
+        .fallback_404_enabled
+        .unwrap_or_else(|| effective_fallback_404_enabled(&state));
+    let next_fallback_404_url = match payload.fallback_404_url.as_deref() {
+        Some(raw) => {
+            let t = raw.trim().to_string();
+            if t.is_empty() { None } else { Some(t) }
+        }
+        None => effective_fallback_404_url(&state),
+    };
+    if next_fallback_404_enabled {
+        let Some(ref base) = next_base_domain else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "Configure a base domain before enabling unknown subdomain 404 redirection."
+                })),
+            )
+                .into_response();
+        };
+        if next_fallback_404_url.is_none() {
+            let dom_404 = format!("404.{base}");
+            if crate::proxy::effective_admin_domain(&state)
+                .as_deref()
+                .map(|a| a.eq_ignore_ascii_case(&dom_404))
+                .unwrap_or(false)
+            {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!("Built-in 404 domain '{dom_404}' conflicts with the StackyDeck admin domain.")
+                    })),
+                )
+                    .into_response();
+            }
+            if next_homepage_enabled
+                && next_homepage_domain
+                    .as_deref()
+                    .map(|h| h.eq_ignore_ascii_case(&dom_404))
+                    .unwrap_or(false)
+            {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!("Built-in 404 domain '{dom_404}' conflicts with the standalone homepage domain.")
+                    })),
+                )
+                    .into_response();
+            }
+            if crate::proxy::find_conflicting_domain(&state, &[dom_404.clone()], None, None)
+                .is_some()
+            {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!("Built-in 404 domain '{dom_404}' is already used by another proxy or redirect host.")
+                    })),
+                )
+                    .into_response();
+            }
         }
     }
 
@@ -839,6 +1033,47 @@ pub async fn update_settings(
     if let Some(require_auth) = payload.homepage_require_auth {
         let val = if require_auth { "true" } else { "false" };
         if let Err(e) = write_setting(&state.db, "homepage_require_auth", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(enabled) = payload.fallback_404_enabled {
+        let val = if enabled { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "fallback_404_enabled", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(url) = payload.fallback_404_url.as_deref() {
+        if let Err(e) = write_setting(&state.db, "fallback_404_url", url) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(title) = payload.fallback_404_title.as_deref() {
+        if let Err(e) = write_setting(&state.db, "fallback_404_title", title) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(msg) = payload.fallback_404_message.as_deref() {
+        if let Err(e) = write_setting_raw(&state.db, "fallback_404_message", msg.trim()) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e })),
@@ -976,6 +1211,16 @@ pub async fn update_settings(
         None
     };
 
+    let fallback_404_warning = if payload.fallback_404_enabled.is_some()
+        || payload.fallback_404_url.is_some()
+        || payload.base_domain.is_some()
+        || payload.ssl_email.is_some()
+    {
+        crate::proxy::sync_fallback_404_config(&state).await.err()
+    } else {
+        None
+    };
+
     let base_domain_migration = if let Some((old_b, new_b)) = base_changed_pair {
         if effective_homepage_enabled(&state) || prev_homepage_enabled {
             if let (Some(old_hp), Some(new_hp)) =
@@ -1018,6 +1263,7 @@ pub async fn update_settings(
     Json(build_response(
         &state,
         homepage_proxy_warning,
+        fallback_404_warning,
         base_domain_migration,
         new_admin_url,
     ))
@@ -1043,6 +1289,10 @@ mod tests {
             homepage_enabled: Some(true),
             homepage_domain: Some("apps.example.be".to_string()),
             homepage_require_auth: Some(false),
+            fallback_404_enabled: Some(true),
+            fallback_404_url: Some("https://example.org/404".to_string()),
+            fallback_404_title: Some("Not found".to_string()),
+            fallback_404_message: Some("This subdomain does not exist.".to_string()),
             storage_mode: Some("separate".to_string()),
             stacks_dir: Some("/opt/stacks".to_string()),
             configs_dir: Some("/opt/configs".to_string()),
@@ -1062,6 +1312,10 @@ mod tests {
             homepage_enabled: Some(false),
             homepage_domain: Some("".to_string()),
             homepage_require_auth: Some(true),
+            fallback_404_enabled: Some(false),
+            fallback_404_url: Some("".to_string()),
+            fallback_404_title: Some("".to_string()),
+            fallback_404_message: Some("".to_string()),
             storage_mode: Some("unified".to_string()),
             stacks_dir: Some("".to_string()),
             configs_dir: Some("".to_string()),
@@ -1069,6 +1323,28 @@ mod tests {
             global_env: Some("".to_string()),
         })
         .is_ok());
+
+        assert!(validate_settings_payload(&UpdateSettingsPayload {
+            fallback_404_url: Some("https://example.org/404".to_string()),
+            ..Default::default()
+        })
+        .is_ok());
+
+        for bad_url in [
+            "https://example.org;evil",
+            "ftp://example.org",
+            "not-a-url",
+            "https://bad host/404",
+        ] {
+            assert!(
+                validate_settings_payload(&UpdateSettingsPayload {
+                    fallback_404_url: Some(bad_url.to_string()),
+                    ..Default::default()
+                })
+                .is_err(),
+                "expected rejection for {bad_url}"
+            );
+        }
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
             homepage_domain: Some("portal".to_string()),

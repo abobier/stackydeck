@@ -645,6 +645,42 @@ export const es: Record<TranslationKey, string> = {
   'proxy.tooltip.reload': 'Probar sintaxis de Nginx y recargar configuración',
   'proxy.tooltip.renew': "Intentar renovar todos los certificados SSL de Let's Encrypt",
   'proxy.tooltip.newHost': 'Añadir un nuevo host proxy inverso Nginx',
+
+  // Redirection Hosts tab
+  'proxy.tabs.hosts': 'Hosts Proxy',
+  'proxy.tabs.redirects': 'Redirecciones',
+  'proxy.tabs.tooltip.hosts': 'Gestionar hosts proxy inverso Nginx',
+  'proxy.tabs.tooltip.redirects': 'Gestionar redirecciones de dominios HTTP/HTTPS',
+  'proxy.redirects.newBtn': 'Nueva redirección',
+  'proxy.redirects.tooltip.newBtn': 'Añadir una nueva redirección de dominio HTTP/HTTPS',
+  'proxy.redirects.empty': 'Aún no hay redirecciones configuradas.',
+  'proxy.redirects.colDestination': 'Destino',
+  'proxy.redirects.preservePathBadge': 'Conservar ruta',
+  'proxy.redirects.created': 'Redirección creada y Nginx recargado.',
+  'proxy.redirects.updated': 'Redirección actualizada y Nginx recargado.',
+  'proxy.redirects.deleted': 'Redirección eliminada y Nginx recargado.',
+  'proxy.redirects.confirmDelete': '¿Eliminar la redirección para "{domains}"?',
+  'proxy.redirects.tooltip.ssl': 'Emitir o renovar certificado SSL Let’s Encrypt para esta redirección',
+  'proxy.redirects.tooltip.edit': 'Editar esta redirección',
+  'proxy.redirects.tooltip.delete': 'Eliminar esta redirección',
+  'proxy.redirects.modal.createTitle': 'Nueva redirección',
+  'proxy.redirects.modal.editTitle': 'Editar redirección',
+  'proxy.redirects.modal.domainsLabel': 'Dominios de origen (separados por comas)',
+  'proxy.redirects.modal.domainsPlaceholder': 'ejemplo.com, www.ejemplo.com',
+  'proxy.redirects.modal.schemeLabel': 'Esquema de destino',
+  'proxy.redirects.modal.schemeAuto': 'Auto ($scheme)',
+  'proxy.redirects.modal.targetLabel': 'Dominio o ruta de destino',
+  'proxy.redirects.modal.targetPlaceholder': 'apps.ejemplo.com',
+  'proxy.redirects.modal.codeLabel': 'Código HTTP',
+  'proxy.redirects.modal.code301': '301 — Permanente',
+  'proxy.redirects.modal.code302': '302 — Temporal',
+  'proxy.redirects.modal.code307': '307 — Temporal (estricta)',
+  'proxy.redirects.modal.code308': '308 — Permanente (estricta)',
+  'proxy.redirects.modal.previewLabel': 'Vista previa de redirección Nginx',
+  'proxy.redirects.modal.preservePath': 'Conservar ruta y parámetros ($request_uri)',
+  'proxy.redirects.modal.forceSsl': 'Forzar HTTPS cuando el certificado SSL esté activo',
+  'proxy.redirects.modal.enabled': 'Activa',
+  'proxy.redirects.modal.customNginxLabel': 'Directivas Nginx personalizadas (opcional)',
   'proxy.tooltip.toggleUnproxied': 'Mostrar u ocultar contenedores sin host proxy',
   'proxy.tooltip.configureAssistant': 'Abrir asistente automático de Proxy & SSL',
 
@@ -888,4 +924,30 @@ export const es: Record<TranslationKey, string> = {
   'settings.baseDomainChange.tooltip.cancel': 'Mantener el dominio actual sin guardar',
   'settings.baseDomainChange.tooltip.confirm': 'Guardar, migrar los hosts protegidos a {new} y redirigir',
   'settings.baseDomainChange.tooltip.openNow': 'Abrir StackyDeck en {url} inmediatamente',
+
+  // Built-in 404 page & unknown subdomain redirection
+  'notFound.badge': 'Subdominio no encontrado',
+  'notFound.defaultTitle': 'Página no encontrada',
+  'notFound.defaultMessage':
+    'La dirección solicitada no está configurada en este servidor. Revisa la URL o vuelve al lanzador de aplicaciones.',
+  'notFound.goApps': 'Ir a Apps',
+  'notFound.tooltip.goApps': 'Abrir el lanzador Apps ({url})',
+  'settings.fallback404.title': 'Redirección 404 / Subdominios desconocidos',
+  'settings.fallback404.subtitle':
+    'Redirige automáticamente los subdominios desconocidos (*.ejemplo.com) a una página 404 integrada (404.ejemplo.com) o a una URL personalizada.',
+  'settings.fallback404.enableLabel': 'Activar la redirección automática de subdominios desconocidos',
+  'settings.fallback404.enableHelp':
+    'Cualquier solicitud HTTP a un subdominio no configurado se redirigirá (302). Los hosts proxy, redirecciones, Deck y Apps existentes siempre tienen prioridad.',
+  'settings.fallback404.urlLabel': 'URL de redirección personalizada (opcional)',
+  'settings.fallback404.urlPlaceholder': 'Dejar vacío para usar http(s)://{domain}',
+  'settings.fallback404.urlHelp':
+    'Déjalo vacío para mostrar la página 404 integrada en {domain} (con SSL automático), o introduce una URL completa (ej. https://apps.ejemplo.com).',
+  'settings.fallback404.titleLabel': 'Título de la página 404 (opcional)',
+  'settings.fallback404.titlePlaceholder': 'Página no encontrada',
+  'settings.fallback404.messageLabel': 'Mensaje de la página 404 (opcional)',
+  'settings.fallback404.messagePlaceholder':
+    'La dirección solicitada no está configurada en este servidor.',
+  'settings.fallback404.dnsHint':
+    'Requiere un registro DNS wildcard (*.{base} → IP del VPS). Let’s Encrypt HTTP-01 protege 404.{base}; las solicitudes HTTPS a subdominios desconocidos mostrarán un aviso TLS porque los certificados wildcard requieren DNS-01.',
+  'settings.fallback404.tooltip.openTarget': 'Abrir el destino 404 en una nueva pestaña',
 };

@@ -43,6 +43,10 @@ pub struct AuthStatus {
     pub homepage_deck_url: Option<String>,
     pub homepage_url: Option<String>,
     pub login_hostname: Option<String>,
+    pub not_found_mode: bool,
+    pub not_found_title: Option<String>,
+    pub not_found_message: Option<String>,
+    pub not_found_apps_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -467,6 +471,16 @@ pub fn is_homepage_request(state: &AppState, headers: &HeaderMap) -> bool {
             .unwrap_or(false)
 }
 
+pub fn is_fallback_404_request(state: &AppState, headers: &HeaderMap) -> bool {
+    let req_host = extract_request_host(headers);
+    crate::settings::effective_fallback_404_enabled(state)
+        && crate::settings::effective_fallback_404_domain(state)
+            .as_deref()
+            .zip(req_host.as_deref())
+            .map(|(cfg, req)| cfg.eq_ignore_ascii_case(req))
+            .unwrap_or(false)
+}
+
 fn is_allowed_homepage_api_request(method: &Method, path: &str, require_auth: bool) -> bool {
     (matches!(*method, Method::GET | Method::HEAD)
         && matches!(path, "/api/auth/status" | "/api/homepage/apps"))
@@ -474,24 +488,39 @@ fn is_allowed_homepage_api_request(method: &Method, path: &str, require_auth: bo
         || (require_auth && *method == Method::POST && path == "/api/auth/login")
 }
 
-/// Strictly isolates the standalone Homepage domain (`apps.<base_domain>`) so only static
-/// assets and the minimal homepage API allowlist are reachable on that host.
+/// Strictly isolates the standalone Homepage domain (`apps.<base_domain>`) and the built-in
+/// 404 fallback domain (`404.<base_domain>`) so only static assets and the minimal API
+/// allowlist are reachable on those hosts.
 pub async fn enforce_homepage_host_isolation(
     State(state): State<AppState>,
     req: Request,
     next: Next,
 ) -> Response {
     let path = req.uri().path();
-    if (path == "/api" || path.starts_with("/api/")) && is_homepage_request(&state, req.headers()) {
-        let require_auth = crate::settings::effective_homepage_require_auth(&state);
-        if !is_allowed_homepage_api_request(req.method(), path, require_auth) {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({
-                    "error": "This endpoint is not available on the standalone homepage domain."
-                })),
-            )
-                .into_response();
+    if path == "/api" || path.starts_with("/api/") {
+        if is_fallback_404_request(&state, req.headers()) {
+            let allowed =
+                matches!(*req.method(), Method::GET | Method::HEAD) && path == "/api/auth/status";
+            if !allowed {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error": "This endpoint is not available on the 404 fallback domain."
+                    })),
+                )
+                    .into_response();
+            }
+        } else if is_homepage_request(&state, req.headers()) {
+            let require_auth = crate::settings::effective_homepage_require_auth(&state);
+            if !is_allowed_homepage_api_request(req.method(), path, require_auth) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({
+                        "error": "This endpoint is not available on the standalone homepage domain."
+                    })),
+                )
+                    .into_response();
+            }
         }
     }
     next.run(req).await
@@ -504,6 +533,44 @@ pub fn is_request_authenticated(state: &AppState, headers: &HeaderMap) -> bool {
 }
 
 pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if is_fallback_404_request(&state, &headers) {
+        let not_found_apps_url = if crate::settings::effective_homepage_enabled(&state) {
+            crate::settings::effective_homepage_domain(&state).map(|dom| {
+                let scheme = if crate::proxy::homepage_host_ssl_active(&state) {
+                    "https"
+                } else {
+                    "http"
+                };
+                format!("{scheme}://{dom}")
+            })
+        } else {
+            None
+        };
+        return Json(AuthStatus {
+            initialized: true,
+            authenticated: false,
+            username: None,
+            role: None,
+            must_change_password: false,
+            default_username: None,
+            base_domain: None,
+            ssl_email: None,
+            version: state.config.app_version.clone(),
+            is_prerelease: crate::update::is_prerelease_version(&state.config.app_version),
+            homepage_mode: false,
+            homepage_require_auth: false,
+            homepage_server_name: None,
+            homepage_deck_url: None,
+            homepage_url: None,
+            login_hostname: None,
+            not_found_mode: true,
+            not_found_title: crate::settings::effective_fallback_404_title(&state),
+            not_found_message: crate::settings::effective_fallback_404_message(&state),
+            not_found_apps_url,
+        })
+        .into_response();
+    }
+
     let initialized = has_any_user(&state).unwrap_or(false);
     let valid_token_claims = extract_valid_token_and_claims(&headers, &state.config.jwt_secret);
 
@@ -587,6 +654,10 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
         homepage_deck_url,
         homepage_url,
         login_hostname,
+        not_found_mode: false,
+        not_found_title: None,
+        not_found_message: None,
+        not_found_apps_url: None,
     })
     .into_response();
 

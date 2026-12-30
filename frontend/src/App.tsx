@@ -427,6 +427,51 @@ export default function App() {
     );
   }
 
+  if (auth.not_found_mode) {
+    return (
+      <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
+        <header className="flex items-center justify-between px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2 text-slate-400">
+            <img src="/favicon.svg" alt="StackyDeck" className="h-6 w-6 rounded-md opacity-80" />
+            <span className="text-xs font-semibold tracking-wide">StackyDeck</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <ThemeToggle />
+            <LangToggle />
+          </div>
+        </header>
+        <main className="flex flex-1 items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/80 p-8 text-center shadow-2xl">
+            <div className="mx-auto mb-4 inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-amber-300">
+              <AlertTriangle className="h-3.5 w-3.5" />
+              {t('notFound.badge')}
+            </div>
+            <div className="font-mono text-6xl font-extrabold tracking-tight text-white">404</div>
+            <h1 className="mt-3 text-xl font-bold text-white">
+              {auth.not_found_title || t('notFound.defaultTitle')}
+            </h1>
+            <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-400">
+              {auth.not_found_message || t('notFound.defaultMessage')}
+            </p>
+            {auth.not_found_apps_url && (
+              <div className="mt-6">
+                <a
+                  href={auth.not_found_apps_url}
+                  title={t('notFound.tooltip.goApps', { url: auth.not_found_apps_url })}
+                  className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
+                >
+                  <Home className="h-4 w-4 shrink-0" />
+                  <span>{t('notFound.goApps')}</span>
+                  <ArrowUpRight className="h-4 w-4 shrink-0 opacity-80" />
+                </a>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   if (auth.homepage_mode && (!auth.homepage_require_auth || auth.authenticated)) {
     return (
       <div className="flex min-h-screen flex-col bg-slate-950">

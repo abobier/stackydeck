@@ -2,6 +2,17 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.5]
+- **NPM-style Redirection Hosts (`backend/src/{db.rs, proxy.rs, main.rs}`, `frontend/src/pages/Proxy.tsx`)**:
+  - Adds the `redirect_hosts` SQLite table and full CRUD + SSL endpoints (`/api/proxy/redirects`, `/api/proxy/redirects/:id`, `/api/proxy/redirects/:id/ssl`) with Nginx injection validation (`validate_redirect_payload`), cross-table domain conflict detection (`find_conflicting_domain`), `redirect-<id>.conf` generation with `nginx -t` rollback, and startup sync (`sync_all_configs`).
+  - Adds **Proxy Hosts / Redirections** tabs in **Nginx Proxy & SSL**, responsive desktop table & mobile cards, pinned-header/footer Create/Edit Redirection modal with live Nginx preview, and shared SSL provisioning modal.
+  - Adds unit test `renders_redirect_nginx_configs_and_validates_payload` and integration test `redirect_hosts_crud_nginx_files_and_conflict_guard`.
+- **Configurable 404 page & unknown subdomain redirection (`backend/src/{settings.rs, proxy.rs, auth.rs, main.rs}`, `frontend/src/{App.tsx, pages/Settings.tsx}`)**:
+  - Adds opt-in settings (`fallback_404_enabled`, `fallback_404_url`, `fallback_404_title`, `fallback_404_message`) in **Settings → General** with strict URL & conflict validation against admin, homepage, proxy, and redirect hosts.
+  - Generates `/etc/nginx/conf.d/fallback-404.conf` using a leading wildcard (`server_name *.<base_domain>;`, no `default_server` directive) returning `302` to either the built-in `404.<base_domain>` page (with automatic Let's Encrypt HTTP-01 SSL provisioning via `certbot_lock`) or a custom URL; removes cleanly when disabled and syncs on startup.
+  - Isolates `404.<base_domain>` via `enforce_homepage_host_isolation` (allows only `GET`/`HEAD /api/auth/status`, returns `403` on all other `/api/*` routes) and renders a clean, themed, localized 404 view with optional **Go to Apps** link.
+  - Adds unit tests (`settings.rs`, `proxy.rs`), integration test `fallback_404_nginx_config_isolation_and_custom_url`, and updates all 5 locales (`en`, `fr`, `es`, `it`, `de`, `802 / 802` keys).
+
 ## [v0.8.4]
 - **Pre-save confirmation & automatic redirect on `base_domain` change**:
   - Adds a live inline warning beneath `base_domain` and a pre-save confirmation modal (`frontend/src/pages/Settings.tsx`) explaining that StackyDeck's access URL (`deck.<old>` → `deck.<new>`, plus `apps.*` if enabled) will change, with DNS reminder and SSH `recover-domain` fallback command.

@@ -56,6 +56,22 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             updated_at INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS redirect_hosts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            domains TEXT NOT NULL,
+            forward_scheme TEXT NOT NULL DEFAULT 'https',
+            forward_domain TEXT NOT NULL,
+            http_code INTEGER NOT NULL DEFAULT 301,
+            preserve_path INTEGER NOT NULL DEFAULT 1,
+            ssl_enabled INTEGER NOT NULL DEFAULT 0,
+            force_ssl INTEGER NOT NULL DEFAULT 1,
+            custom_nginx TEXT NOT NULL DEFAULT '',
+            enabled INTEGER NOT NULL DEFAULT 1,
+            ssl_email TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
@@ -123,6 +139,7 @@ mod tests {
             "app_tiles",
             "metrics_history",
             "proxy_hosts",
+            "redirect_hosts",
             "settings",
             "users",
         ] {

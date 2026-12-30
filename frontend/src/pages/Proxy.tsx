@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ChevronDown,
   ChevronUp,
+  CornerUpRight,
   Globe,
   Lock,
   LockOpen,
@@ -24,7 +26,29 @@ import ExecutionOutputModal, {
 } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
-import type { BaseDomainMigrationInfo, ContainerInfo, ProxyHost } from '../types';
+import type { BaseDomainMigrationInfo, ContainerInfo, ProxyHost, RedirectHost } from '../types';
+
+interface RedirectForm {
+  domains: string;
+  forward_scheme: 'https' | 'http' | '$scheme';
+  forward_domain: string;
+  http_code: number;
+  preserve_path: boolean;
+  force_ssl: boolean;
+  custom_nginx: string;
+  enabled: boolean;
+}
+
+const EMPTY_REDIRECT_FORM: RedirectForm = {
+  domains: '',
+  forward_scheme: 'https',
+  forward_domain: '',
+  http_code: 301,
+  preserve_path: true,
+  force_ssl: true,
+  custom_nginx: '',
+  enabled: true,
+};
 
 interface HostForm {
   domains: string;
@@ -155,7 +179,9 @@ export default function Proxy({
   defaultEmail?: string;
 }) {
   const { t } = useI18n();
+  const [activeTab, setActiveTab] = useState<'hosts' | 'redirects'>('hosts');
   const [hosts, setHosts] = useState<ProxyHost[]>([]);
+  const [redirects, setRedirects] = useState<RedirectHost[]>([]);
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -165,7 +191,16 @@ export default function Proxy({
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<HostForm>(EMPTY_FORM);
 
-  const [sslTarget, setSslTarget] = useState<ProxyHost | null>(null);
+  const [editingRedirect, setEditingRedirect] = useState<RedirectHost | null>(null);
+  const [showRedirectForm, setShowRedirectForm] = useState(false);
+  const [redirectForm, setRedirectForm] = useState<RedirectForm>(EMPTY_REDIRECT_FORM);
+
+  const [sslTarget, setSslTarget] = useState<{
+    kind: 'host' | 'redirect';
+    id: number;
+    domains: string[];
+    ssl_email: string;
+  } | null>(null);
   const [sslEmail, setSslEmail] = useState('');
   const [sslForce, setSslForce] = useState(true);
   const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
@@ -187,12 +222,14 @@ export default function Proxy({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [h, c, pm] = await Promise.all([
+      const [h, r, c, pm] = await Promise.all([
         apiRequest<ProxyHost[]>('/api/proxy/hosts'),
+        apiRequest<RedirectHost[]>('/api/proxy/redirects').catch(() => []),
         apiRequest<ContainerInfo[]>('/api/containers?stats=false').catch(() => []),
         apiRequest<BaseDomainMigrationInfo[]>('/api/proxy/pending-migrations').catch(() => []),
       ]);
       setHosts(h);
+      setRedirects(r);
       setContainers(c);
       setPendingMigrations(pm);
     } catch (e: any) {
@@ -283,9 +320,91 @@ export default function Proxy({
     }
   };
 
+  const openCreateRedirect = () => {
+    setEditingRedirect(null);
+    setRedirectForm({
+      ...EMPTY_REDIRECT_FORM,
+      forward_domain: baseDomain ? `apps.${baseDomain}` : '',
+    });
+    setShowRedirectForm(true);
+  };
+
+  const openEditRedirect = (r: RedirectHost) => {
+    setEditingRedirect(r);
+    setRedirectForm({
+      domains: r.domains.join(', '),
+      forward_scheme:
+        r.forward_scheme === 'http' || r.forward_scheme === '$scheme' ? r.forward_scheme : 'https',
+      forward_domain: r.forward_domain,
+      http_code: r.http_code,
+      preserve_path: r.preserve_path,
+      force_ssl: r.force_ssl,
+      custom_nginx: r.custom_nginx,
+      enabled: r.enabled,
+    });
+    setShowRedirectForm(true);
+  };
+
+  const submitRedirectForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setFeedback(null);
+    const payload = {
+      domains: redirectForm.domains
+        .split(/[,\s]+/)
+        .map((d) => d.trim())
+        .filter(Boolean),
+      forward_scheme: redirectForm.forward_scheme,
+      forward_domain: redirectForm.forward_domain.trim(),
+      http_code: Number(redirectForm.http_code),
+      preserve_path: redirectForm.preserve_path,
+      force_ssl: redirectForm.force_ssl,
+      custom_nginx: redirectForm.custom_nginx,
+      enabled: redirectForm.enabled,
+    };
+    try {
+      if (editingRedirect) {
+        await apiRequest(`/api/proxy/redirects/${editingRedirect.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        setFeedback({ type: 'ok', text: t('proxy.redirects.updated') });
+      } else {
+        await apiRequest('/api/proxy/redirects', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setFeedback({ type: 'ok', text: t('proxy.redirects.created') });
+      }
+      setShowRedirectForm(false);
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteRedirect = async (r: RedirectHost) => {
+    if (!window.confirm(t('proxy.redirects.confirmDelete', { domains: r.domains.join(', ') }))) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiRequest(`/api/proxy/redirects/${r.id}`, { method: 'DELETE' });
+      setFeedback({ type: 'ok', text: t('proxy.redirects.deleted') });
+      await loadAll();
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleIssueSsl = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sslTarget) return;
+    const targetKind = sslTarget.kind;
     const targetId = sslTarget.id;
     const targetDomains = sslTarget.domains.join(', ');
     const email = sslEmail.trim();
@@ -306,13 +425,14 @@ export default function Proxy({
     });
 
     try {
-      const res = await apiRequest<{ ok: boolean; output: string }>(
-        `/api/proxy/hosts/${targetId}/ssl`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ email, force_ssl: force }),
-        }
-      );
+      const endpoint =
+        targetKind === 'redirect'
+          ? `/api/proxy/redirects/${targetId}/ssl`
+          : `/api/proxy/hosts/${targetId}/ssl`;
+      const res = await apiRequest<{ ok: boolean; output: string }>(endpoint, {
+        method: 'POST',
+        body: JSON.stringify({ email, force_ssl: force }),
+      });
       setExecModal({
         title: `${targetDomains} — ${t('proxy.ssl.title')}`,
         command,
@@ -570,7 +690,12 @@ export default function Proxy({
                 <button
                   type="button"
                   onClick={() => {
-                    setSslTarget(h);
+                    setSslTarget({
+                      kind: 'host',
+                      id: h.id,
+                      domains: h.domains,
+                      ssl_email: h.ssl_email,
+                    });
                     setSslEmail(h.ssl_email || '');
                     setSslForce(true);
                   }}
@@ -686,7 +811,12 @@ export default function Proxy({
                     <button
                       type="button"
                       onClick={() => {
-                        setSslTarget(h);
+                        setSslTarget({
+                        kind: 'host',
+                        id: h.id,
+                        domains: h.domains,
+                        ssl_email: h.ssl_email,
+                      });
                         setSslEmail(h.ssl_email || '');
                         setSslForce(true);
                       }}
@@ -760,14 +890,61 @@ export default function Proxy({
           </button>
           <button
             type="button"
-            title={t('proxy.tooltip.newHost')}
-            onClick={openCreate}
+            title={
+              activeTab === 'redirects'
+                ? t('proxy.redirects.tooltip.newBtn')
+                : t('proxy.tooltip.newHost')
+            }
+            onClick={activeTab === 'redirects' ? openCreateRedirect : openCreate}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"
           >
             <Plus className="h-3.5 w-3.5" />
-            {t('proxy.newHostBtn')}
+            {activeTab === 'redirects' ? t('proxy.redirects.newBtn') : t('proxy.newHostBtn')}
           </button>
         </div>
+      </div>
+
+      {/* Tabs: Proxy Hosts / Redirections */}
+      <div
+        role="tablist"
+        className="flex gap-1 overflow-x-auto border-b border-slate-800"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'hosts'}
+          title={t('proxy.tabs.tooltip.hosts')}
+          onClick={() => setActiveTab('hosts')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'hosts'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Globe className="h-3.5 w-3.5" />
+          {t('proxy.tabs.hosts')}
+          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+            {hosts.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'redirects'}
+          title={t('proxy.tabs.tooltip.redirects')}
+          onClick={() => setActiveTab('redirects')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'redirects'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <CornerUpRight className="h-3.5 w-3.5" />
+          {t('proxy.tabs.redirects')}
+          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+            {redirects.length}
+          </span>
+        </button>
       </div>
 
       {newAdminUrl && (
@@ -843,7 +1020,7 @@ export default function Proxy({
         </div>
       )}
 
-      {unproxiedContainers.length > 0 && (
+      {activeTab === 'hosts' && unproxiedContainers.length > 0 && (
         <div className="rounded-xl border border-amber-500/30 bg-amber-500/5">
           <button
             type="button"
@@ -933,50 +1110,270 @@ export default function Proxy({
         </div>
       )}
 
-      {loading && hosts.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-          <LoadingSpinner />
-        </div>
-      ) : (
-        <div className="space-y-5">
-          {/* Application proxy hosts */}
-          <div className="space-y-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-              {t('proxy.section.user')} ({userHosts.length})
-            </h3>
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-              {hosts.length === 0 ? (
-                <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
-              ) : userHosts.length === 0 ? (
-                <div className="p-6 text-center text-xs text-slate-500">
-                  {t('proxy.section.userEmpty')}
-                </div>
-              ) : (
-                <>
-                  {renderHostMobileCards(userHosts)}
-                  {renderHostTable(userHosts)}
-                </>
-              )}
-            </div>
+      {activeTab === 'hosts' ? (
+        loading && hosts.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+            <LoadingSpinner />
           </div>
-
-          {/* Protected StackyDeck domains */}
-          {protectedHosts.length > 0 && (
+        ) : (
+          <div className="space-y-5">
+            {/* Application proxy hosts */}
             <div className="space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-300">
-                  <Shield className="h-3.5 w-3.5" />
-                  {t('proxy.section.protected')} ({protectedHosts.length})
-                </h3>
-                <span className="text-[11px] text-slate-400">
-                  {t('proxy.section.protectedNote')}
-                </span>
-              </div>
-              <div className="rounded-xl border border-amber-500/25 bg-slate-900/60">
-                {renderHostMobileCards(protectedHosts)}
-                {renderHostTable(protectedHosts)}
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+                {t('proxy.section.user')} ({userHosts.length})
+              </h3>
+              <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+                {hosts.length === 0 ? (
+                  <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
+                ) : userHosts.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-500">
+                    {t('proxy.section.userEmpty')}
+                  </div>
+                ) : (
+                  <>
+                    {renderHostMobileCards(userHosts)}
+                    {renderHostTable(userHosts)}
+                  </>
+                )}
               </div>
             </div>
+
+            {/* Protected StackyDeck domains */}
+            {protectedHosts.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-300">
+                    <Shield className="h-3.5 w-3.5" />
+                    {t('proxy.section.protected')} ({protectedHosts.length})
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    {t('proxy.section.protectedNote')}
+                  </span>
+                </div>
+                <div className="rounded-xl border border-amber-500/25 bg-slate-900/60">
+                  {renderHostMobileCards(protectedHosts)}
+                  {renderHostTable(protectedHosts)}
+                </div>
+              </div>
+            )}
+          </div>
+        )
+      ) : (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+          {loading && redirects.length === 0 ? (
+            <LoadingSpinner />
+          ) : redirects.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">
+              {t('proxy.redirects.empty')}
+            </div>
+          ) : (
+            <>
+              <div className="divide-y divide-slate-800/70 lg:hidden">
+                {redirects.map((r) => {
+                  const proto = r.ssl_enabled && r.cert_exists ? 'https' : 'http';
+                  const destUrl = `${r.forward_scheme}://${r.forward_domain}${r.preserve_path ? '$request_uri' : ''}`;
+                  return (
+                    <div key={r.id} className="space-y-2.5 p-3.5 text-xs">
+                      <div className="flex flex-wrap gap-1.5">
+                        {r.domains.map((d) => (
+                          <a
+                            key={d}
+                            href={`${proto}://${d}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`${proto}://${d}`}
+                            className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-sky-300 hover:bg-slate-700"
+                          >
+                            <CornerUpRight className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{d}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
+                          </a>
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-300">
+                        <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                          {r.http_code}
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0 text-slate-500" />
+                        <span className="break-all">{destUrl}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {r.ssl_enabled && r.cert_exists ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] text-emerald-400">
+                              <Lock className="h-3 w-3" />
+                              Let&apos;s Encrypt {r.force_ssl ? t('proxy.forceHttps') : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
+                              <LockOpen className="h-3 w-3" />
+                              {t('proxy.httpOnly')}
+                            </span>
+                          )}
+                          {r.preserve_path && (
+                            <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                              {t('proxy.redirects.preservePathBadge')}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            title={t('proxy.redirects.tooltip.ssl')}
+                            onClick={() => {
+                              setSslTarget({
+                                kind: 'redirect',
+                                id: r.id,
+                                domains: r.domains,
+                                ssl_email: r.ssl_email,
+                              });
+                              setSslEmail(r.ssl_email || defaultEmail || '');
+                              setSslForce(r.force_ssl);
+                            }}
+                            className="rounded-md bg-emerald-600/20 p-2 text-emerald-400 hover:bg-emerald-600/30"
+                          >
+                            <Lock className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title={t('proxy.redirects.tooltip.edit')}
+                            onClick={() => openEditRedirect(r)}
+                            className="rounded-md bg-slate-800 p-2 text-slate-200 hover:bg-slate-700"
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </button>
+                          <button
+                            type="button"
+                            title={t('proxy.redirects.tooltip.delete')}
+                            onClick={() => handleDeleteRedirect(r)}
+                            className="rounded-md bg-rose-600/20 p-2 text-rose-400 hover:bg-rose-600/30"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="hidden overflow-x-auto lg:block">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3">{t('proxy.colDomains')}</th>
+                      <th className="px-4 py-3">{t('proxy.redirects.colDestination')}</th>
+                      <th className="px-4 py-3">{t('proxy.colSsl')}</th>
+                      <th className="px-4 py-3">{t('proxy.colStatus')}</th>
+                      <th className="px-4 py-3 text-right">{t('proxy.colActions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {redirects.map((r) => {
+                      const proto = r.ssl_enabled && r.cert_exists ? 'https' : 'http';
+                      const destUrl = `${r.forward_scheme}://${r.forward_domain}${r.preserve_path ? '$request_uri' : ''}`;
+                      return (
+                        <tr key={r.id} className="hover:bg-slate-800/40">
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap gap-1.5">
+                              {r.domains.map((d) => (
+                                <a
+                                  key={d}
+                                  href={`${proto}://${d}`}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={`${proto}://${d}`}
+                                  className="inline-flex items-center gap-1 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-xs text-sky-300 hover:bg-slate-700"
+                                >
+                                  <CornerUpRight className="h-3 w-3" />
+                                  {d}
+                                  <ExternalLink className="h-2.5 w-2.5 opacity-60" />
+                                </a>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs text-slate-300">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
+                                {r.http_code}
+                              </span>
+                              <span>{destUrl}</span>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {r.ssl_enabled && r.cert_exists ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-xs text-emerald-400">
+                                  <Lock className="h-3 w-3" />
+                                  Let&apos;s Encrypt {r.force_ssl ? t('proxy.forceHttps') : ''}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-xs text-amber-300">
+                                  <LockOpen className="h-3 w-3" />
+                                  {t('proxy.httpOnly')}
+                                </span>
+                              )}
+                              {r.preserve_path && (
+                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                                  {t('proxy.redirects.preservePathBadge')}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-xs ${
+                                r.enabled
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : 'bg-slate-700/60 text-slate-400'
+                              }`}
+                            >
+                              {r.enabled ? t('proxy.statusActive') : t('proxy.statusDisabled')}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex justify-end gap-1">
+                              <button
+                                type="button"
+                                title={t('proxy.redirects.tooltip.ssl')}
+                                onClick={() => {
+                                  setSslTarget({
+                                    kind: 'redirect',
+                                    id: r.id,
+                                    domains: r.domains,
+                                    ssl_email: r.ssl_email,
+                                  });
+                                  setSslEmail(r.ssl_email || defaultEmail || '');
+                                  setSslForce(r.force_ssl);
+                                }}
+                                className="rounded-md bg-emerald-600/20 p-1.5 text-emerald-400 hover:bg-emerald-600/30"
+                              >
+                                <Lock className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title={t('proxy.redirects.tooltip.edit')}
+                                onClick={() => openEditRedirect(r)}
+                                className="rounded-md bg-slate-800 p-1.5 text-slate-200 hover:bg-slate-700"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                title={t('proxy.redirects.tooltip.delete')}
+                                onClick={() => handleDeleteRedirect(r)}
+                                className="rounded-md bg-rose-600/20 p-1.5 text-rose-400 hover:bg-rose-600/30"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -1132,6 +1529,185 @@ export default function Proxy({
                 className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
               >
                 {editing ? t('proxy.modal.saveReload') : t('proxy.modal.createReload')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Create / Edit Redirection Modal */}
+      {showRedirectForm && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
+          <form
+            onSubmit={submitRedirectForm}
+            className="flex max-h-[92dvh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3.5 sm:px-5">
+              <h3 className="flex items-center gap-2 text-base font-semibold text-white">
+                <CornerUpRight className="h-4 w-4 text-sky-400" />
+                {editingRedirect
+                  ? t('proxy.redirects.modal.editTitle')
+                  : t('proxy.redirects.modal.createTitle')}
+              </h3>
+              <button
+                type="button"
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => setShowRedirectForm(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 sm:p-5">
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  {t('proxy.redirects.modal.domainsLabel')}
+                </label>
+                <input
+                  required
+                  value={redirectForm.domains}
+                  onChange={(e) =>
+                    setRedirectForm({ ...redirectForm, domains: e.target.value })
+                  }
+                  placeholder={t('proxy.redirects.modal.domainsPlaceholder')}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">
+                    {t('proxy.redirects.modal.schemeLabel')}
+                  </label>
+                  <select
+                    value={redirectForm.forward_scheme}
+                    onChange={(e) =>
+                      setRedirectForm({
+                        ...redirectForm,
+                        forward_scheme: e.target.value as 'https' | 'http' | '$scheme',
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                  >
+                    <option value="https">https://</option>
+                    <option value="http">http://</option>
+                    <option value="$scheme">{t('proxy.redirects.modal.schemeAuto')}</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs text-slate-400">
+                    {t('proxy.redirects.modal.targetLabel')}
+                  </label>
+                  <input
+                    required
+                    value={redirectForm.forward_domain}
+                    onChange={(e) =>
+                      setRedirectForm({ ...redirectForm, forward_domain: e.target.value })
+                    }
+                    placeholder={t('proxy.redirects.modal.targetPlaceholder')}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  {t('proxy.redirects.modal.codeLabel')}
+                </label>
+                <select
+                  value={redirectForm.http_code}
+                  onChange={(e) =>
+                    setRedirectForm({ ...redirectForm, http_code: Number(e.target.value) })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                >
+                  <option value={301}>{t('proxy.redirects.modal.code301')}</option>
+                  <option value={302}>{t('proxy.redirects.modal.code302')}</option>
+                  <option value={307}>{t('proxy.redirects.modal.code307')}</option>
+                  <option value={308}>{t('proxy.redirects.modal.code308')}</option>
+                </select>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-[11px]">
+                <div className="mb-0.5 text-slate-500">
+                  {t('proxy.redirects.modal.previewLabel')}
+                </div>
+                <code className="break-all font-mono text-sky-300">
+                  return {redirectForm.http_code} {redirectForm.forward_scheme}://
+                  {redirectForm.forward_domain
+                    .trim()
+                    .replace(/^https?:\/\//i, '')
+                    .replace(redirectForm.preserve_path ? /\/+$/ : /$^/, '') || 'apps.example.com'}
+                  {redirectForm.preserve_path ? '$request_uri' : ''};
+                </code>
+              </div>
+
+              <div className="flex flex-col gap-2 text-xs text-slate-300">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={redirectForm.preserve_path}
+                    onChange={(e) =>
+                      setRedirectForm({ ...redirectForm, preserve_path: e.target.checked })
+                    }
+                  />
+                  {t('proxy.redirects.modal.preservePath')}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={redirectForm.force_ssl}
+                    onChange={(e) =>
+                      setRedirectForm({ ...redirectForm, force_ssl: e.target.checked })
+                    }
+                  />
+                  {t('proxy.redirects.modal.forceSsl')}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={redirectForm.enabled}
+                    onChange={(e) =>
+                      setRedirectForm({ ...redirectForm, enabled: e.target.checked })
+                    }
+                  />
+                  {t('proxy.redirects.modal.enabled')}
+                </label>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-400">
+                  {t('proxy.redirects.modal.customNginxLabel')}
+                </label>
+                <textarea
+                  rows={3}
+                  value={redirectForm.custom_nginx}
+                  onChange={(e) =>
+                    setRedirectForm({ ...redirectForm, custom_nginx: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 font-mono text-xs text-slate-200"
+                />
+              </div>
+            </div>
+
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
+              <button
+                type="button"
+                title={t('common.cancel')}
+                onClick={() => setShowRedirectForm(false)}
+                className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                title={editingRedirect ? t('proxy.modal.saveReload') : t('proxy.modal.createReload')}
+                className="rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                {editingRedirect ? t('proxy.modal.saveReload') : t('proxy.modal.createReload')}
               </button>
             </div>
           </form>
