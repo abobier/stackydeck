@@ -812,12 +812,13 @@ export const it: Record<TranslationKey, string> = {
   'shell.tooltip.openHome': 'Apri Home ({url})',
   'settings.homepage.title': 'Homepage dedicata',
   'settings.homepage.subtitle':
-    'Espone un launcher applicazioni in sola lettura su un dominio separato (es. home.esempio.com), distinto dal pannello di amministrazione.',
+    'Espone un launcher applicazioni in sola lettura su un dominio separato (es. apps.esempio.com), distinto dal pannello di amministrazione.',
   'settings.homepage.enableLabel': 'Abilita homepage dedicata',
   'settings.homepage.enableHelp':
     'Crea automaticamente un host reverse proxy Nginx e richiede un certificato SSL Let’s Encrypt per il dominio della homepage.',
-  'settings.homepage.domainLabel': 'Dominio homepage',
-  'settings.homepage.domainHelp': 'Lascia vuoto per usare automaticamente {example}.',
+  'settings.homepage.domainLabel': 'Dominio o sottodominio homepage',
+  'settings.homepage.domainHelp':
+    'Inserisci un sottodominio (es. portal) o un dominio completo (es. {example}), oppure lascia vuoto per usare automaticamente {example}.',
   'settings.homepage.requireAuthLabel': 'Richiedi accesso per vedere la homepage',
   'settings.homepage.requireAuthHelp':
     'Disattivato per impostazione predefinita per accesso immediato. Abilita per richiedere un account StackyDeck (i tile nascosti non vengono mai mostrati).',

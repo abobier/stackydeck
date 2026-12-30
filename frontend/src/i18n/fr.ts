@@ -828,12 +828,13 @@ export const fr: Record<TranslationKey, string> = {
   'shell.tooltip.openHome': 'Accéder à Home ({url})',
   'settings.homepage.title': 'Page d’accueil dédiée (Homepage)',
   'settings.homepage.subtitle':
-    'Expose un lanceur d’applications en lecture seule sur un domaine séparé (ex. home.exemple.com), distinct du deck d’administration.',
+    'Expose un lanceur d’applications en lecture seule sur un domaine séparé (ex. apps.exemple.com), distinct du deck d’administration.',
   'settings.homepage.enableLabel': 'Activer la page d’accueil dédiée',
   'settings.homepage.enableHelp':
     'Crée automatiquement un hôte reverse proxy Nginx et demande un certificat SSL Let’s Encrypt pour le domaine de la homepage.',
-  'settings.homepage.domainLabel': 'Domaine de la homepage',
-  'settings.homepage.domainHelp': 'Laissez vide pour utiliser automatiquement {example}.',
+  'settings.homepage.domainLabel': 'Domaine ou sous-domaine de la homepage',
+  'settings.homepage.domainHelp':
+    'Indiquez un sous-domaine (ex. portal) ou un domaine complet (ex. {example}), ou laissez vide pour utiliser automatiquement {example}.',
   'settings.homepage.requireAuthLabel': 'Exiger une connexion pour afficher la homepage',
   'settings.homepage.requireAuthHelp':
     'Désactivé par défaut pour un accès immédiat. Activez pour exiger un compte StackyDeck (les tuiles masquées ne sont jamais exposées).',

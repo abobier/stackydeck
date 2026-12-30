@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.1]
+- **Default standalone Homepage domain changed to `apps.<base_domain>`**:
+  - Replaces `home.<base_domain>` with `apps.<base_domain>` as the default standalone Homepage domain so existing `home.<base_domain>` DNS/DynHost entries are not overridden.
+  - Allows entering either a bare subdomain label (e.g. `portal` → `portal.<base_domain>`) or a full domain (e.g. `apps.example.com`) in **Settings → General → Standalone Homepage**, backed by `subdomain_label_regex()` and `resolve_homepage_domain()` (`backend/src/settings.rs`).
+  - Adds a live resolved-domain preview badge in `frontend/src/pages/Settings.tsx`, updates all 5 locales (`en`, `fr`, `es`, `it`, `de`), and updates backend unit and integration tests (`settings.rs`, `integration_tests.rs`).
+
 ## [v0.8.0]
 Summary of all features, improvements, and fixes introduced across pre-releases `v0.7.1` – `v0.7.15`:
 

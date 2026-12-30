@@ -812,12 +812,13 @@ export const es: Record<TranslationKey, string> = {
   'shell.tooltip.openHome': 'Abrir Home ({url})',
   'settings.homepage.title': 'Página de inicio dedicada (Homepage)',
   'settings.homepage.subtitle':
-    'Publica un lanzador de aplicaciones de solo lectura en un dominio separado (ej. home.ejemplo.com), distinto del panel de administración.',
+    'Publica un lanzador de aplicaciones de solo lectura en un dominio separado (ej. apps.ejemplo.com), distinto del panel de administración.',
   'settings.homepage.enableLabel': 'Activar página de inicio dedicada',
   'settings.homepage.enableHelp':
     'Crea automáticamente un host proxy inverso Nginx y solicita un certificado SSL Let’s Encrypt para el dominio de inicio.',
-  'settings.homepage.domainLabel': 'Dominio de inicio',
-  'settings.homepage.domainHelp': 'Déjalo vacío para usar {example} automáticamente.',
+  'settings.homepage.domainLabel': 'Dominio o subdominio de inicio',
+  'settings.homepage.domainHelp':
+    'Introduce un subdominio (ej. portal) o un dominio completo (ej. {example}), o déjalo vacío para usar {example} automáticamente.',
   'settings.homepage.requireAuthLabel': 'Requerir inicio de sesión para ver la homepage',
   'settings.homepage.requireAuthHelp':
     'Desactivado por defecto para acceso inmediato. Actívalo para requerir una cuenta de StackyDeck (las tarjetas ocultas nunca se muestran).',

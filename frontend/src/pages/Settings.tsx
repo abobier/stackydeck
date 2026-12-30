@@ -1181,29 +1181,43 @@ export default function Settings({
               </label>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs text-slate-300">
-                {t('settings.homepage.domainLabel')}
-              </label>
-              <input
-                value={homepageDomain}
-                onChange={(e) => setHomepageDomain(e.target.value)}
-                placeholder={`home.${baseDomain.trim() || settings?.effective_base_domain || 'example.com'}`}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-md"
-              />
-              <p className="mt-1 text-[11px] text-slate-400">
-                {t('settings.homepage.domainHelp', {
-                  example: `home.${baseDomain.trim() || settings?.effective_base_domain || 'example.com'}`,
-                })}
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                {t('settings.homepage.dnsHint', {
-                  domain:
-                    homepageDomain.trim() ||
-                    `home.${baseDomain.trim() || settings?.effective_base_domain || 'example.com'}`,
-                })}
-              </p>
-            </div>
+            {(() => {
+              const effectiveBase =
+                baseDomain.trim() || settings?.effective_base_domain || 'example.com';
+              const defaultHomepageDomain = `apps.${effectiveBase}`;
+              const rawHomepageInput = homepageDomain.trim().toLowerCase();
+              const resolvedHomepagePreview = !rawHomepageInput
+                ? defaultHomepageDomain
+                : rawHomepageInput.includes('.')
+                  ? rawHomepageInput
+                  : `${rawHomepageInput}.${effectiveBase}`;
+              return (
+                <div>
+                  <label className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                    <span>{t('settings.homepage.domainLabel')}</span>
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                      {resolvedHomepagePreview}
+                    </span>
+                  </label>
+                  <input
+                    value={homepageDomain}
+                    onChange={(e) => setHomepageDomain(e.target.value)}
+                    placeholder={defaultHomepageDomain}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-md"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {t('settings.homepage.domainHelp', {
+                      example: defaultHomepageDomain,
+                    })}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    {t('settings.homepage.dnsHint', {
+                      domain: resolvedHomepagePreview,
+                    })}
+                  </p>
+                </div>
+              );
+            })()}
           </div>
           </>
           )}

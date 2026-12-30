@@ -1077,7 +1077,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     .await;
     assert_eq!(st, StatusCode::CREATED);
 
-    // Enable standalone homepage -> defaults to home.<base_domain>
+    // Enable standalone homepage -> defaults to apps.<base_domain>
     let (st, _, body) = send_req(
         &app,
         Method::PUT,
@@ -1091,25 +1091,25 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(body["effective_homepage_domain"], "home.example.be");
-    assert_eq!(body["homepage_url"], "http://home.example.be");
+    assert_eq!(body["effective_homepage_domain"], "apps.example.be");
+    assert_eq!(body["homepage_url"], "http://apps.example.be");
 
-    // Verify Nginx proxy host home.example.be -> stackydeck:3001 was created
+    // Verify Nginx proxy host apps.example.be -> stackydeck:3001 was created
     let (st, _, hosts) = send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::OK);
     assert!(hosts
         .as_array()
         .unwrap()
         .iter()
-        .any(|h| h["domains"][0] == "home.example.be"
+        .any(|h| h["domains"][0] == "apps.example.be"
             && h["forward_host"] == "stackydeck"
             && h["forward_port"] == 3001));
 
-    // Check /api/auth/status with Host: home.example.be
+    // Check /api/auth/status with Host: apps.example.be
     let status_req = Request::builder()
         .method(Method::GET)
         .uri("/api/auth/status")
-        .header(header::HOST, "home.example.be")
+        .header(header::HOST, "apps.example.be")
         .body(Body::empty())
         .unwrap();
     let status_resp = app.clone().oneshot(status_req).await.unwrap();
@@ -1135,7 +1135,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let deck_status_bytes = deck_status_resp.into_body().collect().await.unwrap().to_bytes();
     let deck_status_json: Value = serde_json::from_slice(&deck_status_bytes).unwrap();
     assert_eq!(deck_status_json["homepage_mode"], false);
-    assert_eq!(deck_status_json["homepage_url"], "http://home.example.be");
+    assert_eq!(deck_status_json["homepage_url"], "http://apps.example.be");
     assert!(deck_status_json["homepage_deck_url"].is_null());
 
     // Public access returns only non-hidden tiles
@@ -1145,12 +1145,12 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["display_name"], "Public App");
 
-    // Strict isolation: admin/control/login routes are blocked on home.example.be even with superadmin cookie
+    // Strict isolation: admin/control/login routes are blocked on apps.example.be even with superadmin cookie
     for path in ["/api/settings", "/api/containers", "/api/apps"] {
         let req = Request::builder()
             .method(Method::GET)
             .uri(path)
-            .header(header::HOST, "home.example.be")
+            .header(header::HOST, "apps.example.be")
             .header(header::COOKIE, &sa_cookie)
             .body(Body::empty())
             .unwrap();
@@ -1160,7 +1160,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let login_blocked_req = Request::builder()
         .method(Method::POST)
         .uri("/api/auth/login")
-        .header(header::HOST, "home.example.be")
+        .header(header::HOST, "apps.example.be")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "username": "admin@example.be", "password": "wrong" }).to_string(),
@@ -1193,7 +1193,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let login_allowed_req = Request::builder()
         .method(Method::POST)
         .uri("/api/auth/login")
-        .header(header::HOST, "home.example.be")
+        .header(header::HOST, "apps.example.be")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(
             json!({ "username": "admin@example.be", "password": "wrong" }).to_string(),
@@ -1206,8 +1206,8 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::OK);
 
-    // Bidirectional SSO cookies: login on deck.example.be and home.example.be set Domain=example.be
-    for host in ["deck.example.be", "home.example.be"] {
+    // Bidirectional SSO cookies: login on deck.example.be and apps.example.be set Domain=example.be
+    for host in ["deck.example.be", "apps.example.be"] {
         let login_ok_req = Request::builder()
             .method(Method::POST)
             .uri("/api/auth/login")
@@ -1240,11 +1240,11 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
         );
     }
 
-    // Logout on home.example.be clears both host-only and shared Domain=example.be cookies
+    // Logout on apps.example.be clears both host-only and shared Domain=example.be cookies
     let logout_req = Request::builder()
         .method(Method::POST)
         .uri("/api/auth/logout")
-        .header(header::HOST, "home.example.be")
+        .header(header::HOST, "apps.example.be")
         .body(Body::empty())
         .unwrap();
     let logout_resp = app.clone().oneshot(logout_req).await.unwrap();
@@ -1261,6 +1261,31 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     assert!(logout_cookies
         .iter()
         .any(|c| c.contains("Max-Age=0") && c.contains("Domain=example.be")));
+
+    // Custom subdomain label resolves against base_domain, and clearing resets to apps.<base_domain>
+    let (st, _, sub_body) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "homepage_domain": "portal" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sub_body["effective_homepage_domain"], "portal.example.be");
+    assert_eq!(sub_body["homepage_url"], "http://portal.example.be");
+
+    let (st, _, reset_body) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "homepage_domain": "" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(reset_body["effective_homepage_domain"], "apps.example.be");
+    assert_eq!(reset_body["homepage_url"], "http://apps.example.be");
 
     // Disable -> 404 again and proxy host removed
     let (st, _, _) = send_req(
@@ -1281,7 +1306,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|h| h["domains"][0] == "home.example.be"));
+        .any(|h| h["domains"][0] == "apps.example.be"));
 
     // Once disabled, /api/auth/status on deck host must no longer expose homepage_url
     let disabled_status_req = Request::builder()

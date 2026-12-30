@@ -38,6 +38,28 @@ fn domain_regex() -> &'static Regex {
     })
 }
 
+fn subdomain_label_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$").unwrap())
+}
+
+pub fn resolve_homepage_domain(
+    configured: Option<&str>,
+    base_domain: Option<&str>,
+) -> Option<String> {
+    let trimmed = configured.unwrap_or("").trim().to_lowercase();
+    if trimmed.is_empty() {
+        return base_domain.map(|b| format!("apps.{b}"));
+    }
+    if domain_regex().is_match(&trimmed) {
+        Some(trimmed)
+    } else if subdomain_label_regex().is_match(&trimmed) {
+        base_domain.map(|b| format!("{trimmed}.{b}"))
+    } else {
+        None
+    }
+}
+
 fn env_key_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap())
@@ -244,10 +266,9 @@ pub fn effective_homepage_require_auth(state: &AppState) -> bool {
 }
 
 pub fn effective_homepage_domain(state: &AppState) -> Option<String> {
-    read_setting(&state.db, "homepage_domain")
-        .map(|s| s.to_lowercase())
-        .filter(|s| domain_regex().is_match(s))
-        .or_else(|| effective_base_domain(state).map(|b| format!("home.{b}")))
+    let configured = read_setting(&state.db, "homepage_domain");
+    let base = effective_base_domain(state);
+    resolve_homepage_domain(configured.as_deref(), base.as_deref())
 }
 
 pub fn read_homepage_proxy_host_id(state: &AppState) -> Option<i64> {
@@ -573,8 +594,11 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
     }
     if let Some(domain) = p.homepage_domain.as_deref() {
         let t = domain.trim();
-        if !t.is_empty() && !domain_regex().is_match(t) {
-            return Err("Invalid homepage domain (e.g. home.example.com).".to_string());
+        if !t.is_empty() && !domain_regex().is_match(t) && !subdomain_label_regex().is_match(t) {
+            return Err(
+                "Invalid homepage domain or subdomain (e.g. apps.example.com or apps)."
+                    .to_string(),
+            );
         }
     }
     if let Some(email) = p.ssl_email.as_deref() {
@@ -649,18 +673,11 @@ pub async fn update_settings(
         None => effective_base_domain(&state),
     };
     let next_homepage_domain = match payload.homepage_domain.as_deref() {
-        Some(raw) => {
-            let trimmed = raw.trim().to_lowercase();
-            if trimmed.is_empty() {
-                next_base_domain.as_ref().map(|b| format!("home.{b}"))
-            } else {
-                Some(trimmed)
-            }
+        Some(raw) => resolve_homepage_domain(Some(raw), next_base_domain.as_deref()),
+        None => {
+            let existing = read_setting(&state.db, "homepage_domain");
+            resolve_homepage_domain(existing.as_deref(), next_base_domain.as_deref())
         }
-        None => read_setting(&state.db, "homepage_domain")
-            .map(|s| s.to_lowercase())
-            .filter(|s| domain_regex().is_match(s))
-            .or_else(|| next_base_domain.as_ref().map(|b| format!("home.{b}"))),
     };
     if next_homepage_enabled {
         let Some(ref dom) = next_homepage_domain else {
@@ -926,7 +943,7 @@ mod tests {
             stack_logs_refresh_secs: Some(10),
             include_prereleases: Some(true),
             homepage_enabled: Some(true),
-            homepage_domain: Some("home.example.be".to_string()),
+            homepage_domain: Some("apps.example.be".to_string()),
             homepage_require_auth: Some(false),
             storage_mode: Some("separate".to_string()),
             stacks_dir: Some("/opt/stacks".to_string()),
@@ -952,6 +969,12 @@ mod tests {
             configs_dir: Some("".to_string()),
             data_dir: Some("".to_string()),
             global_env: Some("".to_string()),
+        })
+        .is_ok());
+
+        assert!(validate_settings_payload(&UpdateSettingsPayload {
+            homepage_domain: Some("portal".to_string()),
+            ..Default::default()
         })
         .is_ok());
 

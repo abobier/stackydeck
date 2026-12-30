@@ -474,7 +474,7 @@ fn is_allowed_homepage_api_request(method: &Method, path: &str, require_auth: bo
         || (require_auth && *method == Method::POST && path == "/api/auth/login")
 }
 
-/// Strictly isolates the standalone Homepage domain (`home.<base_domain>`) so only static
+/// Strictly isolates the standalone Homepage domain (`apps.<base_domain>`) so only static
 /// assets and the minimal homepage API allowlist are reachable on that host.
 pub async fn enforce_homepage_host_isolation(
     State(state): State<AppState>,

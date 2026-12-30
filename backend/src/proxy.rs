@@ -575,7 +575,7 @@ pub fn homepage_domain_conflicts_with_other_host(state: &AppState, domain: &str)
         .unwrap_or(false)
 }
 
-/// Synchronizes the optional standalone Homepage Nginx proxy host (e.g. `home.example.be -> stackydeck:3001`)
+/// Synchronizes the optional standalone Homepage Nginx proxy host (e.g. `apps.example.be -> stackydeck:3001`)
 /// and provisions its Let's Encrypt certificate asynchronously when an SSL email is configured.
 pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
     let enabled = crate::settings::effective_homepage_enabled(state);

@@ -812,12 +812,13 @@ export const de: Record<TranslationKey, string> = {
   'shell.tooltip.openHome': 'Home öffnen ({url})',
   'settings.homepage.title': 'Eigenständige Startseite (Homepage)',
   'settings.homepage.subtitle':
-    'Stellt einen schreibgeschützten App-Launcher auf einer eigenen Domain (z. B. home.beispiel.de) getrennt vom Admin-Deck bereit.',
+    'Stellt einen schreibgeschützten App-Launcher auf einer eigenen Domain (z. B. apps.beispiel.de) getrennt vom Admin-Deck bereit.',
   'settings.homepage.enableLabel': 'Eigenständige Startseite aktivieren',
   'settings.homepage.enableHelp':
     'Erstellt automatisch einen Nginx-Reverse-Proxy-Host und beantragt ein Let’s-Encrypt-SSL-Zertifikat für die Homepage-Domain.',
-  'settings.homepage.domainLabel': 'Homepage-Domain',
-  'settings.homepage.domainHelp': 'Leer lassen, um automatisch {example} zu verwenden.',
+  'settings.homepage.domainLabel': 'Homepage-Domain oder Subdomain',
+  'settings.homepage.domainHelp':
+    'Gib eine Subdomain (z. B. portal) oder eine vollständige Domain (z. B. {example}) ein, oder lasse das Feld leer, um automatisch {example} zu verwenden.',
   'settings.homepage.requireAuthLabel': 'Anmeldung für die Startseite erforderlich',
   'settings.homepage.requireAuthHelp':
     'Standardmäßig deaktiviert für sofortigen Zugriff. Aktivieren, um ein StackyDeck-Konto zu verlangen (versteckte Kacheln werden nie angezeigt).',

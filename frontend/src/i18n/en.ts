@@ -808,12 +808,13 @@ export const en = {
   'shell.tooltip.openHome': 'Open Home ({url})',
   'settings.homepage.title': 'Standalone Homepage',
   'settings.homepage.subtitle':
-    'Expose a clean read-only app launcher on a dedicated domain (e.g. home.example.com) separate from the admin deck.',
+    'Expose a clean read-only app launcher on a dedicated domain (e.g. apps.example.com) separate from the admin deck.',
   'settings.homepage.enableLabel': 'Enable standalone homepage',
   'settings.homepage.enableHelp':
     'Automatically creates a Nginx reverse proxy host and requests a Let’s Encrypt SSL certificate for the homepage domain.',
-  'settings.homepage.domainLabel': 'Homepage domain',
-  'settings.homepage.domainHelp': 'Leave empty to use {example} automatically.',
+  'settings.homepage.domainLabel': 'Homepage domain or subdomain',
+  'settings.homepage.domainHelp':
+    'Enter a subdomain (e.g. portal) or full domain (e.g. {example}), or leave empty to use {example} automatically.',
   'settings.homepage.requireAuthLabel': 'Require login to view homepage',
   'settings.homepage.requireAuthHelp':
     'Disabled by default for instant access. Enable to require a StackyDeck account (hidden tiles are never exposed on the homepage).',
