@@ -432,31 +432,29 @@ export default function App() {
       <div className="flex min-h-screen flex-col bg-slate-950">
         <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md">
           <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 shrink-0 rounded-lg" />
-                <div className="min-w-0">
-                  <div className="truncate text-sm font-bold text-white">
-                    {auth.homepage_server_name || 'StackyDeck'}
-                  </div>
-                  <div className="truncate text-[11px] text-slate-400">{t('homepage.title')}</div>
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 shrink-0 rounded-lg" />
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-white">
+                  {auth.homepage_server_name || 'StackyDeck'}
                 </div>
+                <div className="truncate text-[11px] text-slate-400">{t('homepage.title')}</div>
               </div>
-              {auth.homepage_deck_url && (
-                <a
-                  href={auth.homepage_deck_url}
-                  title={t('homepage.tooltip.openDeck', { url: auth.homepage_deck_url })}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
-                  <span>{t('homepage.openDeck')}</span>
-                  <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-80" />
-                </a>
-              )}
             </div>
             <div className="flex shrink-0 items-center gap-2">
               <ThemeToggle />
               <LangToggle />
+              {auth.homepage_deck_url && (
+                <a
+                  href={auth.homepage_deck_url}
+                  title={t('homepage.tooltip.openDeck', { url: auth.homepage_deck_url })}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t('homepage.openDeck')}</span>
+                  <ArrowUpRight className="h-3 w-3 shrink-0 opacity-80" />
+                </a>
+              )}
               {auth.authenticated && (
                 <>
                   <span className="hidden max-w-[160px] truncate text-xs text-slate-300 sm:inline">
@@ -627,17 +625,6 @@ export default function App() {
             </div>
           </button>
           <div className="flex items-center gap-1.5 md:hidden">
-            {auth.homepage_url && (
-              <a
-                href={auth.homepage_url}
-                title={t('shell.tooltip.openHome', { url: auth.homepage_url })}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
-              >
-                <Home className="h-3.5 w-3.5 shrink-0" />
-                <span>{t('shell.openHome')}</span>
-                <ArrowUpRight className="h-3 w-3 shrink-0 opacity-80" />
-              </a>
-            )}
             {isAdmin && currentVersion && (
               <div className="inline-flex items-center gap-1">
                 <button
@@ -678,6 +665,17 @@ export default function App() {
             )}
             <ThemeToggle />
             <LangToggle />
+            {auth.homepage_url && (
+              <a
+                href={auth.homepage_url}
+                title={t('shell.tooltip.openHome', { url: auth.homepage_url })}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
+              >
+                <Home className="h-3 w-3 shrink-0" />
+                <span>{t('shell.openHome')}</span>
+                <ArrowUpRight className="h-3 w-3 shrink-0 opacity-80" />
+              </a>
+            )}
             <button
               onClick={() => setPage('settings')}
               title={t('shell.nav.settings')}
@@ -698,22 +696,6 @@ export default function App() {
             </button>
           </div>
         </div>
-
-        {auth.homepage_url && (
-          <div className="hidden border-b border-slate-800 px-3 py-2.5 md:block">
-            <a
-              href={auth.homepage_url}
-              title={t('shell.tooltip.openHome', { url: auth.homepage_url })}
-              className="flex w-full items-center justify-between gap-2 rounded-lg bg-sky-600 px-3 py-2 text-xs font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
-            >
-              <span className="inline-flex items-center gap-2">
-                <Home className="h-4 w-4 shrink-0" />
-                <span>{t('shell.openHome')}</span>
-              </span>
-              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 opacity-80" />
-            </a>
-          </div>
-        )}
 
         <nav className="hidden flex-1 flex-col gap-1 overflow-y-auto p-3 md:flex">
           {primaryNavItems.map((item) => (
@@ -848,6 +830,17 @@ export default function App() {
             <div className="flex shrink-0 items-center gap-1.5">
               <ThemeToggle />
               <LangToggle />
+              {auth.homepage_url && (
+                <a
+                  href={auth.homepage_url}
+                  title={t('shell.tooltip.openHome', { url: auth.homepage_url })}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-600 px-2 py-1 text-[11px] font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
+                >
+                  <Home className="h-3 w-3 shrink-0" />
+                  <span>{t('shell.openHome')}</span>
+                  <ArrowUpRight className="hidden h-3 w-3 shrink-0 opacity-80 lg:inline" />
+                </a>
+              )}
             </div>
           </div>
         </div>

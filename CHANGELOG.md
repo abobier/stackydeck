@@ -2,6 +2,9 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.13]
+- **Shortcuts placed beside language selector (`frontend/src/App.tsx`)**: moves the **Deck** shortcut on the standalone Homepage header, and the **Home** shortcut in StackyDeck's desktop sidebar footer and mobile top bar, immediately to the right of `<LangToggle />` with matching compact styling.
+
 ## [v0.7.12]
 - **Shortcut to standalone Homepage from StackyDeck (`Home`)**:
   - Exposes `homepage_url` on `GET /api/auth/status` when authenticated on the admin deck host and the standalone Homepage is enabled (resolving `https://` or `http://` based on SSL status, returning `null` when disabled, unauthenticated, or in homepage mode).
