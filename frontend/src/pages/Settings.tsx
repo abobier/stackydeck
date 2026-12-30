@@ -12,6 +12,8 @@ import {
   FolderOpen,
   FileKey,
   AlertTriangle,
+  ExternalLink,
+  Home,
   Plus,
   Users,
   Trash2,
@@ -125,6 +127,9 @@ export default function Settings({
     DEFAULT_STACK_LOGS_REFRESH_SECS
   );
   const [includePrereleases, setIncludePrereleases] = useState(false);
+  const [homepageEnabled, setHomepageEnabled] = useState(false);
+  const [homepageDomain, setHomepageDomain] = useState('');
+  const [homepageRequireAuth, setHomepageRequireAuth] = useState(false);
   const [storageMode, setStorageMode] = useState<StorageMode>('unified');
   const [stacksDir, setStacksDir] = useState('');
   const [configsDir, setConfigsDir] = useState('');
@@ -159,6 +164,9 @@ export default function Settings({
       setRetentionHours(data.metrics_retention_hours);
       setStackLogsRefreshSecs(data.stack_logs_refresh_secs ?? DEFAULT_STACK_LOGS_REFRESH_SECS);
       setIncludePrereleases(Boolean(data.include_prereleases));
+      setHomepageEnabled(Boolean(data.homepage_enabled));
+      setHomepageDomain(data.homepage_domain ?? '');
+      setHomepageRequireAuth(Boolean(data.homepage_require_auth));
       setStorageMode(data.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(data.stacks_dir);
       setConfigsDir(data.configs_dir);
@@ -332,6 +340,9 @@ export default function Settings({
         metrics_retention_hours: Number(retentionHours),
         stack_logs_refresh_secs: Number(stackLogsRefreshSecs),
         include_prereleases: includePrereleases,
+        homepage_enabled: homepageEnabled,
+        homepage_domain: homepageDomain.trim(),
+        homepage_require_auth: homepageRequireAuth,
         storage_mode: storageMode,
         stacks_dir: stacksDir,
         global_env: globalEnv,
@@ -351,6 +362,9 @@ export default function Settings({
       setRetentionHours(updated.metrics_retention_hours);
       setStackLogsRefreshSecs(updated.stack_logs_refresh_secs ?? DEFAULT_STACK_LOGS_REFRESH_SECS);
       setIncludePrereleases(Boolean(updated.include_prereleases));
+      setHomepageEnabled(Boolean(updated.homepage_enabled));
+      setHomepageDomain(updated.homepage_domain ?? '');
+      setHomepageRequireAuth(Boolean(updated.homepage_require_auth));
       setStorageMode(updated.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(updated.stacks_dir);
       setConfigsDir(updated.configs_dir);
@@ -1075,6 +1089,101 @@ export default function Settings({
                 </p>
               </div>
             </label>
+          </div>
+
+          {/* Standalone Homepage */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Home className="h-4 w-4 text-emerald-400" />
+                  {t('settings.homepage.title')}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {t('settings.homepage.subtitle')}
+                </p>
+              </div>
+              {settings?.homepage_enabled && settings.homepage_url && (
+                <a
+                  href={settings.homepage_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={t('settings.homepage.tooltip.openLink')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+                >
+                  {settings.homepage_ssl_active && <Lock className="h-3 w-3" />}
+                  <span className="font-mono">{settings.homepage_url}</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
+
+            {settings?.homepage_proxy_warning && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                <span>{settings.homepage_proxy_warning}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
+                <input
+                  type="checkbox"
+                  checked={homepageEnabled}
+                  onChange={(e) => setHomepageEnabled(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500"
+                />
+                <div>
+                  <div className="font-medium text-slate-200">
+                    {t('settings.homepage.enableLabel')}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    {t('settings.homepage.enableHelp')}
+                  </p>
+                </div>
+              </label>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
+                <input
+                  type="checkbox"
+                  checked={homepageRequireAuth}
+                  onChange={(e) => setHomepageRequireAuth(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
+                />
+                <div>
+                  <div className="font-medium text-slate-200">
+                    {t('settings.homepage.requireAuthLabel')}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    {t('settings.homepage.requireAuthHelp')}
+                  </p>
+                </div>
+              </label>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-slate-300">
+                {t('settings.homepage.domainLabel')}
+              </label>
+              <input
+                value={homepageDomain}
+                onChange={(e) => setHomepageDomain(e.target.value)}
+                placeholder={`home.${baseDomain.trim() || settings?.effective_base_domain || 'example.com'}`}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-md"
+              />
+              <p className="mt-1 text-[11px] text-slate-400">
+                {t('settings.homepage.domainHelp', {
+                  example: `home.${baseDomain.trim() || settings?.effective_base_domain || 'example.com'}`,
+                })}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                {t('settings.homepage.dnsHint', {
+                  domain:
+                    homepageDomain.trim() ||
+                    `home.${baseDomain.trim() || settings?.effective_base_domain || 'example.com'}`,
+                })}
+              </p>
+            </div>
           </div>
           </>
           )}

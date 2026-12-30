@@ -2,6 +2,17 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.6]
+- **Standalone Homepage on a dedicated domain (`home.<base_domain>`)**:
+  - Adds opt-in **Standalone Homepage** settings in **Settings → General** (`homepage_enabled`, optional custom `homepage_domain` defaulting to `home.<base_domain>`, and `homepage_require_auth`).
+  - Automatically creates/updates/removes the Nginx reverse proxy host (`home.<base_domain> -> stackydeck:3001`) and provisions Let's Encrypt SSL certificates in the background when an SSL email is configured.
+  - Detects the homepage domain via `X-Forwarded-Host` / `Host` in `/api/auth/status` (`homepage_mode`, hiding admin defaults), serves a clean read-only app launcher without the admin sidebar via `GET /api/homepage/apps` (excluding hidden tiles, returning `404` when disabled and `401` when auth is required without a session).
+- **Per-container image update check & single-container update (`Containers`)**:
+  - Adds `GET /api/containers/updates` comparing local image IDs/digests with remote registry digests via `inspect_registry_image` (deduplicated, bounded concurrency, 10-minute cache auto-invalidated on updates).
+  - Adds `POST /api/containers/:id/update` to update a single container (`docker compose pull <service> && up -d --no-deps <service>` for managed Compose services, or image pull + restart for standalone containers), protected by admin RBAC, system container blocking (`403`), and concurrency guards (`409`).
+  - Displays **Check updates** button, update count badges, per-row status badges (**Update available** / **Up to date**), and a single-container update button & confirmation modal on both desktop and mobile views.
+- **Translations & tests**: updates all 5 locales (`en`, `fr`, `es`, `it`, `de`, `700 / 700` keys with full placeholder parity), adds Rust unit tests (`docker_api.rs`, `auth.rs`, `settings.rs`) and integration tests (`integration_tests.rs`).
+
 ## [v0.7.5]
 - **Fix stale & false-positive host APT updates (`backend/src/system_updates.rs`, `frontend/src/pages/Dashboard.tsx`)**:
   - Parses `NotAutomatic` / `ButAutomaticUpgrades` from `*_InRelease` / `*_Release` files so `experimental` is skipped and `*-backports` / `*-proposed` only apply to packages already installed from backports (`~bpo` / `backport`).

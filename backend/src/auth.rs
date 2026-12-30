@@ -37,6 +37,9 @@ pub struct AuthStatus {
     pub ssl_email: Option<String>,
     pub version: String,
     pub is_prerelease: bool,
+    pub homepage_mode: bool,
+    pub homepage_require_auth: bool,
+    pub homepage_server_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -287,6 +290,45 @@ pub fn bootstrap_admin_user(state: &AppState) {
     }
 }
 
+pub fn extract_request_host(headers: &HeaderMap) -> Option<String> {
+    let raw = headers
+        .get("x-forwarded-host")
+        .or_else(|| headers.get(header::HOST))
+        .and_then(|v| v.to_str().ok())?;
+    let first = raw.split(',').next()?.trim();
+    if first.is_empty() {
+        return None;
+    }
+    let host = if first.starts_with('[') {
+        first
+            .split(']')
+            .next()
+            .map(|h| format!("{h}]"))
+            .unwrap_or_else(|| first.to_string())
+    } else if let Some((h, port)) = first.rsplit_once(':') {
+        if port.chars().all(|c| c.is_ascii_digit()) {
+            h.to_string()
+        } else {
+            first.to_string()
+        }
+    } else {
+        first.to_string()
+    };
+    let clean = host.trim().to_lowercase();
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+pub fn is_request_authenticated(state: &AppState, headers: &HeaderMap) -> bool {
+    extract_token_from_headers(headers)
+        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
+        .and_then(|c| lookup_user_record(&state.db, &c.sub))
+        .is_some()
+}
+
 pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
     let initialized = has_any_user(&state).unwrap_or(false);
     let claims = extract_token_from_headers(&headers)
@@ -304,29 +346,51 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
     };
     let is_admin = role.as_deref().map(is_admin_role).unwrap_or(false);
 
+    let req_host = extract_request_host(&headers);
+    let homepage_mode = crate::settings::effective_homepage_enabled(&state)
+        && crate::settings::effective_homepage_domain(&state)
+            .as_deref()
+            .zip(req_host.as_deref())
+            .map(|(cfg, req)| cfg.eq_ignore_ascii_case(req))
+            .unwrap_or(false);
+    let homepage_require_auth = if homepage_mode {
+        crate::settings::effective_homepage_require_auth(&state)
+    } else {
+        false
+    };
+    let homepage_server_name = if homepage_mode {
+        let (detected_hostname, _) = crate::settings::get_detected_host();
+        Some(crate::settings::effective_server_name(&detected_hostname))
+    } else {
+        None
+    };
+
     Json(AuthStatus {
         initialized,
         authenticated,
         username,
         role,
         must_change_password,
-        default_username: if !authenticated || is_admin {
+        default_username: if !homepage_mode && (!authenticated || is_admin) {
             state.config.admin_email.clone()
         } else {
             None
         },
-        base_domain: if is_admin {
+        base_domain: if !homepage_mode && is_admin {
             crate::settings::effective_base_domain(&state)
         } else {
             None
         },
-        ssl_email: if is_admin {
+        ssl_email: if !homepage_mode && is_admin {
             crate::settings::effective_ssl_email(&state)
         } else {
             None
         },
         version: state.config.app_version.clone(),
         is_prerelease: crate::update::is_prerelease_version(&state.config.app_version),
+        homepage_mode,
+        homepage_require_auth,
+        homepage_server_name,
     })
 }
 
@@ -1324,5 +1388,29 @@ mod tests {
         let deleted = delete_user(State(state.clone()), admin_headers, Path(viewer_id)).await;
         assert_eq!(deleted.status(), StatusCode::OK);
         assert!(lookup_user_record(&state.db, "viewer@example.com").is_none());
+    }
+
+    #[test]
+    fn extracts_normalized_request_host_from_headers() {
+        let mut h = HeaderMap::new();
+        h.insert(header::HOST, HeaderValue::from_static("Home.Example.BE:443"));
+        assert_eq!(extract_request_host(&h).as_deref(), Some("home.example.be"));
+
+        h.insert(
+            "x-forwarded-host",
+            HeaderValue::from_static("apps.example.be:8443, deck.example.be"),
+        );
+        assert_eq!(extract_request_host(&h).as_deref(), Some("apps.example.be"));
+
+        let mut h_bare = HeaderMap::new();
+        h_bare.insert(header::HOST, HeaderValue::from_static("home.example.be"));
+        assert_eq!(
+            extract_request_host(&h_bare).as_deref(),
+            Some("home.example.be")
+        );
+
+        let mut h_v6 = HeaderMap::new();
+        h_v6.insert(header::HOST, HeaderValue::from_static("[::1]:3001"));
+        assert_eq!(extract_request_host(&h_v6).as_deref(), Some("[::1]"));
     }
 }

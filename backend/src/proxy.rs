@@ -486,6 +486,197 @@ pub async fn bootstrap_admin_host(state: AppState) {
     }
 }
 
+pub fn homepage_host_ssl_active(state: &AppState) -> bool {
+    let host_opt = crate::settings::read_homepage_proxy_host_id(state)
+        .and_then(|id| load_host_by_id(state, id).ok().flatten())
+        .or_else(|| {
+            let dom = crate::settings::effective_homepage_domain(state)?;
+            load_all_hosts(state).ok()?.into_iter().find(|h| {
+                h.is_protected && h.domains.iter().any(|d| d.eq_ignore_ascii_case(&dom))
+            })
+        });
+    match host_opt {
+        Some(h) => h.enabled && h.ssl_enabled && h.cert_exists,
+        None => false,
+    }
+}
+
+pub fn homepage_domain_conflicts_with_other_host(state: &AppState, domain: &str) -> bool {
+    let needle = domain.trim().to_lowercase();
+    let managed_id = crate::settings::read_homepage_proxy_host_id(state);
+    load_all_hosts(state)
+        .ok()
+        .map(|hosts| {
+            hosts.into_iter().any(|h| {
+                Some(h.id) != managed_id
+                    && !h.is_protected
+                    && h.domains.iter().any(|d| d.eq_ignore_ascii_case(&needle))
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Synchronizes the optional standalone Homepage Nginx proxy host (e.g. `home.example.be -> stackydeck:3001`)
+/// and provisions its Let's Encrypt certificate asynchronously when an SSL email is configured.
+pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
+    let enabled = crate::settings::effective_homepage_enabled(state);
+    let domain_opt = crate::settings::effective_homepage_domain(state);
+    let is_admin_domain = |d: &str| {
+        state
+            .config
+            .admin_domain
+            .as_deref()
+            .map(|a| a.eq_ignore_ascii_case(d))
+            .unwrap_or(false)
+    };
+
+    if !enabled || domain_opt.is_none() {
+        if let Some(host_id) = crate::settings::read_homepage_proxy_host_id(state) {
+            if let Ok(Some(host)) = load_host_by_id(state, host_id) {
+                let touches_admin = host.domains.iter().any(|d| is_admin_domain(d));
+                if !touches_admin {
+                    let path = conf_path(&state.config.nginx_conf_dir, host_id);
+                    let _ = fs::remove_file(&path);
+                    if let Ok(conn) = state.db.lock() {
+                        let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [host_id]);
+                    }
+                    let _ = crate::settings::write_homepage_proxy_host_id(state, None);
+                    let _ = test_and_reload_nginx(state).await;
+                }
+            } else {
+                let _ = crate::settings::write_homepage_proxy_host_id(state, None);
+            }
+        }
+        return Ok(());
+    }
+
+    let domain = domain_opt.unwrap();
+    if is_admin_domain(&domain) {
+        return Err("Homepage domain cannot match the StackyDeck admin domain.".to_string());
+    }
+    if homepage_domain_conflicts_with_other_host(state, &domain) {
+        return Err(format!(
+            "Domain '{domain}' is already used by another proxy host."
+        ));
+    }
+
+    let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
+    let cert_exists = cert_path(&state.config.letsencrypt_dir, &domain).exists();
+    let now = Utc::now().timestamp();
+
+    let existing_id = crate::settings::read_homepage_proxy_host_id(state)
+        .and_then(|id| load_host_by_id(state, id).ok().flatten())
+        .filter(|h| !h.domains.iter().any(|d| is_admin_domain(d)))
+        .map(|h| h.id)
+        .or_else(|| {
+            load_all_hosts(state).ok().and_then(|hosts| {
+                hosts
+                    .into_iter()
+                    .find(|h| {
+                        h.is_protected
+                            && !h.domains.iter().any(|d| is_admin_domain(d))
+                            && h.domains.iter().any(|d| d.eq_ignore_ascii_case(&domain))
+                    })
+                    .map(|h| h.id)
+            })
+        });
+
+    let host_id = match existing_id {
+        Some(id) => {
+            let conn = state.db.lock().map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE proxy_hosts
+                 SET domains = ?1, scheme = 'http', forward_host = 'stackydeck', forward_port = 3001,
+                     ssl_enabled = ?2, force_ssl = 1, enabled = 1, ssl_email = ?3, updated_at = ?4
+                 WHERE id = ?5",
+                rusqlite::params![domain, if cert_exists { 1 } else { 0 }, email, now, id],
+            )
+            .map_err(|e| format!("Failed to update homepage proxy host: {e}"))?;
+            id
+        }
+        None => {
+            let conn = state.db.lock().map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at)
+                 VALUES (?1, 'http', 'stackydeck', 3001, ?2, 1, 0, '10m', '', 1, ?3, ?4, ?4)",
+                rusqlite::params![domain, if cert_exists { 1 } else { 0 }, email, now],
+            )
+            .map_err(|e| format!("Failed to create homepage proxy host: {e}"))?;
+            conn.last_insert_rowid()
+        }
+    };
+
+    crate::settings::write_homepage_proxy_host_id(state, Some(host_id))?;
+
+    let host = load_host_by_id(state, host_id)
+        .map_err(|e| e)?
+        .ok_or_else(|| "Homepage proxy host disappeared after save.".to_string())?;
+
+    write_and_apply_host(state, &host).await?;
+    tracing::info!("Standalone homepage proxy host configured for {domain} -> stackydeck:3001");
+
+    if !host.cert_exists && email_regex().is_match(&email) && state.docker.is_some() {
+        let state_bg = state.clone();
+        let domain_bg = domain.clone();
+        let email_bg = email.clone();
+        tokio::spawn(async move {
+            let Some(docker) = state_bg.docker.as_ref() else {
+                return;
+            };
+            tracing::info!(
+                "Automatically provisioning Let's Encrypt SSL certificate for homepage {domain_bg}..."
+            );
+            let cmd = vec![
+                "certbot".to_string(),
+                "certonly".to_string(),
+                "--webroot".to_string(),
+                "-w".to_string(),
+                "/var/www/certbot".to_string(),
+                "--email".to_string(),
+                email_bg.clone(),
+                "--agree-tos".to_string(),
+                "--non-interactive".to_string(),
+                "--keep-until-expiring".to_string(),
+                "-d".to_string(),
+                domain_bg.clone(),
+            ];
+            match exec_in_container(docker, &state_bg.config.certbot_container, cmd).await {
+                Ok((0, _)) => {
+                    if let Ok(Some(mut h)) = load_host_by_id(&state_bg, host_id) {
+                        if h.cert_exists {
+                            h.ssl_enabled = true;
+                            h.force_ssl = true;
+                            h.ssl_email = email_bg.clone();
+                            h.updated_at = Utc::now().timestamp();
+                            if write_and_apply_host(&state_bg, &h).await.is_ok() {
+                                if let Ok(conn) = state_bg.db.lock() {
+                                    let _ = conn.execute(
+                                        "UPDATE proxy_hosts SET ssl_enabled = 1, force_ssl = 1, ssl_email = ?1, updated_at = ?2 WHERE id = ?3",
+                                        rusqlite::params![h.ssl_email, h.updated_at, host_id],
+                                    );
+                                }
+                                tracing::info!(
+                                    "SSL certificate enabled for homepage https://{domain_bg}"
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok((_, out)) => {
+                    tracing::warn!(
+                        "Automatic Certbot issuance failed for homepage {domain_bg}: {out}"
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!("Certbot exec error for homepage {domain_bg}: {e}");
+                }
+            }
+        });
+    }
+
+    Ok(())
+}
+
 pub async fn list_hosts(State(state): State<AppState>) -> Response {
     match load_all_hosts(&state) {
         Ok(hosts) => Json(hosts).into_response(),

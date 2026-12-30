@@ -13,24 +13,56 @@ use bollard::container::{
     RemoveContainerOptions, RestartContainerOptions, StatsOptions, StopContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, ResizeExecOptions, StartExecOptions, StartExecResults};
-use bollard::image::{CreateImageOptions, PruneImagesOptions};
+use bollard::image::{CreateImageOptions, ListImagesOptions, PruneImagesOptions};
 use bollard::network::PruneNetworksOptions;
 use bollard::volume::PruneVolumesOptions;
 use futures_util::future::join_all;
-use futures_util::StreamExt;
+use futures_util::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 static BULK_UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static PRUNE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+static UPDATING_CONTAINERS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+static CONTAINER_UPDATES_CACHE: OnceLock<Mutex<Option<(Instant, ContainerUpdatesResponse)>>> =
+    OnceLock::new();
+
+const CONTAINER_UPDATES_CACHE_TTL_SECS: u64 = 600;
+const REGISTRY_INSPECT_TIMEOUT_SECS: u64 = 8;
+const REGISTRY_INSPECT_CONCURRENCY: usize = 4;
 
 struct FlagGuard(&'static AtomicBool);
 
 impl Drop for FlagGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct ContainerUpdateGuard(String);
+
+impl Drop for ContainerUpdateGuard {
+    fn drop(&mut self) {
+        if let Ok(mut set) = UPDATING_CONTAINERS
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+        {
+            set.remove(&self.0);
+        }
+    }
+}
+
+fn updates_cache_lock() -> &'static Mutex<Option<(Instant, ContainerUpdatesResponse)>> {
+    CONTAINER_UPDATES_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn invalidate_container_updates_cache() {
+    if let Ok(mut guard) = updates_cache_lock().lock() {
+        *guard = None;
     }
 }
 
@@ -111,6 +143,154 @@ fn is_pullable_container_image(image: &str) -> bool {
     !trimmed.is_empty()
         && !trimmed.starts_with("sha256:")
         && !trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn is_checkable_registry_image(image: &str) -> bool {
+    is_pullable_container_image(image) && !image.contains("@sha256:")
+}
+
+fn is_valid_compose_service_name(service: &str) -> bool {
+    let s = service.trim();
+    !s.is_empty()
+        && s.len() <= 128
+        && !s.starts_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn has_explicit_image_tag(image: &str) -> bool {
+    let after_slash = image.rfind('/').map(|i| i + 1).unwrap_or(0);
+    image[after_slash..].contains(':')
+}
+
+fn extract_repo_digest(repo_digest: &str) -> Option<String> {
+    let (_, digest) = repo_digest.split_once('@')?;
+    let trimmed = digest.trim();
+    if trimmed.starts_with("sha256:") && trimmed.len() > 7 {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+fn extract_distribution_digest(val: &serde_json::Value) -> Option<String> {
+    let candidates = [
+        val.get("Descriptor").and_then(|d| d.get("digest")),
+        val.get("descriptor").and_then(|d| d.get("digest")),
+        val.get("Digest"),
+        val.get("digest"),
+    ];
+    for item in candidates.into_iter().flatten() {
+        if let Some(s) = item.as_str() {
+            let trimmed = s.trim();
+            if trimmed.starts_with("sha256:") && trimmed.len() > 7 {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+#[derive(Deserialize)]
+pub struct ContainerUpdatesQuery {
+    pub force: Option<bool>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ContainerUpdateStatus {
+    pub container_id: String,
+    pub image: String,
+    pub status: String, // "update_available" | "up_to_date" | "unknown"
+    pub update_available: bool,
+    pub local_digest: Option<String>,
+    pub remote_digest: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct ContainerUpdatesResponse {
+    pub checked_at: i64,
+    pub updates_available: usize,
+    pub items: HashMap<String, ContainerUpdateStatus>,
+}
+
+fn evaluate_container_update_status(
+    container_id: String,
+    image: String,
+    container_image_id: &str,
+    local_tag_image_id: Option<&str>,
+    local_digests: &[String],
+    remote_result: Option<&Result<String, String>>,
+) -> ContainerUpdateStatus {
+    if let Some(tag_id) = local_tag_image_id {
+        if !container_image_id.is_empty() && !tag_id.is_empty() && tag_id != container_image_id {
+            return ContainerUpdateStatus {
+                container_id,
+                image,
+                status: "update_available".to_string(),
+                update_available: true,
+                local_digest: local_digests.first().cloned(),
+                remote_digest: remote_result.and_then(|r| r.as_ref().ok().cloned()),
+                error: None,
+            };
+        }
+    }
+
+    if local_digests.is_empty() {
+        return ContainerUpdateStatus {
+            container_id,
+            image,
+            status: "unknown".to_string(),
+            update_available: false,
+            local_digest: None,
+            remote_digest: None,
+            error: remote_result.and_then(|r| r.as_ref().err().cloned()),
+        };
+    }
+
+    match remote_result {
+        Some(Ok(remote_digest)) => {
+            if local_digests.iter().any(|d| d == remote_digest) {
+                ContainerUpdateStatus {
+                    container_id,
+                    image,
+                    status: "up_to_date".to_string(),
+                    update_available: false,
+                    local_digest: Some(remote_digest.clone()),
+                    remote_digest: Some(remote_digest.clone()),
+                    error: None,
+                }
+            } else {
+                ContainerUpdateStatus {
+                    container_id,
+                    image,
+                    status: "update_available".to_string(),
+                    update_available: true,
+                    local_digest: local_digests.first().cloned(),
+                    remote_digest: Some(remote_digest.clone()),
+                    error: None,
+                }
+            }
+        }
+        Some(Err(err)) => ContainerUpdateStatus {
+            container_id,
+            image,
+            status: "unknown".to_string(),
+            update_available: false,
+            local_digest: local_digests.first().cloned(),
+            remote_digest: None,
+            error: Some(err.clone()),
+        },
+        None => ContainerUpdateStatus {
+            container_id,
+            image,
+            status: "unknown".to_string(),
+            update_available: false,
+            local_digest: local_digests.first().cloned(),
+            remote_digest: None,
+            error: None,
+        },
+    }
 }
 
 fn push_capped_lines(lines: &mut Vec<String>, items: &[String], max_items: usize) {
@@ -715,6 +895,8 @@ pub async fn update_all_containers(
         }
     }
 
+    invalidate_container_updates_cache();
+
     lines.push(String::new());
     lines.push(format!(
         "Summary: Updated stacks: {} | Updated standalone containers: {} | Skipped stopped stacks: {} | Errors: {}",
@@ -731,6 +913,428 @@ pub async fn update_all_containers(
         "updated_standalone": updated_standalone,
         "skipped_stacks": skipped_stacks,
         "errors": errors,
+        "output": lines.join("\n"),
+    }))
+    .into_response()
+}
+
+pub async fn check_container_updates(
+    State(state): State<AppState>,
+    Query(query): Query<ContainerUpdatesQuery>,
+) -> Response {
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    let force = query.force.unwrap_or(false);
+    if !force {
+        if let Ok(guard) = updates_cache_lock().lock() {
+            if let Some((ts, ref cached)) = *guard {
+                if ts.elapsed() < Duration::from_secs(CONTAINER_UPDATES_CACHE_TTL_SECS) {
+                    return (
+                        [(axum::http::header::CACHE_CONTROL, "no-store")],
+                        Json(cached.clone()),
+                    )
+                        .into_response();
+                }
+            }
+        }
+    }
+
+    let containers = match docker
+        .list_containers(Some(ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+        .await
+    {
+        Ok(c) => c,
+        Err(e) => return docker_error(format!("Docker error: {e}")),
+    };
+
+    let images = match docker
+        .list_images(Some(ListImagesOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+        .await
+    {
+        Ok(imgs) => imgs,
+        Err(e) => return docker_error(format!("Docker error: {e}")),
+    };
+
+    let mut image_id_to_digests: HashMap<String, Vec<String>> = HashMap::new();
+    let mut tag_to_image_id: HashMap<String, String> = HashMap::new();
+    for img in images {
+        let Ok(val) = serde_json::to_value(&img) else {
+            continue;
+        };
+        let img_id = val
+            .get("Id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if img_id.is_empty() {
+            continue;
+        }
+        if let Some(tags) = val.get("RepoTags").and_then(|v| v.as_array()) {
+            for tag in tags.iter().filter_map(|t| t.as_str()) {
+                if !tag.is_empty() && tag != "<none>:<none>" {
+                    tag_to_image_id.insert(tag.to_string(), img_id.clone());
+                }
+            }
+        }
+        if let Some(digests) = val.get("RepoDigests").and_then(|v| v.as_array()) {
+            let parsed: Vec<String> = digests
+                .iter()
+                .filter_map(|d| d.as_str())
+                .filter_map(extract_repo_digest)
+                .collect();
+            if !parsed.is_empty() {
+                image_id_to_digests.insert(img_id, parsed);
+            }
+        }
+    }
+
+    let mut targets: Vec<(String, String, String)> = Vec::new();
+    let mut unique_images: HashSet<String> = HashSet::new();
+
+    for c in containers {
+        let id = c.id.unwrap_or_default();
+        if id.is_empty() {
+            continue;
+        }
+        let short_id: String = id.chars().take(12).collect();
+        let name = c
+            .names
+            .as_ref()
+            .and_then(|v| v.first())
+            .map(|n| n.trim_start_matches('/').to_string())
+            .unwrap_or(short_id);
+        let stack = c
+            .labels
+            .as_ref()
+            .and_then(|l| l.get("com.docker.compose.project"))
+            .map(String::as_str);
+        if is_system_container(&name, stack, &state.config) {
+            continue;
+        }
+        let image = c.image.unwrap_or_default();
+        let image_id = c.image_id.unwrap_or_default();
+
+        let local_tag_id = tag_to_image_id
+            .get(&image)
+            .or_else(|| {
+                if has_explicit_image_tag(&image) {
+                    None
+                } else {
+                    tag_to_image_id.get(&format!("{image}:latest"))
+                }
+            })
+            .map(String::as_str);
+        let already_outdated_locally =
+            matches!(local_tag_id, Some(tag_id) if !image_id.is_empty() && tag_id != image_id);
+
+        if is_checkable_registry_image(&image)
+            && !already_outdated_locally
+            && image_id_to_digests.contains_key(&image_id)
+        {
+            unique_images.insert(image.clone());
+        }
+        targets.push((id, image, image_id));
+    }
+
+    let remote_results: HashMap<String, Result<String, String>> = stream::iter(unique_images)
+        .map(|img| {
+            let docker = docker.clone();
+            async move {
+                let res = match tokio::time::timeout(
+                    Duration::from_secs(REGISTRY_INSPECT_TIMEOUT_SECS),
+                    docker.inspect_registry_image(&img, None),
+                )
+                .await
+                {
+                    Ok(Ok(dist)) => {
+                        let val = serde_json::to_value(&dist).unwrap_or_default();
+                        extract_distribution_digest(&val)
+                            .ok_or_else(|| "Missing manifest digest from registry.".to_string())
+                    }
+                    Ok(Err(e)) => Err(e.to_string()),
+                    Err(_) => Err("Registry check timed out.".to_string()),
+                };
+                (img, res)
+            }
+        })
+        .buffer_unordered(REGISTRY_INSPECT_CONCURRENCY)
+        .collect()
+        .await;
+
+    let mut items: HashMap<String, ContainerUpdateStatus> = HashMap::new();
+    let mut updates_available = 0usize;
+    for (id, image, image_id) in targets {
+        let local_tag_id = tag_to_image_id
+            .get(&image)
+            .or_else(|| {
+                if has_explicit_image_tag(&image) {
+                    None
+                } else {
+                    tag_to_image_id.get(&format!("{image}:latest"))
+                }
+            })
+            .map(String::as_str);
+        let local_digests = image_id_to_digests
+            .get(&image_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
+        let status = evaluate_container_update_status(
+            id.clone(),
+            image.clone(),
+            &image_id,
+            local_tag_id,
+            local_digests,
+            remote_results.get(&image),
+        );
+        if status.update_available {
+            updates_available += 1;
+        }
+        items.insert(id, status);
+    }
+
+    let resp = ContainerUpdatesResponse {
+        checked_at: chrono::Utc::now().timestamp(),
+        updates_available,
+        items,
+    };
+    if let Ok(mut guard) = updates_cache_lock().lock() {
+        *guard = Some((Instant::now(), resp.clone()));
+    }
+
+    (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(resp),
+    )
+        .into_response()
+}
+
+pub async fn update_container(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    if BULK_UPDATE_IN_PROGRESS.load(Ordering::SeqCst) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "A bulk container update is currently in progress."
+            })),
+        )
+            .into_response();
+    }
+
+    let inspect = match docker.inspect_container(&id, None).await {
+        Ok(i) => i,
+        Err(e) => {
+            let msg = e.to_string();
+            let status = if msg.contains("404") || msg.contains("No such container") {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            return (
+                status,
+                Json(serde_json::json!({ "error": format!("Failed to inspect container: {msg}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let canonical_id = inspect.id.clone().unwrap_or_else(|| id.clone());
+    let name = inspect
+        .name
+        .as_deref()
+        .unwrap_or(&id)
+        .trim_start_matches('/')
+        .to_string();
+    let labels = inspect
+        .config
+        .as_ref()
+        .and_then(|c| c.labels.as_ref());
+    let stack = labels
+        .and_then(|l| l.get("com.docker.compose.project"))
+        .cloned();
+    let service = labels
+        .and_then(|l| l.get("com.docker.compose.service"))
+        .cloned();
+    let image = inspect
+        .config
+        .as_ref()
+        .and_then(|c| c.image.clone())
+        .unwrap_or_default();
+
+    if is_system_container(&name, stack.as_deref(), &state.config) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": format!(
+                    "Container '{name}' is a protected StackyDeck system container and cannot be updated here."
+                )
+            })),
+        )
+            .into_response();
+    }
+
+    {
+        let mut set = match UPDATING_CONTAINERS
+            .get_or_init(|| Mutex::new(HashSet::new()))
+            .lock()
+        {
+            Ok(g) => g,
+            Err(_) => return docker_error("Internal lock error."),
+        };
+        if !set.insert(canonical_id.clone()) {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": format!("Container '{name}' is already being updated.")
+                })),
+            )
+                .into_response();
+        }
+    }
+    let _guard = ContainerUpdateGuard(canonical_id.clone());
+
+    let managed_target = match (stack.as_deref(), service.as_deref()) {
+        (Some(s), Some(svc))
+            if crate::stacks::stack_name_regex().is_match(s)
+                && !crate::stacks::is_system_stack(s)
+                && is_valid_compose_service_name(svc) =>
+        {
+            let dir = crate::settings::effective_stacks_dir(&state).join(s);
+            if crate::stacks::find_compose_file(&dir).is_some() {
+                Some((s.to_string(), svc.to_string(), dir))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
+
+    let mut lines: Vec<String> = Vec::new();
+    let (ok, mode, command) = if let Some((stack_name, svc_name, stack_dir)) = managed_target {
+        let cmd = format!(
+            "docker compose -p {stack_name} pull {svc_name} && docker compose -p {stack_name} up -d --no-deps {svc_name}"
+        );
+        lines.push(format!("=== Stack: {stack_name} / Service: {svc_name} ==="));
+        match crate::stacks::run_compose_cmd(&state, &stack_dir, &stack_name, &["pull", &svc_name])
+            .await
+        {
+            Ok(out) => {
+                if !out.trim().is_empty() {
+                    lines.push(out);
+                }
+                match crate::stacks::run_compose_cmd(
+                    &state,
+                    &stack_dir,
+                    &stack_name,
+                    &["up", "-d", "--no-deps", &svc_name],
+                )
+                .await
+                {
+                    Ok(up_out) => {
+                        if !up_out.trim().is_empty() {
+                            lines.push(up_out);
+                        }
+                        lines.push(format!(
+                            "Container '{name}' (service '{svc_name}') updated and restarted."
+                        ));
+                        (true, "compose", cmd)
+                    }
+                    Err(err) => {
+                        lines.push(format!("ERROR: up failed: {err}"));
+                        (false, "compose", cmd)
+                    }
+                }
+            }
+            Err(err) => {
+                lines.push(format!("ERROR: pull failed: {err}"));
+                (false, "compose", cmd)
+            }
+        }
+    } else {
+        let pullable = is_pullable_container_image(&image);
+        let cmd = if pullable {
+            format!("docker pull {image} && docker restart {name}")
+        } else {
+            format!("docker restart {name}")
+        };
+        lines.push(format!("=== Container: {name} ({image}) ==="));
+        let mut pull_ok = true;
+        if pullable {
+            let (repo, tag) = crate::update::split_image_ref(&image);
+            let mut stream = docker.create_image(
+                Some(CreateImageOptions {
+                    from_image: repo,
+                    tag,
+                    ..Default::default()
+                }),
+                None,
+                None,
+            );
+            while let Some(chunk) = stream.next().await {
+                match chunk {
+                    Ok(info) => {
+                        if let Some(err) = info.error {
+                            lines.push(format!("ERROR: pull failed: {err}"));
+                            pull_ok = false;
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        lines.push(format!("ERROR: pull failed: {e}"));
+                        pull_ok = false;
+                        break;
+                    }
+                }
+            }
+            if pull_ok {
+                lines.push(format!("Pulled {repo}:{tag}."));
+            }
+        } else {
+            lines.push("Skipped image pull (local/digest-only image).".to_string());
+        }
+
+        if pull_ok {
+            match docker
+                .restart_container(&canonical_id, Some(RestartContainerOptions { t: 10 }))
+                .await
+            {
+                Ok(_) => {
+                    lines.push(format!(
+                        "Restarted '{name}' (note: standalone containers keep their original image layer unless recreated via Compose)."
+                    ));
+                    (true, "standalone", cmd)
+                }
+                Err(e) => {
+                    lines.push(format!("ERROR: restart failed: {e}"));
+                    (false, "standalone", cmd)
+                }
+            }
+        } else {
+            (false, "standalone", cmd)
+        }
+    };
+
+    invalidate_container_updates_cache();
+
+    Json(serde_json::json!({
+        "ok": ok,
+        "container": name,
+        "image": image,
+        "mode": mode,
+        "command": command,
         "output": lines.join("\n"),
     }))
     .into_response()
@@ -1267,5 +1871,82 @@ mod tests {
         assert!(!is_pullable_container_image("   "));
         assert!(!is_pullable_container_image("sha256:deadbeef"));
         assert!(!is_pullable_container_image("bad image:tag"));
+    }
+
+    #[test]
+    fn extracts_digests_and_evaluates_container_updates() {
+        assert!(is_checkable_registry_image("nginx:alpine"));
+        assert!(!is_checkable_registry_image(
+            "nginx@sha256:0123456789abcdef"
+        ));
+        assert!(!is_checkable_registry_image("sha256:deadbeef"));
+
+        assert!(is_valid_compose_service_name("web-app_1.0"));
+        assert!(!is_valid_compose_service_name(""));
+        assert!(!is_valid_compose_service_name("-bad"));
+        assert!(!is_valid_compose_service_name("bad service"));
+
+        assert_eq!(
+            extract_repo_digest("nginx@sha256:aaaa1111"),
+            Some("sha256:aaaa1111".to_string())
+        );
+        assert_eq!(extract_repo_digest("nginx:latest"), None);
+
+        let dist_upper = serde_json::json!({ "Descriptor": { "digest": "sha256:bbbb2222" } });
+        assert_eq!(
+            extract_distribution_digest(&dist_upper),
+            Some("sha256:bbbb2222".to_string())
+        );
+        let dist_lower = serde_json::json!({ "descriptor": { "digest": "sha256:cccc3333" } });
+        assert_eq!(
+            extract_distribution_digest(&dist_lower),
+            Some("sha256:cccc3333".to_string())
+        );
+
+        let local_updated = evaluate_container_update_status(
+            "c1".to_string(),
+            "nginx:alpine".to_string(),
+            "sha256:old",
+            Some("sha256:new"),
+            &["sha256:1111".to_string()],
+            None,
+        );
+        assert!(local_updated.update_available);
+        assert_eq!(local_updated.status, "update_available");
+
+        let up_to_date = evaluate_container_update_status(
+            "c2".to_string(),
+            "nginx:alpine".to_string(),
+            "sha256:same",
+            Some("sha256:same"),
+            &["sha256:1111".to_string()],
+            Some(&Ok("sha256:1111".to_string())),
+        );
+        assert!(!up_to_date.update_available);
+        assert_eq!(up_to_date.status, "up_to_date");
+
+        let remote_newer = evaluate_container_update_status(
+            "c3".to_string(),
+            "nginx:alpine".to_string(),
+            "sha256:same",
+            Some("sha256:same"),
+            &["sha256:1111".to_string()],
+            Some(&Ok("sha256:2222".to_string())),
+        );
+        assert!(remote_newer.update_available);
+        assert_eq!(remote_newer.status, "update_available");
+        assert_eq!(remote_newer.remote_digest.as_deref(), Some("sha256:2222"));
+
+        let err_status = evaluate_container_update_status(
+            "c4".to_string(),
+            "private/app:latest".to_string(),
+            "sha256:same",
+            Some("sha256:same"),
+            &["sha256:1111".to_string()],
+            Some(&Err("unauthorized".to_string())),
+        );
+        assert!(!err_status.update_available);
+        assert_eq!(err_status.status, "unknown");
+        assert_eq!(err_status.error.as_deref(), Some("unauthorized"));
     }
 }

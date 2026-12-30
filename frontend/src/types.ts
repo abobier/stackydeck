@@ -9,6 +9,9 @@ export interface AuthStatus {
   ssl_email?: string | null;
   version?: string;
   is_prerelease?: boolean;
+  homepage_mode?: boolean;
+  homepage_require_auth?: boolean;
+  homepage_server_name?: string | null;
 }
 
 export interface UserAccount {
@@ -91,6 +94,22 @@ export interface ContainerInfo {
   is_system?: boolean;
 }
 
+export interface ContainerUpdateStatus {
+  container_id: string;
+  image: string;
+  status: 'update_available' | 'up_to_date' | 'unknown' | string;
+  update_available: boolean;
+  local_digest?: string | null;
+  remote_digest?: string | null;
+  error?: string | null;
+}
+
+export interface ContainerUpdatesResponse {
+  checked_at: number;
+  updates_available: number;
+  items: Record<string, ContainerUpdateStatus>;
+}
+
 export interface StackSummary {
   name: string;
   path: string;
@@ -168,6 +187,13 @@ export interface AppSettings {
   metrics_retention_hours: number;
   stack_logs_refresh_secs: number;
   include_prereleases?: boolean;
+  homepage_enabled?: boolean;
+  homepage_domain?: string;
+  effective_homepage_domain?: string | null;
+  homepage_require_auth?: boolean;
+  homepage_ssl_active?: boolean;
+  homepage_url?: string | null;
+  homepage_proxy_warning?: string | null;
   app_version: string;
   github_repo: string;
   storage_mode: StorageMode;

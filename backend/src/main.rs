@@ -70,7 +70,8 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/auth/status", get(auth::status))
         .route("/api/auth/setup", post(auth::setup))
         .route("/api/auth/login", post(auth::login))
-        .route("/api/auth/logout", post(auth::logout));
+        .route("/api/auth/logout", post(auth::logout))
+        .route("/api/homepage/apps", get(apps::list_homepage_apps));
 
     let authenticated_api = Router::new()
         .route("/api/auth/password", post(auth::change_password))
@@ -104,10 +105,18 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         )
         // Docker container management
         .route(
+            "/api/containers/updates",
+            get(docker_api::check_container_updates),
+        )
+        .route(
             "/api/containers/update-all",
             post(docker_api::update_all_containers),
         )
         .route("/api/containers/prune", post(docker_api::prune_docker))
+        .route(
+            "/api/containers/:id/update",
+            post(docker_api::update_container),
+        )
         .route("/api/containers/:id/start", post(docker_api::start_container))
         .route("/api/containers/:id/stop", post(docker_api::stop_container))
         .route("/api/containers/:id/restart", post(docker_api::restart_container))
@@ -225,6 +234,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     metrics::spawn_collector(app_state.clone());
     proxy::sync_all_configs(&app_state).await;
     proxy::bootstrap_admin_host(app_state.clone()).await;
+    let _ = proxy::sync_homepage_host(&app_state).await;
 
     let app = build_app(app_state);
 

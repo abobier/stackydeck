@@ -773,4 +773,49 @@ export const de: Record<TranslationKey, string> = {
   'settings.updates.includePrereleasesLabel': 'Vorabversions-Updates prüfen und installieren',
   'settings.updates.includePrereleasesHelp':
     'Standardmäßig deaktiviert (nur stabile Minor-/Major-Releases). Aktivieren, um auch Patch-Vorabversionen (vX.Y.Z, Z > 0) zu prüfen und zu installieren.',
+
+  // Per-container image update check & action
+  'containers.checkUpdates': 'Updates prüfen',
+  'containers.tooltip.checkUpdates':
+    'Lokale Container-Images mit entfernten Registries vergleichen, um verfügbare Updates zu erkennen',
+  'containers.action.update': 'Container aktualisieren',
+  'containers.action.updateAvailable':
+    'Update verfügbar — neuestes Image ziehen & neu starten',
+  'containers.updates.available': 'Update verfügbar',
+  'containers.updates.upToDate': 'Aktuell',
+  'containers.updates.checking': 'Prüfe...',
+  'containers.updates.countBadge': '{count} Update(s)',
+  'containers.updates.tooltip.available': 'Lokaler Digest: {local} → Remote-Digest: {remote}',
+  'containers.updates.tooltip.upToDate': 'Entspricht dem neuesten Registry-Digest ({digest})',
+  'containers.updateOneModal.title': '{name} aktualisieren',
+  'containers.updateOneModal.descCompose':
+    'Lädt das neueste Image herunter und erstellt nur den Service „{service}“ aus dem Stack „{stack}“ neu, ohne andere Services neu zu starten.',
+  'containers.updateOneModal.descStandalone':
+    'Lädt das neueste Image für den eigenständigen Container „{name}“ herunter und startet ihn neu.',
+  'containers.updateOneModal.confirm': 'Jetzt aktualisieren',
+  'containers.updateOneModal.runningHint':
+    'Neuestes Image wird heruntergeladen und Container wird neu gestartet...',
+  'containers.updateOneModal.tooltip.cancel': 'Container-Update abbrechen',
+  'containers.updateOneModal.tooltip.confirm':
+    'Neuestes Image ziehen und diesen Container jetzt aktualisieren',
+
+  // Standalone Homepage
+  'homepage.title': 'Startseite',
+  'homepage.subtitle': 'Schnellstart für deine gehosteten Anwendungen.',
+  'homepage.loginSubtitle': 'Melde dich an, um auf deine Anwendungen zuzugreifen.',
+  'settings.homepage.title': 'Eigenständige Startseite (Homepage)',
+  'settings.homepage.subtitle':
+    'Stellt einen schreibgeschützten App-Launcher auf einer eigenen Domain (z. B. home.beispiel.de) getrennt vom Admin-Deck bereit.',
+  'settings.homepage.enableLabel': 'Eigenständige Startseite aktivieren',
+  'settings.homepage.enableHelp':
+    'Erstellt automatisch einen Nginx-Reverse-Proxy-Host und beantragt ein Let’s-Encrypt-SSL-Zertifikat für die Homepage-Domain.',
+  'settings.homepage.domainLabel': 'Homepage-Domain',
+  'settings.homepage.domainHelp': 'Leer lassen, um automatisch {example} zu verwenden.',
+  'settings.homepage.requireAuthLabel': 'Anmeldung für die Startseite erforderlich',
+  'settings.homepage.requireAuthHelp':
+    'Standardmäßig deaktiviert für sofortigen Zugriff. Aktivieren, um ein StackyDeck-Konto zu verlangen (versteckte Kacheln werden nie angezeigt).',
+  'settings.homepage.openLink': 'Startseite öffnen',
+  'settings.homepage.tooltip.openLink': 'Eigenständige Startseite in neuem Tab öffnen',
+  'settings.homepage.dnsHint':
+    'Stelle sicher, dass ein DNS-A- oder CNAME-Eintrag für {domain} auf diesen VPS verweist, damit Nginx und Let’s Encrypt SSL aktiviert werden können.',
 };

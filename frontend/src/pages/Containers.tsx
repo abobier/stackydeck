@@ -12,6 +12,8 @@ import {
   Loader2,
   Download,
   AlertTriangle,
+  ArrowUpCircle,
+  CheckCircle2,
 } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
@@ -19,7 +21,11 @@ import { apiRequest, formatBytes, wsUrl } from '../api';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
-import type { ContainerInfo } from '../types';
+import type {
+  ContainerInfo,
+  ContainerUpdatesResponse,
+  ContainerUpdateStatus,
+} from '../types';
 
 interface PruneOptionsState {
   containers: boolean;
@@ -37,6 +43,28 @@ interface UpdateAllResponse {
   skipped_stacks: string[];
   errors: string[];
   output: string;
+}
+
+interface UpdateOneResponse {
+  ok: boolean;
+  container: string;
+  image: string;
+  mode: 'compose' | 'standalone' | string;
+  command: string;
+  output: string;
+}
+
+function shortDigest(digest?: string | null): string {
+  if (!digest) return '—';
+  const trimmed = digest.trim();
+  return trimmed.length > 19 ? trimmed.slice(0, 19) : trimmed;
+}
+
+function buildUpdateOneCommandPreview(c: ContainerInfo): string {
+  if (c.stack && c.service) {
+    return `docker compose -p ${c.stack} pull ${c.service} && docker compose -p ${c.stack} up -d --no-deps ${c.service}`;
+  }
+  return `docker pull ${c.image} && docker restart ${c.name}`;
 }
 
 interface PruneResponse {
@@ -84,6 +112,28 @@ export default function Containers() {
   const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
+  const [updatesMap, setUpdatesMap] = useState<Record<string, ContainerUpdateStatus>>({});
+  const [updatesAvailableCount, setUpdatesAvailableCount] = useState(0);
+  const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [updateTarget, setUpdateTarget] = useState<ContainerInfo | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const loadContainerUpdates = async (force = false) => {
+    setCheckingUpdates(true);
+    try {
+      const data = await apiRequest<ContainerUpdatesResponse>(
+        `/api/containers/updates${force ? '?force=true' : ''}`,
+        { cache: 'no-store' }
+      );
+      setUpdatesMap(data.items || {});
+      setUpdatesAvailableCount(data.updates_available || 0);
+    } catch {
+      // ignore optional registry check errors
+    } finally {
+      setCheckingUpdates(false);
+    }
+  };
+
   const loadContainers = async (withStats = true) => {
     setLoading(true);
     setError(null);
@@ -101,6 +151,7 @@ export default function Containers() {
 
   useEffect(() => {
     loadContainers(true);
+    loadContainerUpdates(false);
   }, []);
 
   const act = async (id: string, action: 'start' | 'stop' | 'restart' | 'delete') => {
@@ -142,6 +193,7 @@ export default function Containers() {
         output: res.output || '',
       });
       await loadContainers(true);
+      await loadContainerUpdates(true);
     } catch (e: any) {
       setExecModal({
         title: t('containers.updateAllModal.title'),
@@ -151,6 +203,42 @@ export default function Containers() {
       });
     } finally {
       setBulkBusy(false);
+    }
+  };
+
+  const handleRunUpdateContainer = async (target: ContainerInfo) => {
+    const commandPreview = buildUpdateOneCommandPreview(target);
+    const modalTitle = t('containers.updateOneModal.title', { name: target.name });
+    setUpdateTarget(null);
+    setUpdatingId(target.id);
+    setExecModal({
+      title: modalTitle,
+      command: commandPreview,
+      status: 'running',
+      output: '',
+      runningHint: t('containers.updateOneModal.runningHint'),
+    });
+    try {
+      const res = await apiRequest<UpdateOneResponse>(`/api/containers/${target.id}/update`, {
+        method: 'POST',
+      });
+      setExecModal({
+        title: modalTitle,
+        command: res.command || commandPreview,
+        status: res.ok ? 'ok' : 'err',
+        output: res.output || '',
+      });
+      await loadContainers(true);
+      await loadContainerUpdates(true);
+    } catch (e: any) {
+      setExecModal({
+        title: modalTitle,
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
+    } finally {
+      setUpdatingId(null);
     }
   };
 
@@ -200,9 +288,56 @@ export default function Containers() {
   const userContainers = filtered.filter((c) => !c.is_system);
   const systemContainers = filtered.filter((c) => c.is_system);
 
+  const renderUpdateBadge = (c: ContainerInfo, isProtected: boolean) => {
+    if (isProtected) return null;
+    const info = updatesMap[c.id];
+    if (info?.update_available) {
+      return (
+        <div className="mt-1">
+          <span
+            title={t('containers.updates.tooltip.available', {
+              local: shortDigest(info.local_digest),
+              remote: shortDigest(info.remote_digest),
+            })}
+            className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-sans text-[10px] font-medium text-emerald-300 ring-1 ring-emerald-500/35"
+          >
+            <ArrowUpCircle className="h-2.5 w-2.5 shrink-0" />
+            {t('containers.updates.available')}
+          </span>
+        </div>
+      );
+    }
+    if (info?.status === 'up_to_date') {
+      return (
+        <div className="mt-1">
+          <span
+            title={t('containers.updates.tooltip.upToDate', {
+              digest: shortDigest(info.local_digest),
+            })}
+            className="inline-flex items-center gap-1 font-sans text-[10px] text-slate-500"
+          >
+            <CheckCircle2 className="h-2.5 w-2.5 shrink-0 text-emerald-500/70" />
+            {t('containers.updates.upToDate')}
+          </span>
+        </div>
+      );
+    }
+    if (checkingUpdates) {
+      return (
+        <div className="mt-1 inline-flex items-center gap-1 font-sans text-[10px] text-slate-500">
+          <Loader2 className="h-2.5 w-2.5 animate-spin text-sky-400" />
+          {t('containers.updates.checking')}
+        </div>
+      );
+    }
+    return null;
+  };
+
   const renderRows = (list: ContainerInfo[], isProtected: boolean) =>
     list.map((c) => {
       const running = c.state === 'running';
+      const updateInfo = updatesMap[c.id];
+      const hasUpdate = Boolean(!isProtected && updateInfo?.update_available);
       return (
         <tr key={c.id} className="hover:bg-slate-800/40">
           <td className="px-4 py-3">
@@ -219,8 +354,11 @@ export default function Containers() {
               {c.short_id} {c.stack ? `• stack: ${c.stack}` : ''}
             </div>
           </td>
-          <td className="max-w-[220px] truncate px-4 py-3 font-mono text-xs text-slate-300">
-            {c.image}
+          <td className="max-w-[240px] px-4 py-3 font-mono text-xs text-slate-300">
+            <div className="truncate" title={c.image}>
+              {c.image}
+            </div>
+            {renderUpdateBadge(c, isProtected)}
           </td>
           <td className="px-4 py-3">
             <span
@@ -295,6 +433,27 @@ export default function Containers() {
                     </>
                   )}
                   <IconBtn
+                    title={
+                      hasUpdate
+                        ? t('containers.action.updateAvailable')
+                        : t('containers.action.update')
+                    }
+                    onClick={() => setUpdateTarget(c)}
+                    disabled={bulkBusy || updatingId === c.id}
+                    color={hasUpdate ? 'text-emerald-300' : 'text-sky-400'}
+                    extraClass={
+                      hasUpdate
+                        ? 'bg-emerald-500/20 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
+                        : undefined
+                    }
+                  >
+                    {updatingId === c.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ArrowUpCircle className="h-3.5 w-3.5" />
+                    )}
+                  </IconBtn>
+                  <IconBtn
                     title={t('containers.action.restart')}
                     onClick={() => act(c.id, 'restart')}
                     color="text-slate-200"
@@ -329,6 +488,8 @@ export default function Containers() {
     <div className="space-y-2.5 lg:hidden">
       {list.map((c) => {
         const running = c.state === 'running';
+        const updateInfo = updatesMap[c.id];
+        const hasUpdate = Boolean(!isProtected && updateInfo?.update_available);
         return (
           <div
             key={c.id}
@@ -352,6 +513,7 @@ export default function Containers() {
                 <div className="mt-0.5 truncate font-mono text-[11px] text-slate-400">
                   {c.image}
                 </div>
+                {renderUpdateBadge(c, isProtected)}
                 <div className="text-[11px] text-slate-500">
                   {c.short_id} {c.stack ? `• stack: ${c.stack}` : ''}
                 </div>
@@ -416,6 +578,28 @@ export default function Containers() {
                       </>
                     )}
                     <IconBtn
+                      title={
+                        hasUpdate
+                          ? t('containers.action.updateAvailable')
+                          : t('containers.action.update')
+                      }
+                      onClick={() => setUpdateTarget(c)}
+                      disabled={bulkBusy || updatingId === c.id}
+                      color={hasUpdate ? 'text-emerald-300' : 'text-sky-400'}
+                      extraClass={
+                        hasUpdate
+                          ? 'bg-emerald-500/20 ring-1 ring-emerald-500/40 hover:bg-emerald-500/30'
+                          : undefined
+                      }
+                      touch
+                    >
+                      {updatingId === c.id ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <ArrowUpCircle className="h-4 w-4" />
+                      )}
+                    </IconBtn>
+                    <IconBtn
                       title={t('containers.action.restart')}
                       onClick={() => act(c.id, 'restart')}
                       color="text-slate-200"
@@ -463,6 +647,16 @@ export default function Containers() {
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            title={t('containers.tooltip.checkUpdates')}
+            onClick={() => loadContainerUpdates(true)}
+            disabled={checkingUpdates}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            <ArrowUpCircle className={`h-3.5 w-3.5 ${checkingUpdates ? 'animate-pulse text-sky-400' : ''}`} />
+            {t('containers.checkUpdates')}
+          </button>
+          <button
+            type="button"
             title={t('containers.tooltip.updateAll')}
             onClick={() => setShowUpdateAllModal(true)}
             disabled={bulkBusy}
@@ -470,6 +664,11 @@ export default function Containers() {
           >
             <Download className="h-3.5 w-3.5" />
             {t('containers.updateAll')}
+            {updatesAvailableCount > 0 && (
+              <span className="rounded-full bg-emerald-400 px-1.5 py-px font-mono text-[10px] font-bold text-slate-950">
+                {updatesAvailableCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -507,10 +706,16 @@ export default function Containers() {
         </div>
       ) : (
       <div className="space-y-2">
-        <h3 className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+        <h3 className="inline-flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
           <span>
             {t('containers.section.user')} ({userContainers.length})
           </span>
+          {updatesAvailableCount > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-emerald-300 ring-1 ring-emerald-500/35">
+              <ArrowUpCircle className="h-3 w-3" />
+              {t('containers.updates.countBadge', { count: updatesAvailableCount })}
+            </span>
+          )}
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
         </h3>
         {userContainers.length > 0 ? (
@@ -579,6 +784,13 @@ export default function Containers() {
         </div>
       )}
 
+      {updateTarget && (
+        <UpdateContainerModal
+          container={updateTarget}
+          onConfirm={() => handleRunUpdateContainer(updateTarget)}
+          onClose={() => setUpdateTarget(null)}
+        />
+      )}
       {showUpdateAllModal && (
         <UpdateAllModal
           includeStopped={includeStoppedStacks}
@@ -598,6 +810,93 @@ export default function Containers() {
       {execModal && <ExecutionOutputModal state={execModal} onClose={() => setExecModal(null)} />}
       {logsTarget && <LogsModal container={logsTarget} onClose={() => setLogsTarget(null)} />}
       {execTarget && <TerminalModal container={execTarget} onClose={() => setExecTarget(null)} />}
+    </div>
+  );
+}
+
+function UpdateContainerModal({
+  container,
+  onConfirm,
+  onClose,
+}: {
+  container: ContainerInfo;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { t } = useI18n();
+  const isCompose = Boolean(container.stack && container.service);
+  const preview = buildUpdateOneCommandPreview(container);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      onClick={(ev) => {
+        if (ev.target === ev.currentTarget) onClose();
+      }}
+    >
+      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <ArrowUpCircle className="h-4 w-4 shrink-0 text-emerald-400" />
+            <h3 className="truncate text-sm font-semibold text-white">
+              {t('containers.updateOneModal.title', { name: container.name })}
+            </h3>
+          </div>
+          <button
+            type="button"
+            title={t('common.close')}
+            aria-label={t('common.close')}
+            onClick={onClose}
+            className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          <p className="text-slate-300">
+            {isCompose
+              ? t('containers.updateOneModal.descCompose', {
+                  service: container.service ?? '',
+                  stack: container.stack ?? '',
+                })
+              : t('containers.updateOneModal.descStandalone', { name: container.name })}
+          </p>
+
+          <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 font-mono text-[11px] text-slate-300">
+            {container.image}
+          </div>
+
+          <div className="space-y-1">
+            <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+              {t('containers.updateAllModal.commandPreview')}
+            </div>
+            <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-[11px] text-emerald-300">
+              $ {preview}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
+          <button
+            type="button"
+            title={t('containers.updateOneModal.tooltip.cancel')}
+            onClick={onClose}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
+          >
+            {t('common.cancel')}
+          </button>
+          <button
+            type="button"
+            title={t('containers.updateOneModal.tooltip.confirm')}
+            onClick={onConfirm}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+          >
+            <ArrowUpCircle className="h-3.5 w-3.5" />
+            {t('containers.updateOneModal.confirm')}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -882,21 +1181,27 @@ function IconBtn({
   onClick,
   color,
   touch = false,
+  disabled = false,
+  extraClass,
   children,
 }: {
   title: string;
   onClick: () => void;
   color: string;
   touch?: boolean;
+  disabled?: boolean;
+  extraClass?: string;
   children: React.ReactNode;
 }) {
   return (
     <button
+      type="button"
       title={title}
+      disabled={disabled}
       onClick={onClick}
-      className={`rounded-md bg-slate-800 transition hover:bg-slate-700 ${
+      className={`rounded-md bg-slate-800 transition hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-50 ${
         touch ? 'p-2.5' : 'p-1.5'
-      } ${color}`}
+      } ${extraClass ?? ''} ${color}`}
     >
       {children}
     </button>

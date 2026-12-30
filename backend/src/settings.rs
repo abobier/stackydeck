@@ -207,6 +207,38 @@ pub fn effective_include_prereleases(state: &AppState) -> bool {
     )
 }
 
+pub fn effective_homepage_enabled(state: &AppState) -> bool {
+    matches!(
+        read_setting(&state.db, "homepage_enabled").as_deref(),
+        Some("true" | "1" | "yes")
+    )
+}
+
+pub fn effective_homepage_require_auth(state: &AppState) -> bool {
+    matches!(
+        read_setting(&state.db, "homepage_require_auth").as_deref(),
+        Some("true" | "1" | "yes")
+    )
+}
+
+pub fn effective_homepage_domain(state: &AppState) -> Option<String> {
+    read_setting(&state.db, "homepage_domain")
+        .map(|s| s.to_lowercase())
+        .filter(|s| domain_regex().is_match(s))
+        .or_else(|| effective_base_domain(state).map(|b| format!("home.{b}")))
+}
+
+pub fn read_homepage_proxy_host_id(state: &AppState) -> Option<i64> {
+    read_setting(&state.db, "homepage_proxy_host_id").and_then(|v| v.parse::<i64>().ok())
+}
+
+pub fn write_homepage_proxy_host_id(state: &AppState, id: Option<i64>) -> Result<(), String> {
+    match id {
+        Some(v) => write_setting(&state.db, "homepage_proxy_host_id", &v.to_string()),
+        None => write_setting(&state.db, "homepage_proxy_host_id", ""),
+    }
+}
+
 pub const DEFAULT_STACK_LOGS_REFRESH_SECS: i64 = 10;
 
 pub fn effective_stack_logs_refresh_secs(state: &AppState) -> i64 {
@@ -413,6 +445,13 @@ pub struct SettingsResponse {
     pub metrics_retention_hours: i64,
     pub stack_logs_refresh_secs: i64,
     pub include_prereleases: bool,
+    pub homepage_enabled: bool,
+    pub homepage_domain: String,
+    pub effective_homepage_domain: Option<String>,
+    pub homepage_require_auth: bool,
+    pub homepage_ssl_active: bool,
+    pub homepage_url: Option<String>,
+    pub homepage_proxy_warning: Option<String>,
     pub app_version: String,
     pub github_repo: String,
     pub storage_mode: String,
@@ -433,6 +472,9 @@ pub struct UpdateSettingsPayload {
     pub metrics_retention_hours: Option<i64>,
     pub stack_logs_refresh_secs: Option<i64>,
     pub include_prereleases: Option<bool>,
+    pub homepage_enabled: Option<bool>,
+    pub homepage_domain: Option<String>,
+    pub homepage_require_auth: Option<bool>,
     pub storage_mode: Option<String>,
     pub stacks_dir: Option<String>,
     pub configs_dir: Option<String>,
@@ -440,13 +482,24 @@ pub struct UpdateSettingsPayload {
     pub global_env: Option<String>,
 }
 
-fn build_response(state: &AppState) -> SettingsResponse {
+fn build_response(state: &AppState, homepage_proxy_warning: Option<String>) -> SettingsResponse {
     let (detected_hostname, detected_os) = get_detected_host();
     let eff_stacks = effective_stacks_dir(state);
     let eff_configs = effective_configs_dir(state);
     let eff_data = effective_data_dir(state);
     let stacks_dir_mounted = eff_stacks.starts_with(&state.config.stacks_dir);
     let detected_env = detect_env_defaults(state);
+    let homepage_enabled = effective_homepage_enabled(state);
+    let effective_homepage_domain = effective_homepage_domain(state);
+    let homepage_ssl_active = crate::proxy::homepage_host_ssl_active(state);
+    let homepage_url = if homepage_enabled {
+        effective_homepage_domain.as_ref().map(|dom| {
+            let scheme = if homepage_ssl_active { "https" } else { "http" };
+            format!("{scheme}://{dom}")
+        })
+    } else {
+        None
+    };
     SettingsResponse {
         server_name: read_setting(&state.db, "server_name").unwrap_or_default(),
         detected_hostname,
@@ -458,6 +511,13 @@ fn build_response(state: &AppState) -> SettingsResponse {
         metrics_retention_hours: effective_retention_hours(state),
         stack_logs_refresh_secs: effective_stack_logs_refresh_secs(state),
         include_prereleases: effective_include_prereleases(state),
+        homepage_enabled,
+        homepage_domain: read_setting(&state.db, "homepage_domain").unwrap_or_default(),
+        effective_homepage_domain,
+        homepage_require_auth: effective_homepage_require_auth(state),
+        homepage_ssl_active,
+        homepage_url,
+        homepage_proxy_warning,
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
         storage_mode: effective_storage_mode(state),
@@ -484,6 +544,12 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
         let t = domain.trim();
         if !t.is_empty() && !domain_regex().is_match(t) {
             return Err("Invalid base domain (e.g. example.com).".to_string());
+        }
+    }
+    if let Some(domain) = p.homepage_domain.as_deref() {
+        let t = domain.trim();
+        if !t.is_empty() && !domain_regex().is_match(t) {
+            return Err("Invalid homepage domain (e.g. home.example.com).".to_string());
         }
     }
     if let Some(email) = p.ssl_email.as_deref() {
@@ -527,7 +593,7 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Response {
-    Json(build_response(&state)).into_response()
+    Json(build_response(&state, None)).into_response()
 }
 
 pub async fn update_settings(
@@ -540,6 +606,71 @@ pub async fn update_settings(
             Json(serde_json::json!({ "error": msg })),
         )
             .into_response();
+    }
+
+    // Validate prospective standalone homepage domain before mutating settings
+    let next_homepage_enabled = payload
+        .homepage_enabled
+        .unwrap_or_else(|| effective_homepage_enabled(&state));
+    let next_base_domain = match payload.base_domain.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim().to_lowercase();
+            if trimmed.is_empty() {
+                crate::proxy::derive_base_domain(state.config.admin_domain.as_deref())
+            } else {
+                Some(trimmed)
+            }
+        }
+        None => effective_base_domain(&state),
+    };
+    let next_homepage_domain = match payload.homepage_domain.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim().to_lowercase();
+            if trimmed.is_empty() {
+                next_base_domain.as_ref().map(|b| format!("home.{b}"))
+            } else {
+                Some(trimmed)
+            }
+        }
+        None => read_setting(&state.db, "homepage_domain")
+            .map(|s| s.to_lowercase())
+            .filter(|s| domain_regex().is_match(s))
+            .or_else(|| next_base_domain.as_ref().map(|b| format!("home.{b}"))),
+    };
+    if next_homepage_enabled {
+        let Some(ref dom) = next_homepage_domain else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "Configure a base domain or a custom homepage domain before enabling the homepage."
+                })),
+            )
+                .into_response();
+        };
+        if state
+            .config
+            .admin_domain
+            .as_deref()
+            .map(|a| a.eq_ignore_ascii_case(dom))
+            .unwrap_or(false)
+        {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "Homepage domain must be different from the StackyDeck admin domain."
+                })),
+            )
+                .into_response();
+        }
+        if crate::proxy::homepage_domain_conflicts_with_other_host(&state, dom) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Domain '{dom}' is already used by another Nginx proxy host.")
+                })),
+            )
+                .into_response();
+        }
     }
 
     if let Some(name) = payload.server_name.as_deref() {
@@ -610,6 +741,38 @@ pub async fn update_settings(
                 .into_response();
         }
         *state.update_cache.write().await = None;
+    }
+
+    if let Some(enabled) = payload.homepage_enabled {
+        let val = if enabled { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "homepage_enabled", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(domain) = payload.homepage_domain.as_deref() {
+        if let Err(e) = write_setting(&state.db, "homepage_domain", &domain.trim().to_lowercase()) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(require_auth) = payload.homepage_require_auth {
+        let val = if require_auth { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "homepage_require_auth", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
     }
 
     if let Some(mode) = payload.storage_mode.as_deref() {
@@ -697,7 +860,17 @@ pub async fn update_settings(
         let _ = state.metrics_tx.send(snap);
     }
 
-    Json(build_response(&state)).into_response()
+    let homepage_proxy_warning = if payload.homepage_enabled.is_some()
+        || payload.homepage_domain.is_some()
+        || payload.base_domain.is_some()
+        || payload.ssl_email.is_some()
+    {
+        crate::proxy::sync_homepage_host(&state).await.err()
+    } else {
+        None
+    };
+
+    Json(build_response(&state, homepage_proxy_warning)).into_response()
 }
 
 #[cfg(test)]
@@ -715,6 +888,9 @@ mod tests {
             metrics_retention_hours: Some(168),
             stack_logs_refresh_secs: Some(10),
             include_prereleases: Some(true),
+            homepage_enabled: Some(true),
+            homepage_domain: Some("home.example.be".to_string()),
+            homepage_require_auth: Some(false),
             storage_mode: Some("separate".to_string()),
             stacks_dir: Some("/opt/stacks".to_string()),
             configs_dir: Some("/opt/configs".to_string()),
@@ -730,6 +906,9 @@ mod tests {
             metrics_retention_hours: Some(72),
             stack_logs_refresh_secs: Some(0),
             include_prereleases: Some(false),
+            homepage_enabled: Some(false),
+            homepage_domain: Some("".to_string()),
+            homepage_require_auth: Some(true),
             storage_mode: Some("unified".to_string()),
             stacks_dir: Some("".to_string()),
             configs_dir: Some("".to_string()),
@@ -737,6 +916,12 @@ mod tests {
             global_env: Some("".to_string()),
         })
         .is_ok());
+
+        assert!(validate_settings_payload(&UpdateSettingsPayload {
+            homepage_domain: Some("bad domain".to_string()),
+            ..Default::default()
+        })
+        .is_err());
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
             storage_mode: Some("invalid".to_string()),

@@ -771,6 +771,49 @@ export const en = {
   'settings.updates.includePrereleasesLabel': 'Check and install pre-release updates',
   'settings.updates.includePrereleasesHelp':
     'Disabled by default (stable minor/major releases only). Enable to also check and install patch pre-releases (vX.Y.Z, Z > 0).',
+
+  // Per-container image update check & action
+  'containers.checkUpdates': 'Check updates',
+  'containers.tooltip.checkUpdates':
+    'Check container images against remote registries to detect available updates',
+  'containers.action.update': 'Update container',
+  'containers.action.updateAvailable': 'Update available — pull latest image & restart',
+  'containers.updates.available': 'Update available',
+  'containers.updates.upToDate': 'Up to date',
+  'containers.updates.checking': 'Checking...',
+  'containers.updates.countBadge': '{count} update(s)',
+  'containers.updates.tooltip.available': 'Local digest: {local} → Remote digest: {remote}',
+  'containers.updates.tooltip.upToDate': 'Matches latest registry digest ({digest})',
+  'containers.updateOneModal.title': 'Update {name}',
+  'containers.updateOneModal.descCompose':
+    'Pulls the latest image and recreates only service "{service}" from stack "{stack}" without restarting other services.',
+  'containers.updateOneModal.descStandalone':
+    'Pulls the latest image for standalone container "{name}" and restarts it.',
+  'containers.updateOneModal.confirm': 'Update now',
+  'containers.updateOneModal.runningHint':
+    'Pulling the latest image and restarting container. This may take a moment...',
+  'containers.updateOneModal.tooltip.cancel': 'Cancel container update',
+  'containers.updateOneModal.tooltip.confirm': 'Pull latest image and update this container now',
+
+  // Standalone Homepage
+  'homepage.title': 'Home',
+  'homepage.subtitle': 'Quick launcher for your hosted applications.',
+  'homepage.loginSubtitle': 'Sign in to access your applications.',
+  'settings.homepage.title': 'Standalone Homepage',
+  'settings.homepage.subtitle':
+    'Expose a clean read-only app launcher on a dedicated domain (e.g. home.example.com) separate from the admin deck.',
+  'settings.homepage.enableLabel': 'Enable standalone homepage',
+  'settings.homepage.enableHelp':
+    'Automatically creates a Nginx reverse proxy host and requests a Let’s Encrypt SSL certificate for the homepage domain.',
+  'settings.homepage.domainLabel': 'Homepage domain',
+  'settings.homepage.domainHelp': 'Leave empty to use {example} automatically.',
+  'settings.homepage.requireAuthLabel': 'Require login to view homepage',
+  'settings.homepage.requireAuthHelp':
+    'Disabled by default for instant access. Enable to require a StackyDeck account (hidden tiles are never exposed on the homepage).',
+  'settings.homepage.openLink': 'Open homepage',
+  'settings.homepage.tooltip.openLink': 'Open standalone homepage in a new tab',
+  'settings.homepage.dnsHint':
+    'Make sure a DNS A or CNAME record for {domain} points to this VPS so Nginx and Let’s Encrypt SSL can activate.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

@@ -3,7 +3,7 @@ use crate::proxy::ProxyHost;
 use crate::state::AppState;
 use axum::{
     extract::{Path, State},
-    http::StatusCode,
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -368,8 +368,8 @@ async fn gather_docker_snapshot(state: &AppState) -> DockerSnapshot {
     }
 }
 
-pub async fn list_apps(State(state): State<AppState>) -> Response {
-    let proxy_hosts: Vec<ProxyHost> = crate::proxy::load_all_hosts(&state)
+async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
+    let proxy_hosts: Vec<ProxyHost> = crate::proxy::load_all_hosts(state)
         .unwrap_or_default()
         .into_iter()
         .filter(|h| !h.is_protected)
@@ -382,10 +382,10 @@ pub async fn list_apps(State(state): State<AppState>) -> Response {
         .map(|r| (r.tile_key.clone(), r))
         .collect();
 
-    let docker_snap = gather_docker_snapshot(&state).await;
+    let docker_snap = gather_docker_snapshot(state).await;
 
     let mut stack_names = Vec::new();
-    if let Ok(entries) = fs::read_dir(crate::settings::effective_stacks_dir(&state)) {
+    if let Ok(entries) = fs::read_dir(crate::settings::effective_stacks_dir(state)) {
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_dir() {
@@ -624,7 +624,36 @@ pub async fn list_apps(State(state): State<AppState>) -> Response {
             .then_with(|| a.display_name.to_lowercase().cmp(&b.display_name.to_lowercase()))
     });
 
-    Json(tiles).into_response()
+    tiles
+}
+
+pub async fn list_apps(State(state): State<AppState>) -> Response {
+    Json(build_app_tiles(&state).await).into_response()
+}
+
+pub async fn list_homepage_apps(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !crate::settings::effective_homepage_enabled(&state) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Standalone homepage is disabled." })),
+        )
+            .into_response();
+    }
+    if crate::settings::effective_homepage_require_auth(&state)
+        && !crate::auth::is_request_authenticated(&state, &headers)
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "error": "Authentication required." })),
+        )
+            .into_response();
+    }
+    let tiles: Vec<AppTileView> = build_app_tiles(&state)
+        .await
+        .into_iter()
+        .filter(|t| !t.hidden)
+        .collect();
+    ([(header::CACHE_CONTROL, "no-store")], Json(tiles)).into_response()
 }
 
 pub async fn create_app_tile(

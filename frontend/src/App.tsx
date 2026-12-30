@@ -329,7 +329,7 @@ export default function App() {
   }, [auth?.authenticated, isAdmin, page]);
 
   useEffect(() => {
-    if (!auth?.authenticated || !isAdmin) return;
+    if (!auth?.authenticated || !isAdmin || auth.homepage_mode) return;
 
     checkUpdate(false);
 
@@ -351,7 +351,7 @@ export default function App() {
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [auth?.authenticated, isAdmin]);
+  }, [auth?.authenticated, isAdmin, auth?.homepage_mode]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -424,6 +424,49 @@ export default function App() {
     );
   }
 
+  if (auth.homepage_mode && (!auth.homepage_require_auth || auth.authenticated)) {
+    return (
+      <div className="flex min-h-screen flex-col bg-slate-950">
+        <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-900/90 backdrop-blur-md">
+          <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 shrink-0 rounded-lg" />
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-white">
+                  {auth.homepage_server_name || 'StackyDeck'}
+                </div>
+                <div className="truncate text-[11px] text-slate-400">{t('homepage.title')}</div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <ThemeToggle />
+              <LangToggle />
+              {auth.authenticated && (
+                <>
+                  <span className="hidden max-w-[160px] truncate text-xs text-slate-300 sm:inline">
+                    {auth.username}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    title={t('shell.auth.logout')}
+                    aria-label={t('shell.auth.logout')}
+                    className="rounded-md p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </header>
+        <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
+          <Apps canManage={false} endpoint="/api/homepage/apps" standalone />
+        </main>
+      </div>
+    );
+  }
+
   if (!auth.authenticated) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-950 p-4">
@@ -437,9 +480,11 @@ export default function App() {
               <div>
                 <h1 className="text-lg font-bold text-white">StackyDeck</h1>
                 <p className="text-xs text-slate-400">
-                  {auth.initialized
-                    ? t('shell.auth.loginSubtitle')
-                    : t('shell.auth.setupSubtitle')}
+                  {auth.homepage_mode
+                    ? t('homepage.loginSubtitle')
+                    : auth.initialized
+                      ? t('shell.auth.loginSubtitle')
+                      : t('shell.auth.setupSubtitle')}
                 </p>
               </div>
             </div>

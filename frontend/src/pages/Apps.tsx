@@ -232,7 +232,15 @@ interface EditFormState {
   hidden: boolean;
 }
 
-export default function Apps({ canManage = true }: { canManage?: boolean }) {
+export default function Apps({
+  canManage = true,
+  endpoint = '/api/apps',
+  standalone = false,
+}: {
+  canManage?: boolean;
+  endpoint?: string;
+  standalone?: boolean;
+}) {
   const { t } = useI18n();
   const [tiles, setTiles] = useState<AppTile[]>([]);
   const [proxyHosts, setProxyHosts] = useState<ProxyHost[]>([]);
@@ -266,7 +274,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
     setLoading(true);
     try {
       const [appsData, hostsData] = await Promise.all([
-        apiRequest<AppTile[]>('/api/apps'),
+        apiRequest<AppTile[]>(endpoint, { cache: 'no-store' }),
         canManage
           ? apiRequest<ProxyHost[]>('/api/proxy/hosts').catch(() => [] as ProxyHost[])
           : Promise.resolve([] as ProxyHost[]),
@@ -282,7 +290,7 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
 
   useEffect(() => {
     loadData();
-  }, [canManage]);
+  }, [canManage, endpoint]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -511,9 +519,11 @@ export default function Apps({ canManage = true }: { canManage?: boolean }) {
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
             <AppWindow className="h-5 w-5 text-sky-400" />
-            {t('apps.title')}
+            {standalone ? t('homepage.title') : t('apps.title')}
           </h2>
-          <p className="text-xs text-slate-400">{t('apps.subtitle')}</p>
+          <p className="text-xs text-slate-400">
+            {standalone ? t('homepage.subtitle') : t('apps.subtitle')}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button

@@ -925,6 +925,26 @@ async fn bulk_container_update_and_prune_enforce_admin_rbac_and_validation() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
+    let (st, _, _) = send_req(
+        &app,
+        Method::GET,
+        "/api/containers/updates",
+        Some(&user_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/test-id/update",
+        Some(&user_cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
     // Admin gets 400 when no resource type is selected for prune
     let (st, _, _) = send_req(
         &app,
@@ -962,4 +982,149 @@ async fn bulk_container_update_and_prune_enforce_admin_rbac_and_validation() {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::GET,
+        "/api/containers/updates",
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/test-id/update",
+        Some(&sa_cookie),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+}
+
+#[tokio::test]
+async fn standalone_homepage_settings_proxy_and_access_control() {
+    let (app, _state, _dirs) = test_app("homepage_e2e");
+    let sa_cookie = setup_and_login_superadmin(&app, "admin@example.be", "AdminPassword123").await;
+
+    // Disabled by default -> 404
+    let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    // Create one visible and one hidden custom tile
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&sa_cookie),
+        Some(json!({
+            "display_name": "Public App",
+            "url": "https://pub.example.be",
+            "hidden": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&sa_cookie),
+        Some(json!({
+            "display_name": "Secret App",
+            "url": "https://secret.example.be",
+            "hidden": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // Enable standalone homepage -> defaults to home.<base_domain>
+    let (st, _, body) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({
+            "base_domain": "example.be",
+            "homepage_enabled": true,
+            "homepage_require_auth": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body["effective_homepage_domain"], "home.example.be");
+    assert_eq!(body["homepage_url"], "http://home.example.be");
+
+    // Verify Nginx proxy host home.example.be -> stackydeck:3001 was created
+    let (st, _, hosts) = send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(hosts
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h["domains"][0] == "home.example.be"
+            && h["forward_host"] == "stackydeck"
+            && h["forward_port"] == 3001));
+
+    // Check /api/auth/status with Host: home.example.be
+    let status_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/auth/status")
+        .header(header::HOST, "home.example.be")
+        .body(Body::empty())
+        .unwrap();
+    let status_resp = app.clone().oneshot(status_req).await.unwrap();
+    assert_eq!(status_resp.status(), StatusCode::OK);
+    let status_bytes = status_resp.into_body().collect().await.unwrap().to_bytes();
+    let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
+    assert_eq!(status_json["homepage_mode"], true);
+    assert_eq!(status_json["homepage_require_auth"], false);
+    assert!(status_json["default_username"].is_null());
+
+    // Public access returns only non-hidden tiles
+    let (st, _, tiles) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    let arr = tiles.as_array().unwrap();
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["display_name"], "Public App");
+
+    // Require auth -> 401 when unauthenticated, 200 when authenticated
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "homepage_require_auth": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Disable -> 404 again and proxy host removed
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "homepage_enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    let (st, _, hosts_after) =
+        send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!hosts_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h["domains"][0] == "home.example.be"));
 }

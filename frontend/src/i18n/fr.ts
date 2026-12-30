@@ -790,4 +790,48 @@ export const fr: Record<TranslationKey, string> = {
   'settings.updates.includePrereleasesLabel': 'Vérifier et installer les mises à jour pré-release',
   'settings.updates.includePrereleasesHelp':
     'Désactivé par défaut (releases stables mineures/majeures uniquement). Activez cette option pour vérifier et installer aussi les correctifs en pré-release (vX.Y.Z, Z > 0).',
+
+  // Per-container image update check & action
+  'containers.checkUpdates': 'Vérifier les màj',
+  'containers.tooltip.checkUpdates':
+    'Comparer les images locales avec les registres distants pour détecter les mises à jour disponibles',
+  'containers.action.update': 'Mettre à jour le conteneur',
+  'containers.action.updateAvailable': 'Mise à jour disponible — récupérer l’image et redémarrer',
+  'containers.updates.available': 'MàJ disponible',
+  'containers.updates.upToDate': 'À jour',
+  'containers.updates.checking': 'Vérification...',
+  'containers.updates.countBadge': '{count} màj',
+  'containers.updates.tooltip.available': 'Digest local : {local} → Digest distant : {remote}',
+  'containers.updates.tooltip.upToDate': 'Correspond au dernier digest distant ({digest})',
+  'containers.updateOneModal.title': 'Mettre à jour {name}',
+  'containers.updateOneModal.descCompose':
+    'Télécharge la dernière image et recrée uniquement le service « {service} » du stack « {stack} » sans redémarrer les autres services.',
+  'containers.updateOneModal.descStandalone':
+    'Télécharge la dernière image du conteneur autonome « {name} » et le redémarre.',
+  'containers.updateOneModal.confirm': 'Mettre à jour',
+  'containers.updateOneModal.runningHint':
+    'Téléchargement de la dernière image et redémarrage du conteneur en cours...',
+  'containers.updateOneModal.tooltip.cancel': 'Annuler la mise à jour du conteneur',
+  'containers.updateOneModal.tooltip.confirm':
+    'Télécharger la dernière image et mettre à jour ce conteneur maintenant',
+
+  // Standalone Homepage
+  'homepage.title': 'Accueil',
+  'homepage.subtitle': 'Lanceur rapide vers vos applications hébergées.',
+  'homepage.loginSubtitle': 'Connectez-vous pour accéder à vos applications.',
+  'settings.homepage.title': 'Page d’accueil dédiée (Homepage)',
+  'settings.homepage.subtitle':
+    'Expose un lanceur d’applications en lecture seule sur un domaine séparé (ex. home.exemple.com), distinct du deck d’administration.',
+  'settings.homepage.enableLabel': 'Activer la page d’accueil dédiée',
+  'settings.homepage.enableHelp':
+    'Crée automatiquement un hôte reverse proxy Nginx et demande un certificat SSL Let’s Encrypt pour le domaine de la homepage.',
+  'settings.homepage.domainLabel': 'Domaine de la homepage',
+  'settings.homepage.domainHelp': 'Laissez vide pour utiliser automatiquement {example}.',
+  'settings.homepage.requireAuthLabel': 'Exiger une connexion pour afficher la homepage',
+  'settings.homepage.requireAuthHelp':
+    'Désactivé par défaut pour un accès immédiat. Activez pour exiger un compte StackyDeck (les tuiles masquées ne sont jamais exposées).',
+  'settings.homepage.openLink': 'Ouvrir la homepage',
+  'settings.homepage.tooltip.openLink': 'Ouvrir la page d’accueil dédiée dans un nouvel onglet',
+  'settings.homepage.dnsHint':
+    'Assurez-vous qu’un enregistrement DNS A ou CNAME pour {domain} pointe vers ce VPS afin d’activer Nginx et le certificat Let’s Encrypt.',
 };
