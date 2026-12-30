@@ -944,7 +944,8 @@ export const en = {
   'settings.fallback404.messagePlaceholder':
     'The address you requested is not configured on this server.',
   'settings.fallback404.dnsHint':
-    'Requires a wildcard DNS record (*.{base} → VPS IP). Let’s Encrypt HTTP-01 secures 404.{base}; HTTPS requests to unknown subdomains show a TLS mismatch because wildcard certs require DNS-01.',
+    'Requires a wildcard DNS record (*.{base} → VPS IP). Both HTTP (port 80) and HTTPS (port 443 default_server) handle unknown hosts; Let’s Encrypt HTTP-01 secures 404.{base} when enabled, while other unknown HTTPS hosts use a self-signed fallback cert (or ssl_reject_handshake in 444 mode).',
+  'settings.fallback404.actionLabel': 'Default behavior for unknown hosts',
   'settings.fallback404.tooltip.openTarget': 'Open 404 fallback destination in a new tab',
   'settings.fallback404.prompt': 'What to show when Nginx is hit with an unknown Host',
   'settings.fallback404.mode404': '404 Page',

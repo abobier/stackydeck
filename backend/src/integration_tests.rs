@@ -1714,7 +1714,8 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     assert!(conf_direct.contains("server_name ~^.+$;"));
     assert!(conf_direct.contains("error_page 404 /_stackydeck_default.html;"));
     assert!(conf_direct.contains("return 404;"));
-    assert!(!conf_direct.contains("default_server"));
+    assert!(conf_direct.contains("listen 443 ssl default_server;"));
+    assert!(!conf_direct.contains("listen 80 default_server;"));
     let html_direct = fs::read_to_string(&html_file).expect("default-site.html written");
     assert!(html_direct.contains("Oups &lt;introuvable&gt;"));
     assert!(html_direct.contains("Ce sous-domaine n&#39;existe pas."));
@@ -1740,7 +1741,8 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     assert!(conf_sub.contains("server_name ~^.+$;"));
     assert!(conf_sub.contains("return 302 http://404.abobier.be;"));
     assert!(conf_sub.contains("server_name 404.abobier.be;"));
-    assert!(!conf_sub.contains("default_server"));
+    assert!(conf_sub.contains("listen 443 ssl default_server;"));
+    assert!(!conf_sub.contains("listen 80 default_server;"));
 
     // GET /api/auth/status on 404.abobier.be returns isolated not_found_mode even with admin cookie
     let status_req = Request::builder()
@@ -1817,7 +1819,7 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     let html_custom = fs::read_to_string(&html_file).expect("custom html written");
     assert!(html_custom.contains("<h1>Maintenance</h1>"));
 
-    // 6. Mode "444": removes both fallback-404.conf and default-site.html
+    // 6. Mode "444": removes default-site.html and rejects unknown port 443 TLS handshakes
     let (st, _, body_444) = send_req(
         &app,
         Method::PUT,
@@ -1828,6 +1830,9 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(body_444["fallback_404_enabled"], false);
-    assert!(!conf_file.exists());
     assert!(!html_file.exists());
+    let conf_444 = fs::read_to_string(&conf_file).expect("444 fallback-404.conf written");
+    assert!(conf_444.contains("listen 443 ssl default_server;"));
+    assert!(conf_444.contains("ssl_reject_handshake on;"));
+    assert!(!conf_444.contains("listen 80 default_server;"));
 }

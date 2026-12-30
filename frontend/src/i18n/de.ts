@@ -948,7 +948,8 @@ export const de: Record<TranslationKey, string> = {
   'settings.fallback404.messagePlaceholder':
     'Die angeforderte Adresse ist auf diesem Server nicht konfiguriert.',
   'settings.fallback404.dnsHint':
-    'Erfordert einen Wildcard-DNS-Eintrag (*.{base} → VPS-IP). Let’s Encrypt HTTP-01 sichert 404.{base} ab; HTTPS-Anfragen an unbekannte Subdomains zeigen eine TLS-Warnung, da Wildcard-Zertifikate DNS-01 erfordern.',
+    'Erfordert einen Wildcard-DNS-Eintrag (*.{base} → VPS-IP). Sowohl HTTP (Port 80) als auch HTTPS (Port 443 default_server) behandeln unbekannte Hosts; Let’s Encrypt HTTP-01 sichert 404.{base} ab, während andere unbekannte HTTPS-Hosts ein selbstsigniertes Zertifikat nutzen (oder ssl_reject_handshake im Modus 444).',
+  'settings.fallback404.actionLabel': 'Standardverhalten für unbekannte Hosts',
   'settings.fallback404.tooltip.openTarget': '404-Weiterleitungsziel in einem neuen Tab öffnen',
   'settings.fallback404.prompt': 'Was angezeigt wird, wenn Nginx einen unbekannten Host erhält',
   'settings.fallback404.mode404': '404-Seite',

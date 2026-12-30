@@ -323,7 +323,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     proxy::sync_all_configs(&app_state).await;
     proxy::bootstrap_admin_host(app_state.clone()).await;
     let _ = proxy::sync_homepage_host(&app_state).await;
-    let _ = proxy::sync_fallback_404_config(&app_state).await;
+    let _ = proxy::sync_fallback_404_config(&app_state, false).await;
 
     let app = build_app(app_state);
 

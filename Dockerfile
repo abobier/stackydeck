@@ -19,7 +19,7 @@ RUN cargo test --release && cargo build --release
 FROM docker:27-cli AS docker-cli
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata
+RUN apk add --no-cache ca-certificates tzdata openssl
 
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/bin/docker-compose
 RUN /usr/local/bin/docker-compose version

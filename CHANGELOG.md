@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.10]
+- **Real NPM-style port 443 `default_server`, dummy TLS cert, and synchronous `404.<base>` SSL (`Dockerfile`, `backend/src/{proxy.rs, settings.rs, main.rs}`)**:
+  - Adds `openssl` to the runtime Alpine image to generate a 10-year self-signed RSA-2048 fallback certificate (`/etc/nginx/conf.d/default-site.{crt,key}`) when using `404`, `redirect`, or `html` modes on port 443 — mirroring Nginx Proxy Manager's `dummycert.pem`.
+  - Adds `listen 443 ssl default_server;` to `fallback-404.conf` (never touching port 80 `default_server`, which stays in read-only `nginx/nginx.conf`), using `ssl_reject_handshake on;` in `444` mode (or when no dummy cert exists) and serving the selected fallback behavior on HTTPS unknown hosts otherwise.
+  - Defaults `fallback_404_use_subdomain` to `true` when `base_domain` is set so selecting **404 Page** activates `404.<base_domain>` immediately, and runs Certbot synchronously on Settings save so any SSL error surfaces right away in `fallback_404_warning` (startup keeps background provisioning).
+  - Replaces the NPM-imitation radio-card UI in `frontend/src/pages/Settings.tsx` with StackyDeck's native `<select>` dropdown while preserving all 4 options and updating all 5 locales (`en`, `fr`, `es`, `it`, `de`, `819 / 819` keys).
+  - Updates unit and integration tests for port 443 `default_server` and `ssl_reject_handshake on;` behavior.
+
 ## [v0.8.9]
 - **NPM-style Default Site for unknown hosts (`backend/src/{settings.rs, proxy.rs, integration_tests.rs}`, `frontend/src/{types.ts, pages/Settings.tsx}`)**:
   - Replaces the single toggle with 4 selectable radio-card modes matching Nginx Proxy Manager: **404 Page** (direct HTTP 404 via generated `/etc/nginx/conf.d/default-site.html` with XSS escaping, or optional redirect to `404.<base_domain>` with automatic Let's Encrypt SSL), **No Response (444)** (default), **Redirect** (302 to a custom URL), and **Custom HTML** (served directly by Nginx).

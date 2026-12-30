@@ -1455,56 +1455,24 @@ export default function Settings({
 
               return (
                 <div className="space-y-3">
-                  <div
-                    role="radiogroup"
-                    aria-label={t('settings.fallback404.prompt')}
-                    className="space-y-2"
-                  >
-                    {modeOptions.map((opt) => {
-                      const active = fallback404Mode === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          title={opt.desc}
-                          onClick={() => setFallback404Mode(opt.id)}
-                          className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-left transition ${
-                            active
-                              ? 'border-sky-500/80 bg-sky-500/15 ring-1 ring-sky-500/30'
-                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-3">
-                            <span
-                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
-                                active
-                                  ? 'border-sky-400 bg-sky-500'
-                                  : 'border-slate-600 bg-transparent'
-                              }`}
-                            >
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-                            </span>
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium text-slate-100">{opt.label}</div>
-                              <div className="truncate text-[11px] text-slate-400">{opt.desc}</div>
-                            </div>
-                          </div>
-                          {opt.badge && (
-                            <span
-                              className={`hidden shrink-0 rounded px-2 py-0.5 font-mono text-[10px] sm:inline-block ${
-                                active
-                                  ? 'bg-sky-500/20 text-sky-200'
-                                  : 'bg-slate-800 text-slate-400'
-                              }`}
-                            >
-                              {opt.badge}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
+                  <div>
+                    <label className="mb-1 block text-xs text-slate-300">
+                      {t('settings.fallback404.actionLabel')}
+                    </label>
+                    <select
+                      value={fallback404Mode}
+                      onChange={(e) => setFallback404Mode(e.target.value as Fallback404Mode)}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-md"
+                    >
+                      {modeOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {modeOptions.find((opt) => opt.id === fallback404Mode)?.desc}
+                    </p>
                   </div>
 
                   {fallback404Mode === '404' && (

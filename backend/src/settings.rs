@@ -312,14 +312,7 @@ pub fn effective_fallback_404_use_subdomain(state: &AppState) -> bool {
     match read_setting(&state.db, "fallback_404_use_subdomain").as_deref() {
         Some("true" | "1" | "yes") => true,
         Some("false" | "0" | "no") => false,
-        _ => {
-            read_setting(&state.db, "fallback_404_mode").is_none()
-                && matches!(
-                    read_setting(&state.db, "fallback_404_enabled").as_deref(),
-                    Some("true" | "1" | "yes")
-                )
-                && effective_fallback_404_url(state).is_none()
-        }
+        _ => effective_base_domain(state).is_some(),
     }
 }
 
@@ -1339,7 +1332,7 @@ pub async fn update_settings(
         || payload.base_domain.is_some()
         || payload.ssl_email.is_some()
     {
-        crate::proxy::sync_fallback_404_config(&state).await.err()
+        crate::proxy::sync_fallback_404_config(&state, true).await.err()
     } else {
         None
     };
