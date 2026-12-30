@@ -42,6 +42,7 @@ pub struct AuthStatus {
     pub homepage_server_name: Option<String>,
     pub homepage_deck_url: Option<String>,
     pub homepage_url: Option<String>,
+    pub login_hostname: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -550,6 +551,12 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
     } else {
         None
     };
+    let login_hostname = if !homepage_mode && crate::settings::effective_login_show_hostname(&state)
+    {
+        Some(crate::settings::effective_server_name_for_state(&state))
+    } else {
+        None
+    };
 
     let mut resp = Json(AuthStatus {
         initialized,
@@ -579,6 +586,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
         homepage_server_name,
         homepage_deck_url,
         homepage_url,
+        login_hostname,
     })
     .into_response();
 

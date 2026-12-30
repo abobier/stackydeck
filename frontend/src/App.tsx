@@ -497,7 +497,9 @@ export default function App() {
                   {auth.homepage_mode
                     ? t('homepage.loginSubtitle')
                     : auth.initialized
-                      ? t('shell.auth.loginSubtitle')
+                      ? auth.login_hostname
+                        ? `${t('shell.auth.loginSubtitle')} (${auth.login_hostname})`
+                        : t('shell.auth.loginSubtitle')
                       : t('shell.auth.setupSubtitle')}
                 </p>
               </div>

@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.14]
+- **Optional hostname on the Deck sign-in screen**:
+  - Adds a `login_show_hostname` setting (default `false`) in **Settings → General → Server & Identity**, exposed in `SettingsResponse` / `UpdateSettingsPayload` (`backend/src/settings.rs`).
+  - Exposes `login_hostname` on `GET /api/auth/status` (`backend/src/auth.rs`) only when enabled and not in homepage mode, so the hostname is never leaked unauthenticated by default.
+  - Displays the hostname in parentheses in the Deck login subtitle (`frontend/src/App.tsx`), updates all 5 locales (`en`, `fr`, `es`, `it`, `de`), and extends `settings_storage_mode_and_global_env_materialization` in `backend/src/integration_tests.rs`.
+
 ## [v0.7.13]
 - **Shortcuts placed beside language selector (`frontend/src/App.tsx`)**: moves the **Deck** shortcut on the standalone Homepage header, and the **Home** shortcut in StackyDeck's desktop sidebar footer and mobile top bar, immediately to the right of `<LangToggle />` with matching compact styling.
 

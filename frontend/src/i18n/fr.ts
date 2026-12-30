@@ -391,6 +391,9 @@ export const fr: Record<TranslationKey, string> = {
   'settings.server.nameHelp':
     "Laissez vide pour utiliser automatiquement le vrai nom d'hôte du VPS détecté via Docker (au lieu de l'ID du conteneur).",
   'settings.server.detectedHost': 'Hôte détecté',
+  'settings.server.loginShowHostnameLabel': "Afficher le nom d'hôte sur l'écran de connexion",
+  'settings.server.loginShowHostnameHelp':
+    "Affiche le nom d'hôte entre parenthèses dans le message d'authentification au deck. Désactivé par défaut.",
   'settings.proxy.title': 'Valeurs par défaut Proxy & SSL',
   'settings.proxy.baseDomainLabel': 'Domaine de base par défaut',
   'settings.proxy.baseDomainHelp':

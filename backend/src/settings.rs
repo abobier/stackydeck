@@ -190,6 +190,28 @@ pub fn effective_server_name(detected_hostname: &str) -> String {
     }
 }
 
+pub fn effective_login_show_hostname(state: &AppState) -> bool {
+    matches!(
+        read_setting(&state.db, "login_show_hostname").as_deref(),
+        Some("true" | "1" | "yes")
+    )
+}
+
+pub fn effective_server_name_for_state(state: &AppState) -> String {
+    if let Some(custom) = read_setting(&state.db, "server_name") {
+        let t = custom.trim();
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    let (detected_hostname, _) = get_detected_host();
+    if !detected_hostname.trim().is_empty() {
+        detected_hostname.trim().to_string()
+    } else {
+        "vps".to_string()
+    }
+}
+
 pub fn effective_base_domain(state: &AppState) -> Option<String> {
     read_setting(&state.db, "base_domain")
         .map(|s| s.to_lowercase())
@@ -438,6 +460,7 @@ pub struct SettingsResponse {
     pub server_name: String,
     pub detected_hostname: String,
     pub detected_os: String,
+    pub login_show_hostname: bool,
     pub base_domain: String,
     pub effective_base_domain: Option<String>,
     pub ssl_email: String,
@@ -467,6 +490,7 @@ pub struct SettingsResponse {
 #[derive(Deserialize, Default)]
 pub struct UpdateSettingsPayload {
     pub server_name: Option<String>,
+    pub login_show_hostname: Option<bool>,
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
@@ -504,6 +528,7 @@ fn build_response(state: &AppState, homepage_proxy_warning: Option<String>) -> S
         server_name: read_setting(&state.db, "server_name").unwrap_or_default(),
         detected_hostname,
         detected_os,
+        login_show_hostname: effective_login_show_hostname(state),
         base_domain: read_setting(&state.db, "base_domain").unwrap_or_default(),
         effective_base_domain: effective_base_domain(state),
         ssl_email: read_setting(&state.db, "ssl_email").unwrap_or_default(),
@@ -688,6 +713,17 @@ pub async fn update_settings(
             } else {
                 Some(cleaned)
             };
+        }
+    }
+
+    if let Some(show_host) = payload.login_show_hostname {
+        let val = if show_host { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "login_show_hostname", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
         }
     }
 

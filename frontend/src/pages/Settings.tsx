@@ -120,6 +120,7 @@ export default function Settings({
   // Admin settings state
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [serverName, setServerName] = useState('');
+  const [loginShowHostname, setLoginShowHostname] = useState(false);
   const [baseDomain, setBaseDomain] = useState('');
   const [sslEmail, setSslEmail] = useState('');
   const [retentionHours, setRetentionHours] = useState(168);
@@ -159,6 +160,7 @@ export default function Settings({
       const data = await apiRequest<AppSettings>('/api/settings');
       setSettings(data);
       setServerName(data.server_name);
+      setLoginShowHostname(Boolean(data.login_show_hostname));
       setBaseDomain(data.base_domain);
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
@@ -335,6 +337,7 @@ export default function Settings({
     try {
       const payload: Record<string, unknown> = {
         server_name: serverName,
+        login_show_hostname: loginShowHostname,
         base_domain: baseDomain,
         ssl_email: sslEmail,
         metrics_retention_hours: Number(retentionHours),
@@ -357,6 +360,7 @@ export default function Settings({
       });
       setSettings(updated);
       setServerName(updated.server_name);
+      setLoginShowHostname(Boolean(updated.login_show_hostname));
       setBaseDomain(updated.base_domain);
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
@@ -897,6 +901,22 @@ export default function Settings({
               />
               <p className="mt-1 text-[11px] text-slate-400">{t('settings.server.nameHelp')}</p>
             </div>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
+              <input
+                type="checkbox"
+                checked={loginShowHostname}
+                onChange={(e) => setLoginShowHostname(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
+              />
+              <div>
+                <div className="font-medium text-slate-200">
+                  {t('settings.server.loginShowHostnameLabel')}
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {t('settings.server.loginShowHostnameHelp')}
+                </p>
+              </div>
+            </label>
             {settings && (
               <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
                 <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">

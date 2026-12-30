@@ -672,6 +672,41 @@ async fn settings_storage_mode_and_global_env_materialization() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(pre_off["include_prereleases"], false);
 
+    // login_show_hostname defaults to false and controls unauthenticated /api/auth/status login_hostname
+    assert_eq!(uni["login_show_hostname"], false);
+    let (st, _, status_off) = send_req(&app, Method::GET, "/api/auth/status", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(status_off["login_hostname"].is_null());
+
+    let (st, _, host_on) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "server_name": "my-deck-node", "login_show_hostname": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(host_on["login_show_hostname"], true);
+    let (st, _, status_on) = send_req(&app, Method::GET, "/api/auth/status", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status_on["login_hostname"], "my-deck-node");
+
+    let (st, _, host_off) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "login_show_hostname": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(host_off["login_show_hostname"], false);
+    let (st, _, status_back_off) =
+        send_req(&app, Method::GET, "/api/auth/status", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(status_back_off["login_hostname"].is_null());
+
     let env_uni = fs::read_to_string(dirs.data_dir.join("global.env")).expect("global.env updated");
     assert!(env_uni.contains("STACKS_DIR="));
     assert!(!env_uni.contains("CONFIGS_DIR="));

@@ -14,6 +14,7 @@ export interface AuthStatus {
   homepage_server_name?: string | null;
   homepage_deck_url?: string | null;
   homepage_url?: string | null;
+  login_hostname?: string | null;
 }
 
 export interface UserAccount {
@@ -182,6 +183,7 @@ export interface AppSettings {
   server_name: string;
   detected_hostname: string;
   detected_os: string;
+  login_show_hostname?: boolean;
   base_domain: string;
   effective_base_domain: string | null;
   ssl_email: string;

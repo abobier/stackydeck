@@ -384,6 +384,9 @@ export const en = {
   'settings.server.nameHelp':
     'Leave blank to use the automatically detected VPS hostname (instead of the Docker container ID).',
   'settings.server.detectedHost': 'Detected host',
+  'settings.server.loginShowHostnameLabel': 'Show hostname on login screen',
+  'settings.server.loginShowHostnameHelp':
+    'Displays the hostname in parentheses in the deck sign-in message. Disabled by default.',
   'settings.proxy.title': 'Proxy & SSL Defaults',
   'settings.proxy.baseDomainLabel': 'Default base domain',
   'settings.proxy.baseDomainHelp':
