@@ -5,7 +5,7 @@ use argon2::{
 };
 use axum::{
     extract::{Path, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
     Json,
@@ -40,6 +40,7 @@ pub struct AuthStatus {
     pub homepage_mode: bool,
     pub homepage_require_auth: bool,
     pub homepage_server_name: Option<String>,
+    pub homepage_deck_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -322,6 +323,46 @@ pub fn extract_request_host(headers: &HeaderMap) -> Option<String> {
     }
 }
 
+pub fn is_homepage_request(state: &AppState, headers: &HeaderMap) -> bool {
+    let req_host = extract_request_host(headers);
+    crate::settings::effective_homepage_enabled(state)
+        && crate::settings::effective_homepage_domain(state)
+            .as_deref()
+            .zip(req_host.as_deref())
+            .map(|(cfg, req)| cfg.eq_ignore_ascii_case(req))
+            .unwrap_or(false)
+}
+
+fn is_allowed_homepage_api_request(method: &Method, path: &str, require_auth: bool) -> bool {
+    (matches!(*method, Method::GET | Method::HEAD)
+        && matches!(path, "/api/auth/status" | "/api/homepage/apps"))
+        || (*method == Method::POST && path == "/api/auth/logout")
+        || (require_auth && *method == Method::POST && path == "/api/auth/login")
+}
+
+/// Strictly isolates the standalone Homepage domain (`home.<base_domain>`) so only static
+/// assets and the minimal homepage API allowlist are reachable on that host.
+pub async fn enforce_homepage_host_isolation(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let path = req.uri().path();
+    if (path == "/api" || path.starts_with("/api/")) && is_homepage_request(&state, req.headers()) {
+        let require_auth = crate::settings::effective_homepage_require_auth(&state);
+        if !is_allowed_homepage_api_request(req.method(), path, require_auth) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({
+                    "error": "This endpoint is not available on the standalone homepage domain."
+                })),
+            )
+                .into_response();
+        }
+    }
+    next.run(req).await
+}
+
 pub fn is_request_authenticated(state: &AppState, headers: &HeaderMap) -> bool {
     extract_token_from_headers(headers)
         .and_then(|t| verify_token(&t, &state.config.jwt_secret))
@@ -346,13 +387,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
     };
     let is_admin = role.as_deref().map(is_admin_role).unwrap_or(false);
 
-    let req_host = extract_request_host(&headers);
-    let homepage_mode = crate::settings::effective_homepage_enabled(&state)
-        && crate::settings::effective_homepage_domain(&state)
-            .as_deref()
-            .zip(req_host.as_deref())
-            .map(|(cfg, req)| cfg.eq_ignore_ascii_case(req))
-            .unwrap_or(false);
+    let homepage_mode = is_homepage_request(&state, &headers);
     let homepage_require_auth = if homepage_mode {
         crate::settings::effective_homepage_require_auth(&state)
     } else {
@@ -361,6 +396,11 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
     let homepage_server_name = if homepage_mode {
         let (detected_hostname, _) = crate::settings::get_detected_host();
         Some(crate::settings::effective_server_name(&detected_hostname))
+    } else {
+        None
+    };
+    let homepage_deck_url = if homepage_mode {
+        crate::proxy::effective_admin_deck_url(&state)
     } else {
         None
     };
@@ -391,6 +431,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
         homepage_mode,
         homepage_require_auth,
         homepage_server_name,
+        homepage_deck_url,
     })
 }
 
@@ -1412,5 +1453,53 @@ mod tests {
         let mut h_v6 = HeaderMap::new();
         h_v6.insert(header::HOST, HeaderValue::from_static("[::1]:3001"));
         assert_eq!(extract_request_host(&h_v6).as_deref(), Some("[::1]"));
+    }
+
+    #[test]
+    fn homepage_api_allowlist_blocks_admin_and_control_routes() {
+        for require_auth in [false, true] {
+            assert!(is_allowed_homepage_api_request(
+                &Method::GET,
+                "/api/auth/status",
+                require_auth
+            ));
+            assert!(is_allowed_homepage_api_request(
+                &Method::HEAD,
+                "/api/homepage/apps",
+                require_auth
+            ));
+            assert!(is_allowed_homepage_api_request(
+                &Method::POST,
+                "/api/auth/logout",
+                require_auth
+            ));
+        }
+
+        // Login only allowed when homepage authentication is enabled
+        assert!(!is_allowed_homepage_api_request(
+            &Method::POST,
+            "/api/auth/login",
+            false
+        ));
+        assert!(is_allowed_homepage_api_request(
+            &Method::POST,
+            "/api/auth/login",
+            true
+        ));
+
+        // Admin, setup, container, stack, and WebSocket endpoints are always blocked
+        for path in [
+            "/api/settings",
+            "/api/containers",
+            "/api/apps",
+            "/api/auth/setup",
+            "/api/auth/password",
+            "/api/ws/metrics",
+            "/api/stacks/foo/action",
+        ] {
+            assert!(!is_allowed_homepage_api_request(&Method::GET, path, true));
+            assert!(!is_allowed_homepage_api_request(&Method::POST, path, true));
+            assert!(!is_allowed_homepage_api_request(&Method::GET, path, false));
+        }
     }
 }

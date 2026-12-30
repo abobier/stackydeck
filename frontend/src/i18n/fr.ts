@@ -819,6 +819,8 @@ export const fr: Record<TranslationKey, string> = {
   'homepage.title': 'Accueil',
   'homepage.subtitle': 'Lanceur rapide vers vos applications hébergées.',
   'homepage.loginSubtitle': 'Connectez-vous pour accéder à vos applications.',
+  'homepage.openDeck': 'Deck',
+  'homepage.tooltip.openDeck': 'Retourner sur StackyDeck ({url})',
   'settings.homepage.title': 'Page d’accueil dédiée (Homepage)',
   'settings.homepage.subtitle':
     'Expose un lanceur d’applications en lecture seule sur un domaine séparé (ex. home.exemple.com), distinct du deck d’administration.',

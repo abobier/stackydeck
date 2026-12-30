@@ -12,6 +12,7 @@ export interface AuthStatus {
   homepage_mode?: boolean;
   homepage_require_auth?: boolean;
   homepage_server_name?: string | null;
+  homepage_deck_url?: string | null;
 }
 
 export interface UserAccount {

@@ -1083,6 +1083,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
     assert_eq!(status_json["homepage_mode"], true);
     assert_eq!(status_json["homepage_require_auth"], false);
+    assert_eq!(status_json["homepage_deck_url"], "http://deck.example.be");
     assert!(status_json["default_username"].is_null());
 
     // Public access returns only non-hidden tiles
@@ -1092,7 +1093,42 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     assert_eq!(arr.len(), 1);
     assert_eq!(arr[0]["display_name"], "Public App");
 
-    // Require auth -> 401 when unauthenticated, 200 when authenticated
+    // Strict isolation: admin/control/login routes are blocked on home.example.be even with superadmin cookie
+    for path in ["/api/settings", "/api/containers", "/api/apps"] {
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(path)
+            .header(header::HOST, "home.example.be")
+            .header(header::COOKIE, &sa_cookie)
+            .body(Body::empty())
+            .unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN, "expected 403 for {path} on homepage host");
+    }
+    let login_blocked_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/login")
+        .header(header::HOST, "home.example.be")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "username": "admin@example.be", "password": "wrong" }).to_string(),
+        ))
+        .unwrap();
+    let login_blocked_resp = app.clone().oneshot(login_blocked_req).await.unwrap();
+    assert_eq!(login_blocked_resp.status(), StatusCode::FORBIDDEN);
+
+    // Admin domain still allows normal access
+    let deck_req = Request::builder()
+        .method(Method::GET)
+        .uri("/api/settings")
+        .header(header::HOST, "deck.example.be")
+        .header(header::COOKIE, &sa_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let deck_resp = app.clone().oneshot(deck_req).await.unwrap();
+    assert_eq!(deck_resp.status(), StatusCode::OK);
+
+    // Require auth -> 401 when unauthenticated, 200 when authenticated; login route reachable on homepage
     let (st, _, _) = send_req(
         &app,
         Method::PUT,
@@ -1102,6 +1138,17 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    let login_allowed_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/login")
+        .header(header::HOST, "home.example.be")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            json!({ "username": "admin@example.be", "password": "wrong" }).to_string(),
+        ))
+        .unwrap();
+    let login_allowed_resp = app.clone().oneshot(login_allowed_req).await.unwrap();
+    assert_eq!(login_allowed_resp.status(), StatusCode::UNAUTHORIZED);
     let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;
     assert_eq!(st, StatusCode::UNAUTHORIZED);
     let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", Some(&sa_cookie), None).await;

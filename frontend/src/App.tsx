@@ -439,6 +439,16 @@ export default function App() {
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-2">
+              {auth.homepage_deck_url && (
+                <a
+                  href={auth.homepage_deck_url}
+                  title={t('homepage.tooltip.openDeck', { url: auth.homepage_deck_url })}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition hover:bg-sky-500/25"
+                >
+                  <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{t('homepage.openDeck')}</span>
+                </a>
+              )}
               <ThemeToggle />
               <LangToggle />
               {auth.authenticated && (

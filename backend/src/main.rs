@@ -161,6 +161,10 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .merge(authenticated_api)
         .merge(admin_api)
         .fallback(serve_spa)
+        .layer(middleware::from_fn_with_state(
+            app_state.clone(),
+            auth::enforce_homepage_host_isolation,
+        ))
         .with_state(app_state)
         .layer(TraceLayer::new_for_http())
 }

@@ -803,6 +803,8 @@ export const de: Record<TranslationKey, string> = {
   'homepage.title': 'Startseite',
   'homepage.subtitle': 'Schnellstart für deine gehosteten Anwendungen.',
   'homepage.loginSubtitle': 'Melde dich an, um auf deine Anwendungen zuzugreifen.',
+  'homepage.openDeck': 'Deck',
+  'homepage.tooltip.openDeck': 'Zurück zu StackyDeck ({url})',
   'settings.homepage.title': 'Eigenständige Startseite (Homepage)',
   'settings.homepage.subtitle':
     'Stellt einen schreibgeschützten App-Launcher auf einer eigenen Domain (z. B. home.beispiel.de) getrennt vom Admin-Deck bereit.',

@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.9]
+- **Strict API isolation on the standalone Homepage domain (`home.<base_domain>`)**: adds `enforce_homepage_host_isolation` middleware in `backend/src/auth.rs` / `backend/src/main.rs` returning `403 Forbidden` for all `/api/*` routes on the homepage host except `GET`/`HEAD /api/auth/status`, `GET`/`HEAD /api/homepage/apps`, `POST /api/auth/logout`, and (only when `homepage_require_auth` is enabled) `POST /api/auth/login` — even when presenting a valid superadmin cookie.
+- **Shortcut link back to StackyDeck admin (`Deck`)**: resolves `homepage_deck_url` (`effective_admin_deck_url` in `backend/src/proxy.rs`), exposes it on `/api/auth/status` in homepage mode, and renders a **Deck** button in the standalone Homepage header bar (`frontend/src/App.tsx`).
+- **Translations & tests**: updates all 5 locales (`en`, `fr`, `es`, `it`, `de`, `702 / 702` keys with full placeholder parity), adds unit test `homepage_api_allowlist_blocks_admin_and_control_routes`, and extends `standalone_homepage_settings_proxy_and_access_control`.
+
 ## [v0.7.8]
 - **Fix sub-millisecond `tile_key` collision in `POST /api/apps`**: appends an atomic monotonic sequence suffix (`custom:<ms>-<seq>`) in `backend/src/apps.rs` so rapid custom app tile creations can never overwrite each other (caught by `standalone_homepage_settings_proxy_and_access_control`; supersedes unbuilt `v0.7.6` / `v0.7.7` tags).
 - **Includes all `v0.7.6` features**: standalone Homepage on a dedicated domain (`home.<base_domain>`) with automatic Nginx proxy & Let's Encrypt SSL provisioning and optional auth toggle, plus per-container image update detection (`GET /api/containers/updates`) and single-container update (`POST /api/containers/:id/update`).

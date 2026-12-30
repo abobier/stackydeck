@@ -501,6 +501,65 @@ pub fn homepage_host_ssl_active(state: &AppState) -> bool {
     }
 }
 
+pub fn effective_admin_deck_url(state: &AppState) -> Option<String> {
+    let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let homepage_dom = crate::settings::effective_homepage_domain(state);
+    let admin_dom_cfg = state
+        .config
+        .admin_domain
+        .as_deref()
+        .map(|d| d.trim().to_lowercase())
+        .filter(|d| !d.is_empty());
+
+    if let Ok(hosts) = load_all_hosts(state) {
+        let candidates: Vec<ProxyHost> = hosts
+            .into_iter()
+            .filter(|h| h.is_protected && Some(h.id) != homepage_id)
+            .collect();
+        let chosen = admin_dom_cfg
+            .as_deref()
+            .and_then(|adm| {
+                candidates
+                    .iter()
+                    .find(|h| h.domains.iter().any(|d| d.eq_ignore_ascii_case(adm)))
+            })
+            .or_else(|| {
+                candidates.iter().find(|h| match homepage_dom.as_deref() {
+                    Some(hp) => !h.domains.iter().any(|d| d.eq_ignore_ascii_case(hp)),
+                    None => true,
+                })
+            });
+        if let Some(h) = chosen {
+            if let Some(dom) = h.domains.first().map(|d| d.trim().to_lowercase()) {
+                if !dom.is_empty() {
+                    let scheme = if h.ssl_enabled && h.cert_exists {
+                        "https"
+                    } else {
+                        "http"
+                    };
+                    return Some(format!("{scheme}://{dom}"));
+                }
+            }
+        }
+    }
+
+    let fallback_dom = admin_dom_cfg
+        .or_else(|| crate::settings::effective_base_domain(state).map(|b| format!("deck.{b}")))?;
+    if homepage_dom
+        .as_deref()
+        .map(|hp| hp.eq_ignore_ascii_case(&fallback_dom))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    let scheme = if cert_path(&state.config.letsencrypt_dir, &fallback_dom).exists() {
+        "https"
+    } else {
+        "http"
+    };
+    Some(format!("{scheme}://{fallback_dom}"))
+}
+
 pub fn homepage_domain_conflicts_with_other_host(state: &AppState, domain: &str) -> bool {
     let needle = domain.trim().to_lowercase();
     let managed_id = crate::settings::read_homepage_proxy_host_id(state);
