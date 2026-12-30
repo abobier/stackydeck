@@ -1327,7 +1327,7 @@ export default function Proxy({
                                   : 'bg-slate-700/60 text-slate-400'
                               }`}
                             >
-                              {r.enabled ? t('proxy.statusActive') : t('proxy.statusDisabled')}
+                              {r.enabled ? t('proxy.enabled') : t('proxy.disabled')}
                             </span>
                           </td>
                           <td className="px-4 py-3">

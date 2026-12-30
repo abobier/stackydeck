@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.6]
+- **Fix TypeScript build failure in Redirections tab (`frontend/src/pages/Proxy.tsx`)** (superseding the unbuilt `v0.8.5` tag):
+  - Replaces nonexistent i18n keys `proxy.statusActive` / `proxy.statusDisabled` with `proxy.enabled` / `proxy.disabled` in the Redirections status badge.
+- **Includes all `v0.8.5` features**: NPM-style Redirection Hosts and configurable 404 fallback page / unknown subdomain redirection.
+
 ## [v0.8.5]
 - **NPM-style Redirection Hosts (`backend/src/{db.rs, proxy.rs, main.rs}`, `frontend/src/pages/Proxy.tsx`)**:
   - Adds the `redirect_hosts` SQLite table and full CRUD + SSL endpoints (`/api/proxy/redirects`, `/api/proxy/redirects/:id`, `/api/proxy/redirects/:id/ssl`) with Nginx injection validation (`validate_redirect_payload`), cross-table domain conflict detection (`find_conflicting_domain`), `redirect-<id>.conf` generation with `nginx -t` rollback, and startup sync (`sync_all_configs`).
