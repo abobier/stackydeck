@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.10]
+- **Shared SSO session cookie between `deck.<base_domain>` and `home.<base_domain>`**:
+  - Sets `Domain=<base_domain>` on the auth cookie during login/setup (and migrates existing logged-in host-only sessions automatically on `/api/auth/status`) whenever the standalone Homepage is enabled on a subdomain of `base_domain`.
+  - Clears both host-only and shared-domain cookies on logout, and ignores empty/invalid legacy `stackydeck_token` cookies when scanning multi-cookie `Cookie:` headers (`extract_valid_token_and_claims`).
+  - Adds unit test `shared_cookie_format_and_multi_cookie_extraction` (`auth.rs`) and extends `standalone_homepage_settings_proxy_and_access_control` (`integration_tests.rs`).
+
 ## [v0.7.9]
 - **Strict API isolation on the standalone Homepage domain (`home.<base_domain>`)**: adds `enforce_homepage_host_isolation` middleware in `backend/src/auth.rs` / `backend/src/main.rs` returning `403 Forbidden` for all `/api/*` routes on the homepage host except `GET`/`HEAD /api/auth/status`, `GET`/`HEAD /api/homepage/apps`, `POST /api/auth/logout`, and (only when `homepage_require_auth` is enabled) `POST /api/auth/login` — even when presenting a valid superadmin cookie.
 - **Shortcut link back to StackyDeck admin (`Deck`)**: resolves `homepage_deck_url` (`effective_admin_deck_url` in `backend/src/proxy.rs`), exposes it on `/api/auth/status` in homepage mode, and renders a **Deck** button in the standalone Homepage header bar (`frontend/src/App.tsx`).

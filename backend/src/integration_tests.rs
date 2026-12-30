@@ -1154,6 +1154,62 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::OK);
 
+    // Bidirectional SSO cookies: login on deck.example.be and home.example.be set Domain=example.be
+    for host in ["deck.example.be", "home.example.be"] {
+        let login_ok_req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/auth/login")
+            .header(header::HOST, host)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({ "username": "owner@example.be", "password": "SuperStrongPassword1" })
+                    .to_string(),
+            ))
+            .unwrap();
+        let login_ok_resp = app.clone().oneshot(login_ok_req).await.unwrap();
+        assert_eq!(login_ok_resp.status(), StatusCode::OK);
+        let set_cookies: Vec<String> = login_ok_resp
+            .headers()
+            .get_all(header::SET_COOKIE)
+            .iter()
+            .filter_map(|v| v.to_str().ok().map(String::from))
+            .collect();
+        assert!(
+            set_cookies
+                .iter()
+                .any(|c| c.contains("Max-Age=0") && !c.contains("Domain=")),
+            "expected legacy host-only clear cookie on {host}: {set_cookies:?}"
+        );
+        assert!(
+            set_cookies
+                .iter()
+                .any(|c| c.contains("Domain=example.be") && !c.contains("Max-Age=0")),
+            "expected shared Domain=example.be cookie on {host}: {set_cookies:?}"
+        );
+    }
+
+    // Logout on home.example.be clears both host-only and shared Domain=example.be cookies
+    let logout_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/auth/logout")
+        .header(header::HOST, "home.example.be")
+        .body(Body::empty())
+        .unwrap();
+    let logout_resp = app.clone().oneshot(logout_req).await.unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::OK);
+    let logout_cookies: Vec<String> = logout_resp
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(String::from))
+        .collect();
+    assert!(logout_cookies
+        .iter()
+        .any(|c| c.contains("Max-Age=0") && !c.contains("Domain=")));
+    assert!(logout_cookies
+        .iter()
+        .any(|c| c.contains("Max-Age=0") && c.contains("Domain=example.be")));
+
     // Disable -> 404 again and proxy host removed
     let (st, _, _) = send_req(
         &app,

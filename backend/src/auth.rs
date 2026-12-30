@@ -167,14 +167,51 @@ fn create_token(username: &str, secret: &str) -> Result<String, String> {
 pub fn extract_token_from_headers(headers: &HeaderMap) -> Option<String> {
     if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
         if let Some(token) = auth.strip_prefix("Bearer ") {
-            return Some(token.trim().to_string());
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
         }
     }
-    if let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) {
-        for part in cookie_hdr.split(';') {
-            let trimmed = part.trim();
-            if let Some(val) = trimmed.strip_prefix(&format!("{COOKIE_NAME}=")) {
-                return Some(val.to_string());
+    for hdr in headers.get_all(header::COOKIE) {
+        if let Ok(cookie_hdr) = hdr.to_str() {
+            for part in cookie_hdr.split(';') {
+                let trimmed = part.trim();
+                if let Some(val) = trimmed.strip_prefix(&format!("{COOKIE_NAME}=")) {
+                    let v = val.trim();
+                    if !v.is_empty() {
+                        return Some(v.to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_valid_token_and_claims(headers: &HeaderMap, secret: &str) -> Option<(String, Claims)> {
+    if let Some(auth) = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()) {
+        if let Some(token) = auth.strip_prefix("Bearer ") {
+            let trimmed = token.trim();
+            if !trimmed.is_empty() {
+                if let Some(claims) = verify_token(trimmed, secret) {
+                    return Some((trimmed.to_string(), claims));
+                }
+            }
+        }
+    }
+    for hdr in headers.get_all(header::COOKIE) {
+        if let Ok(cookie_hdr) = hdr.to_str() {
+            for part in cookie_hdr.split(';') {
+                let trimmed = part.trim();
+                if let Some(val) = trimmed.strip_prefix(&format!("{COOKIE_NAME}=")) {
+                    let v = val.trim();
+                    if !v.is_empty() {
+                        if let Some(claims) = verify_token(v, secret) {
+                            return Some((v.to_string(), claims));
+                        }
+                    }
+                }
             }
         }
     }
@@ -199,11 +236,106 @@ fn is_https_request(headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
-fn build_auth_cookie(token: &str, secure: bool, clear: bool) -> String {
-    let max_age = if clear { 0 } else { TOKEN_TTL_SECS };
+fn host_matches_domain(host: &str, domain: &str) -> bool {
+    let h = host.trim().to_lowercase();
+    let d = domain.trim().trim_start_matches('.').to_lowercase();
+    if h.is_empty() || d.is_empty() {
+        return false;
+    }
+    h == d || h.ends_with(&format!(".{d}"))
+}
+
+fn resolve_shared_cookie_domain(
+    state: &AppState,
+    headers: &HeaderMap,
+    require_homepage_enabled: bool,
+) -> Option<String> {
+    if require_homepage_enabled && !crate::settings::effective_homepage_enabled(state) {
+        return None;
+    }
+    let req_host = extract_request_host(headers)?;
+    if req_host == "localhost"
+        || req_host.starts_with('[')
+        || req_host.parse::<std::net::IpAddr>().is_ok()
+    {
+        return None;
+    }
+    let base = crate::settings::effective_base_domain(state)?
+        .trim()
+        .trim_start_matches('.')
+        .to_lowercase();
+    if !base.contains('.') || base.parse::<std::net::IpAddr>().is_ok() {
+        return None;
+    }
+    if !host_matches_domain(&req_host, &base) {
+        return None;
+    }
+    if require_homepage_enabled {
+        let hp_dom = crate::settings::effective_homepage_domain(state)?;
+        if !host_matches_domain(&hp_dom, &base) {
+            return None;
+        }
+    }
+    Some(base)
+}
+
+fn build_auth_cookie(
+    token: &str,
+    secure: bool,
+    max_age_secs: i64,
+    domain: Option<&str>,
+) -> String {
+    let clear = max_age_secs <= 0;
+    let max_age = if clear { 0 } else { max_age_secs };
     let val = if clear { "" } else { token };
+    let domain_attr = match domain.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => format!("; Domain={d}"),
+        None => String::new(),
+    };
     let sec = if secure { "; Secure" } else { "" };
-    format!("{COOKIE_NAME}={val}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{sec}")
+    format!(
+        "{COOKIE_NAME}={val}; HttpOnly; SameSite=Lax; Path=/; Max-Age={max_age}{domain_attr}{sec}"
+    )
+}
+
+fn append_auth_cookies(
+    resp: &mut Response,
+    token: &str,
+    secure: bool,
+    max_age_secs: i64,
+    shared_domain: Option<&str>,
+) {
+    let clean_domain = shared_domain.map(str::trim).filter(|d| !d.is_empty());
+    if max_age_secs <= 0 {
+        let host_clear = build_auth_cookie("", secure, 0, None);
+        if let Ok(val) = HeaderValue::from_str(&host_clear) {
+            resp.headers_mut().append(header::SET_COOKIE, val);
+        }
+        if let Some(d) = clean_domain {
+            let shared_clear = build_auth_cookie("", secure, 0, Some(d));
+            if let Ok(val) = HeaderValue::from_str(&shared_clear) {
+                resp.headers_mut().append(header::SET_COOKIE, val);
+            }
+        }
+        return;
+    }
+
+    if let Some(d) = clean_domain {
+        // Clear any legacy host-only cookie so it never shadows the shared-domain cookie
+        let host_clear = build_auth_cookie("", secure, 0, None);
+        if let Ok(val) = HeaderValue::from_str(&host_clear) {
+            resp.headers_mut().append(header::SET_COOKIE, val);
+        }
+        let shared = build_auth_cookie(token, secure, max_age_secs, Some(d));
+        if let Ok(val) = HeaderValue::from_str(&shared) {
+            resp.headers_mut().append(header::SET_COOKIE, val);
+        }
+    } else {
+        let host_only = build_auth_cookie(token, secure, max_age_secs, None);
+        if let Ok(val) = HeaderValue::from_str(&host_only) {
+            resp.headers_mut().append(header::SET_COOKIE, val);
+        }
+    }
 }
 
 fn has_any_user(state: &AppState) -> Result<bool, String> {
@@ -364,20 +496,18 @@ pub async fn enforce_homepage_host_isolation(
 }
 
 pub fn is_request_authenticated(state: &AppState, headers: &HeaderMap) -> bool {
-    extract_token_from_headers(headers)
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
-        .and_then(|c| lookup_user_record(&state.db, &c.sub))
+    extract_valid_token_and_claims(headers, &state.config.jwt_secret)
+        .and_then(|(_, c)| lookup_user_record(&state.db, &c.sub))
         .is_some()
 }
 
-pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let initialized = has_any_user(&state).unwrap_or(false);
-    let claims = extract_token_from_headers(&headers)
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret));
+    let valid_token_claims = extract_valid_token_and_claims(&headers, &state.config.jwt_secret);
 
-    let user_record = claims
+    let user_record = valid_token_claims
         .as_ref()
-        .and_then(|c| lookup_user_record(&state.db, &c.sub));
+        .and_then(|(_, c)| lookup_user_record(&state.db, &c.sub));
 
     let (authenticated, username, role, must_change_password) = match user_record {
         Some((_id, canonical, role, must_change)) => {
@@ -405,7 +535,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
         None
     };
 
-    Json(AuthStatus {
+    let mut resp = Json(AuthStatus {
         initialized,
         authenticated,
         username,
@@ -433,6 +563,26 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl I
         homepage_server_name,
         homepage_deck_url,
     })
+    .into_response();
+
+    if authenticated {
+        if let (Some((token, claims)), Some(shared_dom)) = (
+            valid_token_claims,
+            resolve_shared_cookie_domain(&state, &headers, true),
+        ) {
+            let remaining = (claims.exp as i64)
+                .saturating_sub(Utc::now().timestamp())
+                .max(60);
+            append_auth_cookies(
+                &mut resp,
+                &token,
+                state.config.cookie_secure || is_https_request(&headers),
+                remaining,
+                Some(&shared_dom),
+            );
+        }
+    }
+    resp
 }
 
 pub async fn setup(
@@ -525,14 +675,14 @@ pub async fn setup(
         Json(serde_json::json!({ "ok": true, "username": username })),
     )
         .into_response();
-    let cookie = build_auth_cookie(
+    let shared_domain = resolve_shared_cookie_domain(&state, &headers, true);
+    append_auth_cookies(
+        &mut resp,
         &token,
         state.config.cookie_secure || is_https_request(&headers),
-        false,
+        TOKEN_TTL_SECS,
+        shared_domain.as_deref(),
     );
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
-    }
     resp
 }
 
@@ -591,27 +741,27 @@ pub async fn login(
 
     let mut resp =
         Json(serde_json::json!({ "ok": true, "username": canonical_username })).into_response();
-    let cookie = build_auth_cookie(
+    let shared_domain = resolve_shared_cookie_domain(&state, &headers, true);
+    append_auth_cookies(
+        &mut resp,
         &token,
         state.config.cookie_secure || is_https_request(&headers),
-        false,
+        TOKEN_TTL_SECS,
+        shared_domain.as_deref(),
     );
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
-    }
     resp
 }
 
 pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let mut resp = Json(serde_json::json!({ "ok": true })).into_response();
-    let cookie = build_auth_cookie(
+    let shared_domain = resolve_shared_cookie_domain(&state, &headers, false);
+    append_auth_cookies(
+        &mut resp,
         "",
         state.config.cookie_secure || is_https_request(&headers),
-        true,
+        0,
+        shared_domain.as_deref(),
     );
-    if let Ok(val) = HeaderValue::from_str(&cookie) {
-        resp.headers_mut().insert(header::SET_COOKIE, val);
-    }
     resp
 }
 
@@ -630,8 +780,7 @@ pub async fn change_password(
     headers: HeaderMap,
     Json(payload): Json<ChangePasswordPayload>,
 ) -> Response {
-    let Some(claims) = extract_token_from_headers(&headers)
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
+    let Some((_, claims)) = extract_valid_token_and_claims(&headers, &state.config.jwt_secret)
     else {
         return (
             StatusCode::UNAUTHORIZED,
@@ -840,9 +989,8 @@ pub async fn update_user(
     Path(id): Path<i64>,
     Json(payload): Json<UpdateUserPayload>,
 ) -> Response {
-    let caller_role = extract_token_from_headers(&headers)
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
-        .and_then(|c| lookup_user_record(&state.db, &c.sub))
+    let caller_role = extract_valid_token_and_claims(&headers, &state.config.jwt_secret)
+        .and_then(|(_, c)| lookup_user_record(&state.db, &c.sub))
         .map(|(_, _, role, _)| role);
 
     let new_hash = match payload.password.as_deref().filter(|p| !p.is_empty()) {
@@ -998,9 +1146,8 @@ pub async fn delete_user(
     headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Response {
-    let caller = extract_token_from_headers(&headers)
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
-        .map(|c| c.sub.to_lowercase());
+    let caller = extract_valid_token_and_claims(&headers, &state.config.jwt_secret)
+        .map(|(_, c)| c.sub.to_lowercase());
 
     let conn = match state.db.lock() {
         Ok(c) => c,
@@ -1070,9 +1217,8 @@ pub async fn require_auth(
     req: Request,
     next: Next,
 ) -> Response {
-    let authorized = extract_token_from_headers(req.headers())
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
-        .and_then(|c| lookup_user_record(&state.db, &c.sub))
+    let authorized = extract_valid_token_and_claims(req.headers(), &state.config.jwt_secret)
+        .and_then(|(_, c)| lookup_user_record(&state.db, &c.sub))
         .is_some();
 
     if !authorized {
@@ -1090,9 +1236,8 @@ pub async fn require_admin(
     req: Request,
     next: Next,
 ) -> Response {
-    let user = extract_token_from_headers(req.headers())
-        .and_then(|t| verify_token(&t, &state.config.jwt_secret))
-        .and_then(|c| lookup_user_record(&state.db, &c.sub));
+    let user = extract_valid_token_and_claims(req.headers(), &state.config.jwt_secret)
+        .and_then(|(_, c)| lookup_user_record(&state.db, &c.sub));
 
     let Some((_id, _username, role, _must_change)) = user else {
         return (
@@ -1501,5 +1646,36 @@ mod tests {
             assert!(!is_allowed_homepage_api_request(&Method::POST, path, true));
             assert!(!is_allowed_homepage_api_request(&Method::GET, path, false));
         }
+    }
+
+    #[test]
+    fn shared_cookie_format_and_multi_cookie_extraction() {
+        assert!(host_matches_domain("deck.example.be", "example.be"));
+        assert!(host_matches_domain("home.example.be", "example.be"));
+        assert!(host_matches_domain("example.be", "example.be"));
+        assert!(!host_matches_domain("evil-example.be", "example.be"));
+
+        let shared = build_auth_cookie("tok123", true, 3600, Some("example.be"));
+        assert!(shared.contains("Domain=example.be"));
+        assert!(shared.contains("Max-Age=3600"));
+        assert!(shared.contains("; Secure"));
+
+        let host_only = build_auth_cookie("tok123", false, 3600, None);
+        assert!(!host_only.contains("Domain="));
+        assert!(!host_only.contains("; Secure"));
+
+        let secret = "0123456789abcdef0123456789abcdef";
+        let valid_jwt = create_token("owner@example.be", secret).unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(
+            header::COOKIE,
+            HeaderValue::from_str(&format!(
+                "stackydeck_token=; stackydeck_token=invalid; stackydeck_token={valid_jwt}"
+            ))
+            .unwrap(),
+        );
+        let (tok, claims) = extract_valid_token_and_claims(&h, secret).unwrap();
+        assert_eq!(tok, valid_jwt);
+        assert_eq!(claims.sub, "owner@example.be");
     }
 }
