@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.8]
+- **Upgrade GitHub Actions workflow to Node.js 24 native actions (`.github/workflows/docker.yml`)**:
+  - Upgrades `actions/checkout` (`@v4` → `@v7`), `docker/setup-buildx-action` (`@v3` → `@v4`), `docker/login-action` (`@v3` → `@v4`), `docker/metadata-action` (`@v5` → `@v6`), and `docker/build-push-action` (`@v6` → `@v7`) to eliminate Node.js 20 runner deprecation warnings.
+
 ## [v0.8.7]
 - **Fix fallback 404 integration test assertion (`backend/src/integration_tests.rs`)** (superseding the unbuilt `v0.8.6` tag):
   - Updates step 1 of `fallback_404_nginx_config_isolation_and_custom_url` to assert `400 Bad Request` on an invalid custom URL (`ftp://bad.example.be`), since `test_app()` already sets `admin_domain: Some("deck.example.be")` as the derived base domain.
