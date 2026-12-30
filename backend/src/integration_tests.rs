@@ -1672,13 +1672,16 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     let sa_cookie = setup_superadmin(&app).await;
     let conf_file = dirs.nginx_conf_dir.join("fallback-404.conf");
 
-    // 1. Enabling without a base domain fails with 400 Bad Request
+    // 1. Invalid custom redirect URL fails with 400 Bad Request
     let (st, _, _) = send_req(
         &app,
         Method::PUT,
         "/api/settings",
         Some(&sa_cookie),
-        Some(json!({ "fallback_404_enabled": true })),
+        Some(json!({
+            "fallback_404_enabled": true,
+            "fallback_404_url": "ftp://bad.example.be"
+        })),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);

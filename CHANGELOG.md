@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.7]
+- **Fix fallback 404 integration test assertion (`backend/src/integration_tests.rs`)** (superseding the unbuilt `v0.8.6` tag):
+  - Updates step 1 of `fallback_404_nginx_config_isolation_and_custom_url` to assert `400 Bad Request` on an invalid custom URL (`ftp://bad.example.be`), since `test_app()` already sets `admin_domain: Some("deck.example.be")` as the derived base domain.
+- **Includes all `v0.8.5`–`v0.8.6` features**: NPM-style Redirection Hosts and configurable 404 fallback page / unknown subdomain redirection.
+
 ## [v0.8.6]
 - **Fix TypeScript build failure in Redirections tab (`frontend/src/pages/Proxy.tsx`)** (superseding the unbuilt `v0.8.5` tag):
   - Replaces nonexistent i18n keys `proxy.statusActive` / `proxy.statusDisabled` with `proxy.enabled` / `proxy.disabled` in the Redirections status badge.
