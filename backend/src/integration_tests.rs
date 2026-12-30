@@ -1007,7 +1007,7 @@ async fn bulk_container_update_and_prune_enforce_admin_rbac_and_validation() {
 #[tokio::test]
 async fn standalone_homepage_settings_proxy_and_access_control() {
     let (app, _state, _dirs) = test_app("homepage_e2e");
-    let sa_cookie = setup_and_login_superadmin(&app, "admin@example.be", "AdminPassword123").await;
+    let sa_cookie = setup_superadmin(&app).await;
 
     // Disabled by default -> 404
     let (st, _, _) = send_req(&app, Method::GET, "/api/homepage/apps", None, None).await;

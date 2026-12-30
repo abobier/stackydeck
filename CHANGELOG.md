@@ -2,6 +2,10 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.7.7]
+- **Test fix**: replaces `setup_and_login_superadmin` with existing helper `setup_superadmin` in `backend/src/integration_tests.rs` (superseding the unbuilt `v0.7.6` tag).
+- **Includes all `v0.7.6` features**: standalone Homepage on a dedicated domain (`home.<base_domain>`) with automatic Nginx proxy & Let's Encrypt SSL provisioning and optional auth toggle, plus per-container image update detection (`GET /api/containers/updates`) and single-container update (`POST /api/containers/:id/update`).
+
 ## [v0.7.6]
 - **Standalone Homepage on a dedicated domain (`home.<base_domain>`)**:
   - Adds opt-in **Standalone Homepage** settings in **Settings → General** (`homepage_enabled`, optional custom `homepage_domain` defaulting to `home.<base_domain>`, and `homepage_require_auth`).
