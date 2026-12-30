@@ -12,8 +12,6 @@ import {
   FolderOpen,
   FileKey,
   AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
   ExternalLink,
   Home,
   Plus,
@@ -25,10 +23,10 @@ import {
   Moon,
   Sun,
   UserPlus,
-  X,
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import DomainMigrationModal from '../components/DomainMigrationModal';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { DEFAULT_STACK_LOGS_REFRESH_SECS, STACK_LOGS_REFRESH_PRESETS } from '../composeActions';
@@ -37,7 +35,6 @@ import { useTheme, type ThemeMode } from '../theme';
 import type {
   AppSettings,
   BaseDomainMigrationInfo,
-  MigrateBaseDomainResponse,
   StorageMode,
   UpdateInfo,
   UserAccount,
@@ -154,9 +151,7 @@ export default function Settings({
 
   // Base domain migration modal state
   const [migrationInfo, setMigrationInfo] = useState<BaseDomainMigrationInfo | null>(null);
-  const [selectedMigrationIds, setSelectedMigrationIds] = useState<number[]>([]);
-  const [migrationIssueSsl, setMigrationIssueSsl] = useState(true);
-  const [migrationIncludeProtectedSsl, setMigrationIncludeProtectedSsl] = useState(true);
+  const [newAdminUrl, setNewAdminUrl] = useState<string | null>(null);
   const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
 
   // Admin user management state
@@ -396,14 +391,10 @@ export default function Settings({
       if (
         updated.base_domain_migration &&
         (updated.base_domain_migration.protected_updated.length > 0 ||
+          (updated.base_domain_migration.protected_pending?.length ?? 0) > 0 ||
           updated.base_domain_migration.app_candidates.length > 0)
       ) {
         setMigrationInfo(updated.base_domain_migration);
-        setSelectedMigrationIds(
-          updated.base_domain_migration.app_candidates.map((c) => c.host_id)
-        );
-        setMigrationIssueSsl(Boolean(updated.effective_ssl_email));
-        setMigrationIncludeProtectedSsl(true);
       }
       if (prevIncludePrereleases !== Boolean(updated.include_prereleases)) {
         onCheckUpdate(true);
@@ -413,49 +404,6 @@ export default function Settings({
       setFeedback({ type: 'err', text: err?.message || String(err) });
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleRunDomainMigration = async () => {
-    if (!migrationInfo) return;
-    const info = migrationInfo;
-    const hostIds = selectedMigrationIds;
-    const issueSsl = migrationIssueSsl;
-    const includeProtectedSsl = migrationIncludeProtectedSsl;
-    setMigrationInfo(null);
-    setExecModal({
-      title: t('settings.domainMigration.title'),
-      command: `POST /api/proxy/migrate-base-domain (${info.old_base_domain} -> ${info.new_base_domain})`,
-      status: 'running',
-      output: '',
-      runningHint: t('settings.domainMigration.runningHint'),
-    });
-    try {
-      const res = await apiRequest<MigrateBaseDomainResponse>('/api/proxy/migrate-base-domain', {
-        method: 'POST',
-        body: JSON.stringify({
-          old_base_domain: info.old_base_domain,
-          new_base_domain: info.new_base_domain,
-          host_ids: hostIds,
-          issue_ssl: issueSsl,
-          include_protected_ssl: includeProtectedSsl,
-        }),
-      });
-      setExecModal({
-        title: t('settings.domainMigration.title'),
-        command: `POST /api/proxy/migrate-base-domain (${info.old_base_domain} -> ${info.new_base_domain})`,
-        status: res.ok ? 'ok' : 'err',
-        output: res.output,
-      });
-      await loadSettings();
-      onSettingsSaved();
-    } catch (err: any) {
-      setExecModal({
-        title: t('settings.domainMigration.title'),
-        command: `POST /api/proxy/migrate-base-domain (${info.old_base_domain} -> ${info.new_base_domain})`,
-        status: 'err',
-        output: err?.message || String(err),
-      });
     }
   };
 
@@ -1025,6 +973,44 @@ export default function Settings({
               <p className="mt-1 text-[11px] text-slate-400">
                 {t('settings.proxy.baseDomainHelp')}
               </p>
+              {settings?.pending_domain_migrations &&
+                settings.pending_domain_migrations.length > 0 && (
+                  <div className="mt-2 space-y-1.5">
+                    {settings.pending_domain_migrations.map((mig) => {
+                      const count =
+                        (mig.protected_pending?.length ?? 0) + mig.app_candidates.length;
+                      return (
+                        <div
+                          key={`${mig.old_base_domain}->${mig.new_base_domain}`}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[11px] text-amber-200"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-amber-300">
+                              {t('settings.domainMigration.pendingBannerTitle', {
+                                count,
+                                old: mig.old_base_domain,
+                              })}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            title={t('settings.domainMigration.tooltip.openPending', {
+                              old: mig.old_base_domain,
+                              new: mig.new_base_domain,
+                            })}
+                            onClick={() => setMigrationInfo(mig)}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                            {t('settings.domainMigration.pendingBannerAction', {
+                              new: mig.new_base_domain,
+                            })}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-300">
@@ -1588,218 +1574,32 @@ export default function Settings({
       )
       )}
 
-      {migrationInfo && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          onClick={(ev) => {
-            if (ev.target === ev.currentTarget) setMigrationInfo(null);
-          }}
-        >
-          <div className="flex max-h-[85dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-5 py-3.5">
-              <div className="min-w-0">
-                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <Globe className="h-4 w-4 shrink-0 text-sky-400" />
-                  <span>{t('settings.domainMigration.title')}</span>
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {t('settings.domainMigration.subtitle', {
-                    old: migrationInfo.old_base_domain,
-                    new: migrationInfo.new_base_domain,
-                  })}
-                </p>
-              </div>
-              <button
-                type="button"
-                title={t('settings.domainMigration.tooltip.close')}
-                aria-label={t('settings.domainMigration.tooltip.close')}
-                onClick={() => setMigrationInfo(null)}
-                className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-              {migrationInfo.protected_updated.length > 0 && (
-                <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3">
-                  <div className="flex items-center gap-2 font-semibold text-emerald-300">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{t('settings.domainMigration.protectedTitle')}</span>
-                  </div>
-                  <p className="text-[11px] text-emerald-100/80">
-                    {t('settings.domainMigration.protectedDesc')}
-                  </p>
-                  <div className="space-y-1.5 pt-1">
-                    {migrationInfo.protected_updated.map((item) => (
-                      <div
-                        key={`prot-${item.host_id}-${item.new_domains.join(',')}`}
-                        className="flex flex-wrap items-center gap-2 rounded-md border border-emerald-500/20 bg-slate-950/60 px-2.5 py-1.5 font-mono text-[11px]"
-                      >
-                        <span className="text-slate-400 line-through">
-                          {item.old_domains.join(', ')}
-                        </span>
-                        <ArrowRight className="h-3 w-3 shrink-0 text-emerald-400" />
-                        <span className="font-semibold text-emerald-300">
-                          {item.new_domains.join(', ')}
-                        </span>
-                        <span className="ml-auto text-[10px] text-slate-500">
-                          → {item.forward_target}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-200">
-                    {t('settings.domainMigration.appsTitle', {
-                      count: migrationInfo.app_candidates.length,
-                    })}
-                  </span>
-                  {migrationInfo.app_candidates.length > 0 && (
-                    <button
-                      type="button"
-                      title={t('settings.domainMigration.tooltip.selectAll')}
-                      onClick={() =>
-                        setSelectedMigrationIds(
-                          selectedMigrationIds.length === migrationInfo.app_candidates.length
-                            ? []
-                            : migrationInfo.app_candidates.map((c) => c.host_id)
-                        )
-                      }
-                      className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] font-medium text-sky-300 hover:bg-slate-700"
-                    >
-                      {selectedMigrationIds.length === migrationInfo.app_candidates.length
-                        ? t('settings.domainMigration.deselectAll')
-                        : t('settings.domainMigration.selectAll')}
-                    </button>
-                  )}
-                </div>
-
-                {migrationInfo.app_candidates.length === 0 ? (
-                  <p className="rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-[11px] text-slate-400">
-                    {t('settings.domainMigration.appsEmpty', {
-                      old: migrationInfo.old_base_domain,
-                    })}
-                  </p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {migrationInfo.app_candidates.map((cand) => {
-                      const checked = selectedMigrationIds.includes(cand.host_id);
-                      return (
-                        <label
-                          key={cand.host_id}
-                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 transition ${
-                            checked
-                              ? 'border-sky-500/40 bg-sky-500/10'
-                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={(e) =>
-                              setSelectedMigrationIds((prev) =>
-                                e.target.checked
-                                  ? [...prev, cand.host_id]
-                                  : prev.filter((id) => id !== cand.host_id)
-                              )
-                            }
-                            className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
-                          />
-                          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 font-mono text-[11px]">
-                            <span className="truncate text-slate-400 line-through">
-                              {cand.old_domains.join(', ')}
-                            </span>
-                            <ArrowRight className="h-3 w-3 shrink-0 text-sky-400" />
-                            <span className="truncate font-semibold text-white">
-                              {cand.new_domains.join(', ')}
-                            </span>
-                          </div>
-                          <span className="shrink-0 font-mono text-[10px] text-slate-500">
-                            → {cand.forward_target}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-                <label className="flex cursor-pointer items-start gap-2.5">
-                  <input
-                    type="checkbox"
-                    checked={migrationIssueSsl}
-                    onChange={(e) => setMigrationIssueSsl(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500"
-                  />
-                  <div>
-                    <div className="font-medium text-slate-200">
-                      {t('settings.domainMigration.issueSslLabel')}
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
-                      {t('settings.domainMigration.issueSslHelp', {
-                        new: migrationInfo.new_base_domain,
-                      })}
-                    </p>
-                  </div>
-                </label>
-                {migrationIssueSsl && migrationInfo.protected_updated.length > 0 && (
-                  <label className="flex cursor-pointer items-center gap-2.5 pl-6 text-[11px] text-slate-300">
-                    <input
-                      type="checkbox"
-                      checked={migrationIncludeProtectedSsl}
-                      onChange={(e) => setMigrationIncludeProtectedSsl(e.target.checked)}
-                      className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 text-emerald-500 focus:ring-emerald-500"
-                    />
-                    <span>{t('settings.domainMigration.includeProtectedSslLabel')}</span>
-                  </label>
-                )}
-              </div>
-
-              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-[11px] text-amber-200">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
-                <span>
-                  {t('settings.domainMigration.dnsWarning', {
-                    new: migrationInfo.new_base_domain,
-                  })}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
-              <button
-                type="button"
-                title={t('settings.domainMigration.tooltip.cancel')}
-                onClick={() => setMigrationInfo(null)}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
-              >
-                {t('settings.domainMigration.cancel')}
-              </button>
-              <button
-                type="button"
-                disabled={
-                  selectedMigrationIds.length === 0 &&
-                  !(migrationIssueSsl && migrationIncludeProtectedSsl && migrationInfo.protected_updated.length > 0)
-                }
-                title={t('settings.domainMigration.tooltip.confirm')}
-                onClick={handleRunDomainMigration}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                {selectedMigrationIds.length > 0
-                  ? t('settings.domainMigration.confirm', {
-                      count: selectedMigrationIds.length,
-                    })
-                  : t('settings.domainMigration.confirmSslOnly')}
-              </button>
-            </div>
-          </div>
+      {newAdminUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+          <span>{t('settings.domainMigration.openNewDeckUrl', { url: newAdminUrl })}</span>
+          <a
+            href={newAdminUrl}
+            title={t('settings.domainMigration.tooltip.openNewDeckUrl', { url: newAdminUrl })}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {newAdminUrl}
+          </a>
         </div>
+      )}
+
+      {migrationInfo && (
+        <DomainMigrationModal
+          info={migrationInfo}
+          defaultIssueSsl={Boolean(settings?.effective_ssl_email || sslEmail.trim())}
+          onClose={() => setMigrationInfo(null)}
+          onExecChange={setExecModal}
+          onCompleted={(adminUrl) => {
+            if (adminUrl) setNewAdminUrl(adminUrl);
+            loadSettings();
+            onSettingsSaved();
+          }}
+        />
       )}
 
       {execModal && <ExecutionOutputModal state={execModal} onClose={() => setExecModal(null)} />}

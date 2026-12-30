@@ -1330,7 +1330,7 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
 
 #[tokio::test]
 async fn base_domain_change_migrates_protected_hosts_and_proposes_app_migration() {
-    let (app, _dirs) = build_test_app().await;
+    let (app, state, _dirs) = test_app("base_domain_mig");
     let sa_cookie = setup_superadmin(&app).await;
 
     // Configure initial base domain and enable standalone homepage (apps.old.be)
@@ -1459,4 +1459,127 @@ async fn base_domain_change_migrates_protected_hosts_and_proposes_app_migration(
     assert!(arr_after.iter().any(|h| h["domains"][0] == "portainer.new.be"));
     assert!(arr_after.iter().any(|h| h["domains"][0] == "unrelated.org"));
     assert!(!arr_after.iter().any(|h| h["domains"][0] == "portainer.old.be"));
+}
+
+#[tokio::test]
+async fn proactive_pending_migration_and_cli_recovery() {
+    let (app, state, _dirs) = test_app("pending_mig_cli");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // base_domain is already set to abobier.be (with no deck.abobier.be host yet)
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "base_domain": "abobier.be" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    // Existing hosts are still on the old sslip.io domain
+    let (st, _, sslip_deck) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["deck.159-173-144-32.sslip.io"],
+            "forward_host": "stackydeck",
+            "forward_port": 3001
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sslip_deck_id = sslip_deck["id"].as_i64().unwrap();
+
+    let (st, _, sslip_memos) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["memos.159-173-144-32.sslip.io"],
+            "forward_host": "memos",
+            "forward_port": 5230
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let sslip_memos_id = sslip_memos["id"].as_i64().unwrap();
+
+    let (st, _, pending) = send_req(
+        &app,
+        Method::GET,
+        "/api/proxy/pending-migrations",
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let sslip_group = pending
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["old_base_domain"] == "159-173-144-32.sslip.io")
+        .expect("expected pending migration for 159-173-144-32.sslip.io");
+    assert_eq!(sslip_group["new_base_domain"], "abobier.be");
+    assert!(sslip_group["protected_pending"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h["old_domains"][0] == "deck.159-173-144-32.sslip.io"));
+    assert!(sslip_group["app_candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|h| h["old_domains"][0] == "memos.159-173-144-32.sslip.io"));
+
+    // Migrate both protected deck host and app host in one call
+    let (st, _, res_both) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/migrate-base-domain",
+        Some(&sa_cookie),
+        Some(json!({
+            "old_base_domain": "159-173-144-32.sslip.io",
+            "new_base_domain": "abobier.be",
+            "host_ids": [sslip_deck_id, sslip_memos_id],
+            "include_protected_hosts": true,
+            "issue_ssl": false,
+            "include_protected_ssl": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res_both["ok"], true);
+    assert_eq!(res_both["migrated_count"], 2);
+    assert_eq!(res_both["new_admin_url"], "http://deck.abobier.be");
+
+    let (st, _, pending_after) = send_req(
+        &app,
+        Method::GET,
+        "/api/proxy/pending-migrations",
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!pending_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|g| g["old_base_domain"] == "159-173-144-32.sslip.io"));
+
+    // SSH CLI recovery command restores admin host & base_domain
+    let recover_out = crate::proxy::cli_recover_domain(&state, "deck.recovery.be", None, true)
+        .await
+        .expect("cli_recover_domain succeeds");
+    assert!(recover_out.contains("http://deck.recovery.be"));
+    assert_eq!(
+        crate::settings::effective_base_domain(&state).as_deref(),
+        Some("recovery.be")
+    );
+    let listed = crate::proxy::cli_list_domains(&state);
+    assert!(listed.contains("deck.recovery.be"));
 }

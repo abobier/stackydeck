@@ -850,6 +850,17 @@ export const en = {
   'settings.domainMigration.tooltip.cancel': 'Keep application hosts unchanged for now',
   'settings.domainMigration.tooltip.confirm':
     'Update selected proxy hosts to the new domain and optionally request SSL certificates',
+  'settings.domainMigration.pendingBannerTitle': '{count} host(s) still using {old}',
+  'settings.domainMigration.pendingBannerDesc':
+    '{protectedCount} protected host(s) and {appCount} app host(s) can be migrated to {new} with automatic SSL renewal.',
+  'settings.domainMigration.pendingBannerAction': 'Migrate to {new} & SSL',
+  'settings.domainMigration.protectedPendingTitle': 'Protected hosts to migrate ({count})',
+  'settings.domainMigration.protectedPendingDesc':
+    'Updating the protected Deck/Apps host changes the URL used to access StackyDeck. Make sure DNS points to this VPS.',
+  'settings.domainMigration.openNewDeckUrl': 'StackyDeck admin URL updated:',
+  'settings.domainMigration.tooltip.openPending':
+    'Open migration assistant to move hosts from {old} to {new}',
+  'settings.domainMigration.tooltip.openNewDeckUrl': 'Open StackyDeck at {url}',
 } as const;
 
 export type TranslationKey = keyof typeof en;

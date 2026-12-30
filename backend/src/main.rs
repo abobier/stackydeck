@@ -152,6 +152,10 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/proxy/reload", post(proxy::reload_nginx))
         .route("/api/proxy/renew", post(proxy::renew_all_ssl))
         .route(
+            "/api/proxy/pending-migrations",
+            get(proxy::pending_migrations),
+        )
+        .route(
             "/api/proxy/migrate-base-domain",
             post(proxy::migrate_base_domain_hosts),
         )
@@ -201,6 +205,70 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         match auth::reset_admin_user(&db_pool, email, password) {
             Ok(username) => {
                 println!("Admin account reset for {username}.");
+                return Ok(());
+            }
+            Err(e) => {
+                eprintln!("Error: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    if args.get(1).map(String::as_str) == Some("list-domains") {
+        let (metrics_tx, _) = broadcast::channel(8);
+        let cli_state = AppState {
+            config: cfg.clone(),
+            db: db_pool,
+            docker: None,
+            latest_metrics: Arc::new(RwLock::new(None)),
+            metrics_tx,
+            update_cache: Arc::new(RwLock::new(None)),
+        };
+        println!("{}", proxy::cli_list_domains(&cli_state));
+        return Ok(());
+    }
+
+    if args.get(1).map(String::as_str) == Some("recover-domain") {
+        let Some(domain) = args.get(2).map(String::as_str) else {
+            eprintln!("Usage: stackydeck recover-domain <deck.domain.com> [--email <addr>] [--no-ssl]");
+            std::process::exit(1);
+        };
+        let mut email_override: Option<String> = None;
+        let mut no_ssl = false;
+        let mut i = 3usize;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--no-ssl" => no_ssl = true,
+                "--email" => {
+                    if let Some(val) = args.get(i + 1) {
+                        email_override = Some(val.clone());
+                        i += 1;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        let docker = match Docker::connect_with_local_defaults() {
+            Ok(d) => match d.ping().await {
+                Ok(_) => Some(d),
+                Err(_) => None,
+            },
+            Err(_) => None,
+        };
+        let (metrics_tx, _) = broadcast::channel(8);
+        let cli_state = AppState {
+            config: cfg.clone(),
+            db: db_pool,
+            docker,
+            latest_metrics: Arc::new(RwLock::new(None)),
+            metrics_tx,
+            update_cache: Arc::new(RwLock::new(None)),
+        };
+        match proxy::cli_recover_domain(&cli_state, domain, email_override.as_deref(), no_ssl).await
+        {
+            Ok(msg) => {
+                println!("{msg}");
                 return Ok(());
             }
             Err(e) => {

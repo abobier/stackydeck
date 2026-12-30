@@ -177,6 +177,10 @@ fn write_setting(db: &DbPool, key: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn set_setting(db: &DbPool, key: &str, value: &str) -> Result<(), String> {
+    write_setting(db, key, value)
+}
+
 pub fn init_cache(db: &DbPool) {
     let name = read_setting(db, "server_name");
     if let Ok(mut guard) = server_name_lock().write() {
@@ -497,6 +501,7 @@ pub struct SettingsResponse {
     pub homepage_url: Option<String>,
     pub homepage_proxy_warning: Option<String>,
     pub base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
+    pub pending_domain_migrations: Vec<crate::proxy::BaseDomainMigrationInfo>,
     pub app_version: String,
     pub github_repo: String,
     pub storage_mode: String,
@@ -570,6 +575,7 @@ fn build_response(
         homepage_url,
         homepage_proxy_warning,
         base_domain_migration,
+        pending_domain_migrations: crate::proxy::detect_pending_base_domain_migrations(state),
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
         storage_mode: effective_storage_mode(state),
@@ -988,6 +994,7 @@ pub async fn update_settings(
                 old_base_domain: old_b,
                 new_base_domain: new_b,
                 protected_updated,
+                protected_pending: Vec::new(),
                 app_candidates,
             })
         } else {

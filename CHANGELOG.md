@@ -2,6 +2,17 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.3]
+- **Proactive desynchronized domain detection & 1-click migration** (superseding the unbuilt `v0.8.2` tag):
+  - Detects proxy hosts (both protected `deck.*` and application hosts, e.g. `*.sslip.io`) that still point to an old parent domain when `base_domain` is already configured (`GET /api/proxy/pending-migrations`, `pending_domain_migrations` in `GET /api/settings`).
+  - Extracts a reusable `DomainMigrationModal` (`frontend/src/components/DomainMigrationModal.tsx`) and displays proactive amber migration banners in both **Nginx Proxy & SSL** and **Settings → General → Proxy & SSL**, allowing admins to migrate protected `deck.*` + app hosts and renew Let's Encrypt SSL in one click.
+  - Extends `POST /api/proxy/migrate-base-domain` with `include_protected_hosts` and `new_admin_url` response banner.
+- **SSH CLI domain recovery commands (`backend/src/main.rs`, `backend/src/proxy.rs`, `README.md`)**:
+  - Adds `stackydeck list-domains` to inspect `base_domain`, standalone homepage, and all proxy hosts.
+  - Adds `stackydeck recover-domain <deck.domain.com> [--email <addr>] [--no-ssl]` to restore admin access over SSH, rewrite Nginx config, optionally issue Let's Encrypt SSL (falling back to HTTP on Certbot failure), and re-sync the standalone homepage.
+- **Test fix**: replaces `build_test_app()` with `test_app("base_domain_mig")` in `backend/src/integration_tests.rs` and adds `proactive_pending_migration_and_cli_recovery`.
+- **Includes all `v0.8.2` features**: automatic protected host migration & SSL provisioning on `base_domain` change, process-wide `certbot_lock`, and renaming the StackyDeck **Home** shortcut to **Apps** across all 5 locales (`734 / 734` keys).
+
 ## [v0.8.2]
 - **Automatic protected host migration & SSL provisioning on `base_domain` change**:
   - Serializes all Certbot executions with a process-wide async mutex (`certbot_lock`) and adds domain-rewriting helpers (`rewrite_domain_base`, `rewrite_host_domains`) plus `effective_admin_domain()` in `backend/src/proxy.rs`.

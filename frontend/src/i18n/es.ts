@@ -854,4 +854,15 @@ export const es: Record<TranslationKey, string> = {
   'settings.domainMigration.tooltip.cancel': 'Mantener los hosts de aplicaciones sin cambios por ahora',
   'settings.domainMigration.tooltip.confirm':
     'Actualizar los hosts seleccionados al nuevo dominio y renovar SSL si está marcado',
+  'settings.domainMigration.pendingBannerTitle': '{count} host(s) siguen usando {old}',
+  'settings.domainMigration.pendingBannerDesc':
+    '{protectedCount} host(s) protegido(s) y {appCount} host(s) de aplicación pueden migrarse a {new} con renovación SSL automática.',
+  'settings.domainMigration.pendingBannerAction': 'Migrar a {new} & SSL',
+  'settings.domainMigration.protectedPendingTitle': 'Hosts protegidos a migrar ({count})',
+  'settings.domainMigration.protectedPendingDesc':
+    'Actualizar el host protegido Deck/Apps cambia la URL de acceso a StackyDeck. Asegúrate de que el DNS apunte a este VPS.',
+  'settings.domainMigration.openNewDeckUrl': 'URL de administración de StackyDeck actualizada:',
+  'settings.domainMigration.tooltip.openPending':
+    'Abrir asistente de migración de {old} a {new}',
+  'settings.domainMigration.tooltip.openNewDeckUrl': 'Abrir StackyDeck en {url}',
 };

@@ -199,6 +199,7 @@ export interface AppSettings {
   homepage_url?: string | null;
   homepage_proxy_warning?: string | null;
   base_domain_migration?: BaseDomainMigrationInfo | null;
+  pending_domain_migrations?: BaseDomainMigrationInfo[];
   app_version: string;
   github_repo: string;
   storage_mode: StorageMode;
@@ -223,6 +224,7 @@ export interface BaseDomainMigrationInfo {
   old_base_domain: string;
   new_base_domain: string;
   protected_updated: DomainMigrationCandidate[];
+  protected_pending?: DomainMigrationCandidate[];
   app_candidates: DomainMigrationCandidate[];
 }
 
@@ -231,6 +233,7 @@ export interface MigrateBaseDomainResponse {
   migrated_count: number;
   ssl_succeeded: number;
   ssl_failed: number;
+  new_admin_url?: string | null;
   output: string;
 }
 

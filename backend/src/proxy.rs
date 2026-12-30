@@ -35,6 +35,8 @@ pub struct BaseDomainMigrationInfo {
     pub old_base_domain: String,
     pub new_base_domain: String,
     pub protected_updated: Vec<DomainMigrationCandidate>,
+    #[serde(default)]
+    pub protected_pending: Vec<DomainMigrationCandidate>,
     pub app_candidates: Vec<DomainMigrationCandidate>,
 }
 
@@ -48,6 +50,8 @@ pub struct MigrateBaseDomainPayload {
     pub issue_ssl: bool,
     #[serde(default)]
     pub include_protected_ssl: bool,
+    #[serde(default)]
+    pub include_protected_hosts: bool,
 }
 
 pub fn rewrite_domain_base(domain: &str, old_base: &str, new_base: &str) -> Option<String> {
@@ -814,6 +818,83 @@ pub fn find_app_domain_migration_candidates(
     candidates
 }
 
+pub fn detect_pending_base_domain_migrations(state: &AppState) -> Vec<BaseDomainMigrationInfo> {
+    let Some(new_base) = crate::settings::effective_base_domain(state) else {
+        return Vec::new();
+    };
+    let new_base = new_base.trim().to_lowercase();
+    if new_base.is_empty() {
+        return Vec::new();
+    }
+    let Ok(hosts) = load_all_hosts(state) else {
+        return Vec::new();
+    };
+
+    let mut old_bases: HashSet<String> = HashSet::new();
+    if let Some(adm_base) = derive_base_domain(state.config.admin_domain.as_deref()) {
+        if adm_base != new_base && domain_regex().is_match(&adm_base) {
+            old_bases.insert(adm_base);
+        }
+    }
+    for host in &hosts {
+        for raw_d in &host.domains {
+            let dl = raw_d.trim().to_lowercase();
+            if host_matches_base_domain(&[dl.clone()], &new_base) {
+                continue;
+            }
+            if let Some((_, rest)) = dl.split_once('.') {
+                if rest != new_base && rest.contains('.') && domain_regex().is_match(rest) {
+                    old_bases.insert(rest.to_string());
+                }
+            }
+        }
+    }
+
+    let mut results = Vec::new();
+    for old_base in old_bases {
+        let mut protected_pending = Vec::new();
+        let mut app_candidates = Vec::new();
+        for host in &hosts {
+            if let Some(new_domains) = rewrite_host_domains(&host.domains, &old_base, &new_base) {
+                let cand = DomainMigrationCandidate {
+                    host_id: host.id,
+                    forward_target: format!("{}:{}", host.forward_host, host.forward_port),
+                    old_domains: host.domains.clone(),
+                    new_domains,
+                    had_ssl: host.ssl_enabled && host.cert_exists,
+                };
+                if host.is_protected {
+                    protected_pending.push(cand);
+                } else {
+                    app_candidates.push(cand);
+                }
+            }
+        }
+        if !protected_pending.is_empty() || !app_candidates.is_empty() {
+            results.push(BaseDomainMigrationInfo {
+                old_base_domain: old_base,
+                new_base_domain: new_base.clone(),
+                protected_updated: Vec::new(),
+                protected_pending,
+                app_candidates,
+            });
+        }
+    }
+
+    results.sort_by(|a, b| {
+        let count_a = a.protected_pending.len() + a.app_candidates.len();
+        let count_b = b.protected_pending.len() + b.app_candidates.len();
+        count_b
+            .cmp(&count_a)
+            .then_with(|| a.old_base_domain.cmp(&b.old_base_domain))
+    });
+    results
+}
+
+pub async fn pending_migrations(State(state): State<AppState>) -> Response {
+    Json(detect_pending_base_domain_migrations(&state)).into_response()
+}
+
 pub async fn migrate_base_domain_hosts(
     State(state): State<AppState>,
     Json(payload): Json<MigrateBaseDomainPayload>,
@@ -837,7 +918,9 @@ pub async fn migrate_base_domain_hosts(
     let mut migrated_count = 0usize;
     let mut migration_errors = 0usize;
     let mut migrated_host_ids: Vec<i64> = Vec::new();
+    let mut migrated_admin_host = false;
     let mut seen_ids = HashSet::new();
+    let homepage_id = crate::settings::read_homepage_proxy_host_id(&state);
     let default_email = crate::settings::effective_ssl_email(&state).unwrap_or_default();
 
     for host_id in payload.host_ids {
@@ -849,7 +932,7 @@ pub async fn migrate_base_domain_hosts(
             migration_errors += 1;
             continue;
         };
-        if host.is_protected {
+        if host.is_protected && !payload.include_protected_hosts {
             continue;
         }
         let Some(new_domains) = rewrite_host_domains(&host.domains, &old_base, &new_base) else {
@@ -919,6 +1002,9 @@ pub async fn migrate_base_domain_hosts(
             migration_errors += 1;
             continue;
         }
+        if host.is_protected && Some(host.id) != homepage_id {
+            migrated_admin_host = true;
+        }
         logs.push(format!("[{old_label} -> {new_label}] Proxy host updated."));
         migrated_count += 1;
         migrated_host_ids.push(host.id);
@@ -964,14 +1050,202 @@ pub async fn migrate_base_domain_hosts(
         }
     }
 
+    let new_admin_url = if migrated_admin_host {
+        effective_admin_deck_url(&state)
+    } else {
+        None
+    };
+    if let Some(ref url) = new_admin_url {
+        logs.push(format!("StackyDeck admin URL: {url}"));
+    }
+
     Json(serde_json::json!({
         "ok": migration_errors == 0 && ssl_failed == 0,
         "migrated_count": migrated_count,
         "ssl_succeeded": ssl_succeeded,
         "ssl_failed": ssl_failed,
+        "new_admin_url": new_admin_url,
         "output": logs.join("\n\n"),
     }))
     .into_response()
+}
+
+pub fn cli_list_domains(state: &AppState) -> String {
+    let mut lines = Vec::new();
+    let base = crate::settings::effective_base_domain(state).unwrap_or_else(|| "(unset)".to_string());
+    let hp_enabled = crate::settings::effective_homepage_enabled(state);
+    let hp_dom =
+        crate::settings::effective_homepage_domain(state).unwrap_or_else(|| "(unset)".to_string());
+    lines.push(format!("base_domain: {base}"));
+    lines.push(format!(
+        "homepage: {} ({hp_dom})",
+        if hp_enabled { "enabled" } else { "disabled" }
+    ));
+    lines.push("proxy_hosts:".to_string());
+    match load_all_hosts(state) {
+        Ok(hosts) if !hosts.is_empty() => {
+            for h in hosts {
+                let kind = if h.is_protected { "protected" } else { "app" };
+                let ssl = if h.ssl_enabled && h.cert_exists {
+                    "https"
+                } else {
+                    "http"
+                };
+                let state_str = if h.enabled { "enabled" } else { "disabled" };
+                lines.push(format!(
+                    "  #{} [{}] {} -> {}://{}:{} ({}, {})",
+                    h.id,
+                    kind,
+                    h.domains.join(", "),
+                    h.scheme,
+                    h.forward_host,
+                    h.forward_port,
+                    ssl,
+                    state_str
+                ));
+            }
+        }
+        Ok(_) => lines.push("  (none)".to_string()),
+        Err(e) => lines.push(format!("  (error: {e})")),
+    }
+    lines.join("\n")
+}
+
+pub async fn cli_recover_domain(
+    state: &AppState,
+    raw_domain: &str,
+    email_override: Option<&str>,
+    no_ssl: bool,
+) -> Result<String, String> {
+    let domain = raw_domain.trim().to_lowercase();
+    if !domain_regex().is_match(&domain) {
+        return Err(format!(
+            "Invalid domain '{raw_domain}'. Example: deck.example.com"
+        ));
+    }
+
+    let mut report = Vec::new();
+
+    // Update base_domain in settings from recovered admin domain
+    if let Some(base) = derive_base_domain(Some(&domain)) {
+        crate::settings::set_setting(&state.db, "base_domain", &base)?;
+        report.push(format!("Set base_domain = {base}"));
+    }
+
+    // Update ssl_email if provided
+    if let Some(raw_email) = email_override {
+        let trimmed = raw_email.trim();
+        if !trimmed.is_empty() {
+            if !email_regex().is_match(trimmed) {
+                return Err(format!("Invalid email address '{raw_email}'."));
+            }
+            crate::settings::set_setting(&state.db, "ssl_email", trimmed)?;
+            report.push(format!("Set ssl_email = {trimmed}"));
+        }
+    }
+
+    let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
+    let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let cert_exists = cert_path(&state.config.letsencrypt_dir, &domain).exists();
+    let ssl_enabled = !no_ssl && cert_exists;
+    let force_ssl = !no_ssl;
+    let now = Utc::now().timestamp();
+
+    let existing_id = load_all_hosts(state).ok().and_then(|hosts| {
+        hosts
+            .iter()
+            .find(|h| h.is_protected && Some(h.id) != homepage_id)
+            .map(|h| h.id)
+    });
+
+    let host_id = match existing_id {
+        Some(id) => {
+            let conn = state.db.lock().map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE proxy_hosts
+                 SET domains = ?1, scheme = 'http', forward_host = 'stackydeck', forward_port = 3001,
+                     ssl_enabled = ?2, force_ssl = ?3, websockets = 1, enabled = 1, ssl_email = ?4, updated_at = ?5
+                 WHERE id = ?6",
+                rusqlite::params![
+                    domain,
+                    if ssl_enabled { 1 } else { 0 },
+                    if force_ssl { 1 } else { 0 },
+                    email,
+                    now,
+                    id
+                ],
+            )
+            .map_err(|e| format!("Failed to update admin proxy host: {e}"))?;
+            report.push(format!("Updated admin proxy host #{id} -> {domain}"));
+            id
+        }
+        None => {
+            let conn = state.db.lock().map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at)
+                 VALUES (?1, 'http', 'stackydeck', 3001, ?2, ?3, 1, '50m', '', 1, ?4, ?5, ?5)",
+                rusqlite::params![
+                    domain,
+                    if ssl_enabled { 1 } else { 0 },
+                    if force_ssl { 1 } else { 0 },
+                    email,
+                    now
+                ],
+            )
+            .map_err(|e| format!("Failed to create admin proxy host: {e}"))?;
+            let id = conn.last_insert_rowid();
+            report.push(format!("Created admin proxy host #{id} -> {domain}"));
+            id
+        }
+    };
+
+    let host = load_host_by_id(state, host_id)?
+        .ok_or_else(|| "Admin proxy host disappeared after save.".to_string())?;
+
+    // Write Nginx config file directly and reload if Docker is available
+    let path = conf_path(&state.config.nginx_conf_dir, host_id);
+    fs::write(&path, render_nginx_config(&host))
+        .map_err(|e| format!("Failed to write Nginx config {}: {e}", path.display()))?;
+    if state.docker.is_some() {
+        match test_and_reload_nginx(state).await {
+            Ok(_) => report.push("Nginx config validated and reloaded.".to_string()),
+            Err(e) => report.push(format!("Warning: Nginx reload failed: {e}")),
+        }
+    } else {
+        report.push(format!("Wrote Nginx config {} (Docker unavailable; skipped reload).", path.display()));
+    }
+
+    if !no_ssl && !cert_exists && state.docker.is_some() && email_regex().is_match(&email) {
+        let (ok, msg) = issue_cert_for_host_sync(state, host_id, &email).await;
+        if ok {
+            report.push("SSL certificate issued and enabled.".to_string());
+        } else {
+            // Non-fatal: keep HTTP accessible so browser access is still restored
+            report.push(format!(
+                "Warning: Certbot failed (HTTP remains accessible):\n{msg}"
+            ));
+        }
+    }
+
+    if crate::settings::effective_homepage_enabled(state) {
+        match sync_homepage_host(state).await {
+            Ok(()) => {
+                if let Some(hp) = crate::settings::effective_homepage_domain(state) {
+                    report.push(format!("Standalone homepage synced -> {hp}"));
+                }
+            }
+            Err(e) => report.push(format!("Warning: homepage sync failed: {e}")),
+        }
+    }
+
+    let final_scheme = load_host_by_id(state, host_id)
+        .ok()
+        .flatten()
+        .map(|h| if h.ssl_enabled && h.cert_exists { "https" } else { "http" })
+        .unwrap_or("http");
+    report.push(format!("Access URL: {final_scheme}://{domain}"));
+
+    Ok(report.join("\n"))
 }
 
 pub fn homepage_host_ssl_active(state: &AppState) -> bool {

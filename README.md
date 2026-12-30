@@ -76,7 +76,7 @@ Then go to **Nginx Proxy & SSL** → **New proxy host**, point your domain to `m
 
 ---
 
-## Fallback SSH Tunnel Access
+## Fallback SSH Tunnel & CLI Domain Recovery
 
 Port `3001` is bound to `127.0.0.1` only. If you ever need direct access without Nginx:
 
@@ -85,3 +85,16 @@ ssh -L 3001:127.0.0.1:3001 <USER>@<VPS_IP>
 ```
 
 Then open **http://localhost:3001**.
+
+To inspect or recover the StackyDeck admin domain directly over SSH if browser access is lost:
+
+```bash
+# List base domain, standalone homepage, and all Nginx proxy hosts
+docker exec -it stackydeck stackydeck list-domains
+
+# Restore the admin domain, sync Nginx/homepage, and issue Let's Encrypt SSL
+docker exec -it stackydeck stackydeck recover-domain deck.yourdomain.com --email you@yourdomain.com
+
+# HTTP-only emergency recovery (skip SSL certificate issuance)
+docker exec -it stackydeck stackydeck recover-domain deck.yourdomain.com --no-ssl
+```

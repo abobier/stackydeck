@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Globe,
@@ -17,12 +18,13 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import DomainMigrationModal from '../components/DomainMigrationModal';
 import ExecutionOutputModal, {
   type ExecutionOutputState,
 } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
-import type { ContainerInfo, ProxyHost } from '../types';
+import type { BaseDomainMigrationInfo, ContainerInfo, ProxyHost } from '../types';
 
 interface HostForm {
   domains: string;
@@ -167,6 +169,9 @@ export default function Proxy({
   const [sslEmail, setSslEmail] = useState('');
   const [sslForce, setSslForce] = useState(true);
   const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
+  const [pendingMigrations, setPendingMigrations] = useState<BaseDomainMigrationInfo[]>([]);
+  const [activeMigration, setActiveMigration] = useState<BaseDomainMigrationInfo | null>(null);
+  const [newAdminUrl, setNewAdminUrl] = useState<string | null>(null);
 
   const [showUnproxied, setShowUnproxied] = useState(true);
   const [assistantTarget, setAssistantTarget] = useState<ContainerInfo | null>(null);
@@ -182,12 +187,14 @@ export default function Proxy({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [h, c] = await Promise.all([
+      const [h, c, pm] = await Promise.all([
         apiRequest<ProxyHost[]>('/api/proxy/hosts'),
         apiRequest<ContainerInfo[]>('/api/containers?stats=false').catch(() => []),
+        apiRequest<BaseDomainMigrationInfo[]>('/api/proxy/pending-migrations').catch(() => []),
       ]);
       setHosts(h);
       setContainers(c);
+      setPendingMigrations(pm);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
     } finally {
@@ -763,6 +770,67 @@ export default function Proxy({
         </div>
       </div>
 
+      {newAdminUrl && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+          <span>{t('settings.domainMigration.openNewDeckUrl', { url: newAdminUrl })}</span>
+          <a
+            href={newAdminUrl}
+            title={t('settings.domainMigration.tooltip.openNewDeckUrl', { url: newAdminUrl })}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 font-semibold text-slate-950 hover:bg-emerald-400"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            {newAdminUrl}
+          </a>
+        </div>
+      )}
+
+      {pendingMigrations.length > 0 && (
+        <div className="space-y-2">
+          {pendingMigrations.map((mig) => {
+            const count = (mig.protected_pending?.length ?? 0) + mig.app_candidates.length;
+            return (
+              <div
+                key={`${mig.old_base_domain}->${mig.new_base_domain}`}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100"
+              >
+                <div className="flex min-w-0 items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-amber-300">
+                      {t('settings.domainMigration.pendingBannerTitle', {
+                        count,
+                        old: mig.old_base_domain,
+                      })}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-amber-100/80">
+                      {t('settings.domainMigration.pendingBannerDesc', {
+                        protectedCount: mig.protected_pending?.length ?? 0,
+                        appCount: mig.app_candidates.length,
+                        new: mig.new_base_domain,
+                      })}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  title={t('settings.domainMigration.tooltip.openPending', {
+                    old: mig.old_base_domain,
+                    new: mig.new_base_domain,
+                  })}
+                  onClick={() => setActiveMigration(mig)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  {t('settings.domainMigration.pendingBannerAction', {
+                    new: mig.new_base_domain,
+                  })}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {feedback && (
         <div
           className={`whitespace-pre-wrap rounded-xl border p-3 font-mono text-xs ${
@@ -1325,6 +1393,19 @@ export default function Proxy({
             </div>
           </form>
         </div>
+      )}
+
+      {activeMigration && (
+        <DomainMigrationModal
+          info={activeMigration}
+          defaultIssueSsl={Boolean(defaultEmail)}
+          onClose={() => setActiveMigration(null)}
+          onExecChange={setExecModal}
+          onCompleted={(adminUrl) => {
+            if (adminUrl) setNewAdminUrl(adminUrl);
+            loadAll();
+          }}
+        />
       )}
 
       {execModal && (
