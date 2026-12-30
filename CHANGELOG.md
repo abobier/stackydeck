@@ -2,6 +2,32 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.0]
+Summary of all features, improvements, and fixes introduced across pre-releases `v0.8.1` – `v0.8.11`:
+
+### NPM-Style Redirection Hosts
+- **Dedicated Redirection Hosts (`redirect_hosts` SQLite table)**: adds full CRUD and Let's Encrypt SSL provisioning endpoints (`/api/proxy/redirects`, `/api/proxy/redirects/:id`, `/api/proxy/redirects/:id/ssl`) with Nginx injection validation, cross-table domain conflict detection across proxy and redirect hosts, `redirect-<id>.conf` generation with `nginx -t` rollback, and startup synchronization.
+- **Nginx Proxy & SSL UI**: adds **Proxy Hosts / Redirections** tabs, responsive desktop table and mobile cards, pinned-header/footer Create/Edit Redirection modal with live Nginx config preview, and shared SSL provisioning modal.
+
+### Default Site & Configurable 404 Handling for Unknown Hosts
+- **4 NPM-compatible modes in StackyDeck's native Settings UI (`Settings → General`)**: adds a clean `<select>` dropdown for **No Response (444)** (default), **404 Page** (direct HTML via `/etc/nginx/conf.d/default-site.html` with XSS escaping, or isolated `404.<base_domain>` with synchronous Let's Encrypt HTTP-01 SSL and immediate warning feedback), **Redirect** (302 to a custom URL), and **Custom HTML** (served directly by Nginx).
+- **Port 80 & Port 443 handling**: routes unknown HTTP hosts via `server_name ~^.+$;` (without touching port 80 `default_server` in read-only `nginx/nginx.conf`) and configures `listen 443 ssl default_server;` with `ssl_reject_handshake on;` in `444` mode, automatic detection of an external DNS-01 wildcard certificate at `/etc/letsencrypt/live/wildcard.<base_domain>/{fullchain,privkey}.pem`, or a 10-year auto-generated RSA-2048 fallback certificate via `openssl` (`/etc/nginx/conf.d/default-site.{crt,key}`).
+- **Strict isolation & clean 404 page**: isolates `404.<base_domain>` via `enforce_homepage_host_isolation` (only `GET`/`HEAD /api/auth/status` allowed, returning `403` on all other `/api/*` endpoints) and removes any **Apps** link from both built-in 404 pages.
+
+### Seamless Base Domain Migration & SSH Recovery
+- **Automatic protected host migration**: changing `base_domain` in **Settings** automatically migrates protected admin hosts (`deck.<old>` → `deck.<new>`) and the standalone Homepage (`apps.<old>` → `apps.<new>`), serializes all Certbot executions with a process-wide async mutex (`certbot_lock`), and provisions Let's Encrypt SSL synchronously (falling back to HTTP on failure).
+- **Pre-save confirmation & auto-redirect**: shows an inline warning and confirmation modal explaining that StackyDeck's URL will change (with DNS reminder and SSH recovery command), skips bouncing to the dead old host, and automatically redirects to the new admin URL.
+- **Proactive desynchronized domain detection**: detects proxy hosts still using an old parent domain (`GET /api/proxy/pending-migrations`), surfaces amber migration banners in **Nginx Proxy & SSL** and **Settings**, and provides a reusable 1-click `DomainMigrationModal` (`POST /api/proxy/migrate-base-domain`).
+- **SSH CLI recovery commands**: adds `stackydeck list-domains` and `stackydeck recover-domain <deck.domain.com> [--email <addr>] [--no-ssl]` to restore admin access directly over SSH if browser access is lost.
+
+### Standalone Homepage (`apps.<base_domain>`) & Header Refinements
+- **Default domain changed to `apps.<base_domain>`**: replaces `home.<base_domain>` so existing DNS/DynHost entries are preserved, supports bare subdomain labels (e.g. `portal`) or full FQDNs with a live preview badge, and renames the StackyDeck quick-switch shortcut from **Home** to **Apps**.
+- **Stacked user row in Homepage header**: places the authenticated username and logout button on a right-aligned row directly above the theme selector, language selector, and **Deck** shortcut.
+
+### CI/CD & Quality
+- **Native Node.js 24 GitHub Actions workflow**: upgrades `actions/checkout@v7`, `docker/setup-buildx-action@v4`, `docker/login-action@v4`, `docker/metadata-action@v6`, and `docker/build-push-action@v7` to eliminate Node.js 20 runner deprecation warnings.
+- **Translations & Tests**: maintains full 5-language parity (`en`, `fr`, `es`, `it`, `de`, `819 / 819` keys) with 100% tooltip coverage and expands Rust unit and integration test suites (including fixes from `v0.8.3`, `v0.8.6`, and `v0.8.7`).
+
 ## [v0.8.11]
 - **Remove Apps shortcut from built-in 404 pages (`backend/src/{auth.rs, proxy.rs}`, `frontend/src/App.tsx`, all 5 locales)**:
   - Removes the **Go to Apps** link/button from both the React `404.<base_domain>` page and the static `default-site.html` 404 page, returns `not_found_apps_url: None` on `/api/auth/status`, and updates `notFound.defaultMessage` across `en`, `fr`, `es`, `it`, and `de`.
