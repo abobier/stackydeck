@@ -1719,7 +1719,7 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     let html_direct = fs::read_to_string(&html_file).expect("default-site.html written");
     assert!(html_direct.contains("Oups &lt;introuvable&gt;"));
     assert!(html_direct.contains("Ce sous-domaine n&#39;existe pas."));
-    assert!(html_direct.contains(r#"href="http://apps.abobier.be""#));
+    assert!(!html_direct.contains("apps.abobier.be"));
 
     // 3. Mode "404" subdomain: redirects unknown hosts to 404.abobier.be & isolates API
     let (st, _, body_sub) = send_req(
@@ -1759,7 +1759,7 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     assert_eq!(status_json["not_found_mode"], true);
     assert_eq!(status_json["authenticated"], false);
     assert_eq!(status_json["not_found_title"], "Oups <introuvable>");
-    assert_eq!(status_json["not_found_apps_url"], "http://apps.abobier.be");
+    assert!(status_json["not_found_apps_url"].is_null());
 
     // All other /api/* endpoints are blocked with 403 on 404.abobier.be
     for path in ["/api/settings", "/api/apps"] {

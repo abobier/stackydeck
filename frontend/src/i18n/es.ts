@@ -929,7 +929,7 @@ export const es: Record<TranslationKey, string> = {
   'notFound.badge': 'Subdominio no encontrado',
   'notFound.defaultTitle': 'Página no encontrada',
   'notFound.defaultMessage':
-    'La dirección solicitada no está configurada en este servidor. Revisa la URL o vuelve al lanzador de aplicaciones.',
+    'La dirección solicitada no está configurada en este servidor. Revisa la URL e inténtalo de nuevo.',
   'notFound.goApps': 'Ir a Apps',
   'notFound.tooltip.goApps': 'Abrir el lanzador Apps ({url})',
   'settings.fallback404.title': 'Redirección 404 / Subdominios desconocidos',

@@ -453,19 +453,6 @@ export default function App() {
             <p className="mt-2 whitespace-pre-line text-sm leading-relaxed text-slate-400">
               {auth.not_found_message || t('notFound.defaultMessage')}
             </p>
-            {auth.not_found_apps_url && (
-              <div className="mt-6">
-                <a
-                  href={auth.not_found_apps_url}
-                  title={t('notFound.tooltip.goApps', { url: auth.not_found_apps_url })}
-                  className="inline-flex items-center gap-2 rounded-lg bg-sky-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm shadow-sky-950/40 transition hover:bg-sky-500"
-                >
-                  <Home className="h-4 w-4 shrink-0" />
-                  <span>{t('notFound.goApps')}</span>
-                  <ArrowUpRight className="h-4 w-4 shrink-0 opacity-80" />
-                </a>
-              </div>
-            )}
           </div>
         </main>
       </div>

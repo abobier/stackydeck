@@ -2,6 +2,13 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.11]
+- **Remove Apps shortcut from built-in 404 pages (`backend/src/{auth.rs, proxy.rs}`, `frontend/src/App.tsx`, all 5 locales)**:
+  - Removes the **Go to Apps** link/button from both the React `404.<base_domain>` page and the static `default-site.html` 404 page, returns `not_found_apps_url: None` on `/api/auth/status`, and updates `notFound.defaultMessage` across `en`, `fr`, `es`, `it`, and `de`.
+- **Automatic wildcard TLS cert detection for port 443 `default_server` (`backend/src/proxy.rs`)**:
+  - Prefers `/etc/letsencrypt/live/wildcard.<base_domain>/{fullchain,privkey}.pem` (e.g. provisioned via Let's Encrypt DNS-01 / OVH) on port 443 `default_server` when present, eliminating TLS warnings on unknown HTTPS subdomains before redirecting to `404.<base_domain>`, and falls back to the self-signed dummy certificate otherwise.
+  - Updates unit and integration tests (`proxy.rs`, `integration_tests.rs`).
+
 ## [v0.8.10]
 - **Real NPM-style port 443 `default_server`, dummy TLS cert, and synchronous `404.<base>` SSL (`Dockerfile`, `backend/src/{proxy.rs, settings.rs, main.rs}`)**:
   - Adds `openssl` to the runtime Alpine image to generate a 10-year self-signed RSA-2048 fallback certificate (`/etc/nginx/conf.d/default-site.{crt,key}`) when using `404`, `redirect`, or `html` modes on port 443 — mirroring Nginx Proxy Manager's `dummycert.pem`.

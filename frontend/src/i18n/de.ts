@@ -929,7 +929,7 @@ export const de: Record<TranslationKey, string> = {
   'notFound.badge': 'Subdomain nicht gefunden',
   'notFound.defaultTitle': 'Seite nicht gefunden',
   'notFound.defaultMessage':
-    'Die angeforderte Adresse ist auf diesem Server nicht konfiguriert. Überprüfe die URL oder kehre zur App-Übersicht zurück.',
+    'Die angeforderte Adresse ist auf diesem Server nicht konfiguriert. Überprüfe die URL und versuche es erneut.',
   'notFound.goApps': 'Zu Apps',
   'notFound.tooltip.goApps': 'App-Übersicht öffnen ({url})',
   'settings.fallback404.title': '404-Weiterleitung / Unbekannte Subdomains',

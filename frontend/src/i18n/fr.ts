@@ -945,7 +945,7 @@ export const fr: Record<TranslationKey, string> = {
   'notFound.badge': 'Sous-domaine introuvable',
   'notFound.defaultTitle': 'Page introuvable',
   'notFound.defaultMessage':
-    'L’adresse demandée n’est pas configurée sur ce serveur. Vérifiez l’URL ou retournez sur la page des applications.',
+    'L’adresse demandée n’est pas configurée sur ce serveur. Vérifiez l’URL et réessayez.',
   'notFound.goApps': 'Aller vers Apps',
   'notFound.tooltip.goApps': 'Ouvrir la page Apps ({url})',
   'settings.fallback404.title': 'Redirection 404 / Sous-domaines inconnus',

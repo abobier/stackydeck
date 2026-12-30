@@ -925,7 +925,7 @@ export const en = {
   'notFound.badge': 'Subdomain not found',
   'notFound.defaultTitle': 'Page not found',
   'notFound.defaultMessage':
-    'The address you requested is not configured on this server. Check the URL or return to the application launcher.',
+    'The address you requested is not configured on this server. Check the URL and try again.',
   'notFound.goApps': 'Go to Apps',
   'notFound.tooltip.goApps': 'Open the Apps launcher ({url})',
   'settings.fallback404.title': '404 / Unknown Subdomain Redirection',

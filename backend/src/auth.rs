@@ -534,18 +534,6 @@ pub fn is_request_authenticated(state: &AppState, headers: &HeaderMap) -> bool {
 
 pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if is_fallback_404_request(&state, &headers) {
-        let not_found_apps_url = if crate::settings::effective_homepage_enabled(&state) {
-            crate::settings::effective_homepage_domain(&state).map(|dom| {
-                let scheme = if crate::proxy::homepage_host_ssl_active(&state) {
-                    "https"
-                } else {
-                    "http"
-                };
-                format!("{scheme}://{dom}")
-            })
-        } else {
-            None
-        };
         return Json(AuthStatus {
             initialized: true,
             authenticated: false,
@@ -566,7 +554,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
             not_found_mode: true,
             not_found_title: crate::settings::effective_fallback_404_title(&state),
             not_found_message: crate::settings::effective_fallback_404_message(&state),
-            not_found_apps_url,
+            not_found_apps_url: None,
         })
         .into_response();
     }
