@@ -2,6 +2,30 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.0]
+Summary of all features, improvements, and fixes introduced across pre-releases `v0.7.1` – `v0.7.15`:
+
+### Standalone Homepage & Bidirectional SSO
+- **Dedicated Homepage domain (`home.<base_domain>`)**: opt-in settings in **Settings → General** (`homepage_enabled`, optional custom `homepage_domain` defaulting to `home.<base_domain>`, and optional `homepage_require_auth`), with automatic Nginx reverse proxy host lifecycle (`home.<base_domain> -> stackydeck:3001`) and background Let's Encrypt SSL provisioning.
+- **Read-only app launcher & strict API isolation**: serves visible app tiles via `GET /api/homepage/apps` (never exposing hidden tiles) and enforces `enforce_homepage_host_isolation` returning `403 Forbidden` on all non-allowlisted `/api/*` routes on the homepage domain — even with a superadmin session.
+- **Shared SSO session cookie**: shares authentication seamlessly between `deck.<base_domain>` and `home.<base_domain>` via `Domain=<base_domain>`, automatically migrates existing host-only sessions on `/api/auth/status`, clears both cookies on logout, and handles multi-cookie headers cleanly.
+- **Quick-switch shortcuts**: adds **Deck** (on Homepage) and **Home** (on StackyDeck desktop sidebar and mobile header) shortcut buttons placed immediately beside the language selector.
+
+### Per-Container Image Updates & Navigation
+- **Per-container update detection (`GET /api/containers/updates`)**: compares local image digests against remote registries (deduplicated, bounded concurrency, 10-minute auto-invalidated cache) with update count badges and per-row status pills (**Update available** / **Up to date**).
+- **Single-container update (`POST /api/containers/:id/update`)**: updates an individual Compose service or standalone container via confirmation modal, protected by admin RBAC, system container guards, and concurrency locks.
+- **Navigation refinement**: moves **Containers** out of the Administration group directly below **Apps** in the primary sidebar section (preserving admin-only visibility/RBAC).
+
+### Internationalization & Dashboard Improvements
+- **5-language support**: adds complete **Spanish (`es`)**, **Italian (`it`)**, and **German (`de`)** translations alongside English and French (`706 / 706` keys with full placeholder parity), browser locale auto-detection, compact 5-language selector (`EN`/`FR`/`ES`/`IT`/`DE`), and native language buttons in **Settings → My Account**.
+- **Server IP address in Dashboard**: detects the VPS IPv4 from `/proc/1/net/fib_trie` (with NAT fallback) and displays a clickable copy-to-clipboard **IP** pill in the Dashboard host banner.
+- **Accurate host APT system updates**: fixes false-positive and stale APT updates by honoring `NotAutomatic` / `ButAutomaticUpgrades` release policies (`experimental` / `*-backports`), Ubuntu `Phased-Update-Percentage`, exact Debian `dpkg` version comparison, multi-arch `(package, arch)` keying, `mtime`-based cache invalidation, and automatic refresh when opening the **Updates** tab.
+
+### Pre-release Update Channel, Sign-in Polish & Fixes
+- **Opt-in pre-release update channel**: adds `include_prereleases` (disabled by default) in **Settings → General → Updates**, channel-aware self-update targeting (`:X.Y.Z` vs `:latest`), and distinct amber `PRE` / `Pre-release` badges and tooltips across the UI.
+- **Optional hostname on Deck sign-in screen**: adds `login_show_hostname` (disabled by default) in **Settings → General → Server & Identity** to display the server's display hostname in parentheses in the Deck login subtitle (`login_hostname` on `/api/auth/status`, hidden when disabled), plus cleaner login wording (`deck` / `apps`).
+- **Apps launcher fix**: appends an atomic monotonic sequence suffix (`custom:<ms>-<seq>`) in `POST /api/apps` to prevent sub-millisecond `tile_key` collisions.
+
 ## [v0.7.15]
 - **Test fix**: adds the missing `login_show_hostname` field to the two `UpdateSettingsPayload` initializers in `validates_settings_payload_properly` (`backend/src/settings.rs`), superseding the unbuilt `v0.7.14` tag.
 - **Includes all `v0.7.14` features**: opt-in `login_show_hostname` setting (default `false`) in **Settings → General → Server & Identity** and displaying the hostname in parentheses in the Deck sign-in subtitle (`login_hostname` on `GET /api/auth/status`).
