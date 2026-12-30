@@ -1327,3 +1327,136 @@ async fn standalone_homepage_settings_proxy_and_access_control() {
     let disabled_status_json: Value = serde_json::from_slice(&disabled_status_bytes).unwrap();
     assert!(disabled_status_json["homepage_url"].is_null());
 }
+
+#[tokio::test]
+async fn base_domain_change_migrates_protected_hosts_and_proposes_app_migration() {
+    let (app, _dirs) = build_test_app().await;
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // Configure initial base domain and enable standalone homepage (apps.old.be)
+    let (st, _, init_settings) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({
+            "base_domain": "old.be",
+            "homepage_enabled": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(init_settings["effective_homepage_domain"], "apps.old.be");
+
+    // Create protected admin proxy host (deck.old.be -> stackydeck:3001)
+    let (st, _, deck_host) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["deck.old.be"],
+            "forward_host": "stackydeck",
+            "forward_port": 3001
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(deck_host["is_protected"], true);
+
+    // Create one matching app host (portainer.old.be) and one unrelated app host (other.org)
+    let (st, _, portainer_host) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["portainer.old.be"],
+            "forward_host": "portainer",
+            "forward_port": 9000
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let portainer_id = portainer_host["id"].as_i64().unwrap();
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["unrelated.org"],
+            "forward_host": "myapp",
+            "forward_port": 8080
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    // Change base domain old.be -> new.be
+    let (st, _, updated) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "base_domain": "new.be" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["effective_base_domain"], "new.be");
+    assert_eq!(updated["effective_homepage_domain"], "apps.new.be");
+
+    let mig = &updated["base_domain_migration"];
+    assert_eq!(mig["old_base_domain"], "old.be");
+    assert_eq!(mig["new_base_domain"], "new.be");
+
+    let prot = mig["protected_updated"].as_array().unwrap();
+    assert!(prot
+        .iter()
+        .any(|p| p["old_domains"][0] == "deck.old.be" && p["new_domains"][0] == "deck.new.be"));
+    assert!(prot
+        .iter()
+        .any(|p| p["old_domains"][0] == "apps.old.be" && p["new_domains"][0] == "apps.new.be"));
+
+    let candidates = mig["app_candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["old_domains"][0], "portainer.old.be");
+    assert_eq!(candidates[0]["new_domains"][0], "portainer.new.be");
+
+    // Protected hosts are already updated in proxy hosts list
+    let (st, _, hosts_mid) = send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let arr_mid = hosts_mid.as_array().unwrap();
+    assert!(arr_mid.iter().any(|h| h["domains"][0] == "deck.new.be"));
+    assert!(arr_mid.iter().any(|h| h["domains"][0] == "apps.new.be"));
+    assert!(arr_mid.iter().any(|h| h["domains"][0] == "portainer.old.be"));
+
+    // Run selective app migration (without SSL issuance in test environment)
+    let (st, _, mig_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/migrate-base-domain",
+        Some(&sa_cookie),
+        Some(json!({
+            "old_base_domain": "old.be",
+            "new_base_domain": "new.be",
+            "host_ids": [portainer_id],
+            "issue_ssl": false,
+            "include_protected_ssl": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(mig_res["ok"], true);
+    assert_eq!(mig_res["migrated_count"], 1);
+
+    // portainer migrated, unrelated untouched
+    let (st, _, hosts_after) =
+        send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let arr_after = hosts_after.as_array().unwrap();
+    assert!(arr_after.iter().any(|h| h["domains"][0] == "portainer.new.be"));
+    assert!(arr_after.iter().any(|h| h["domains"][0] == "unrelated.org"));
+    assert!(!arr_after.iter().any(|h| h["domains"][0] == "portainer.old.be"));
+}

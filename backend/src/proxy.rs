@@ -10,9 +10,241 @@ use chrono::Utc;
 use regex::Regex;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use tokio::sync::Mutex;
+
+fn certbot_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DomainMigrationCandidate {
+    pub host_id: i64,
+    pub forward_target: String,
+    pub old_domains: Vec<String>,
+    pub new_domains: Vec<String>,
+    pub had_ssl: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BaseDomainMigrationInfo {
+    pub old_base_domain: String,
+    pub new_base_domain: String,
+    pub protected_updated: Vec<DomainMigrationCandidate>,
+    pub app_candidates: Vec<DomainMigrationCandidate>,
+}
+
+#[derive(Deserialize)]
+pub struct MigrateBaseDomainPayload {
+    pub old_base_domain: String,
+    pub new_base_domain: String,
+    #[serde(default)]
+    pub host_ids: Vec<i64>,
+    #[serde(default)]
+    pub issue_ssl: bool,
+    #[serde(default)]
+    pub include_protected_ssl: bool,
+}
+
+pub fn rewrite_domain_base(domain: &str, old_base: &str, new_base: &str) -> Option<String> {
+    let d = domain.trim().to_lowercase();
+    let old_b = old_base.trim().to_lowercase();
+    let new_b = new_base.trim().to_lowercase();
+    if d.is_empty() || old_b.is_empty() || new_b.is_empty() || old_b == new_b {
+        return None;
+    }
+    if d == old_b {
+        return Some(new_b);
+    }
+    let suffix = format!(".{old_b}");
+    if let Some(prefix) = d.strip_suffix(&suffix) {
+        if !prefix.is_empty() {
+            return Some(format!("{prefix}.{new_b}"));
+        }
+    }
+    None
+}
+
+pub fn rewrite_host_domains(
+    domains: &[String],
+    old_base: &str,
+    new_base: &str,
+) -> Option<Vec<String>> {
+    let mut changed = false;
+    let mut out = Vec::with_capacity(domains.len());
+    let mut seen = HashSet::new();
+    for raw in domains {
+        let mapped = match rewrite_domain_base(raw, old_base, new_base) {
+            Some(next) => {
+                changed = true;
+                next
+            }
+            None => raw.trim().to_lowercase(),
+        };
+        if !mapped.is_empty() && seen.insert(mapped.clone()) {
+            out.push(mapped);
+        }
+    }
+    if changed && !out.is_empty() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn host_matches_base_domain(domains: &[String], base: &str) -> bool {
+    let b = base.trim().to_lowercase();
+    if b.is_empty() {
+        return false;
+    }
+    let suffix = format!(".{b}");
+    domains.iter().any(|d| {
+        let dl = d.trim().to_lowercase();
+        dl == b || dl.ends_with(&suffix)
+    })
+}
+
+fn spawn_background_certbot(
+    state: AppState,
+    host_id: i64,
+    domains: Vec<String>,
+    email: String,
+    label: &'static str,
+) {
+    if domains.is_empty() || !email_regex().is_match(&email) || state.docker.is_none() {
+        return;
+    }
+    tokio::spawn(async move {
+        let _guard = certbot_lock().lock().await;
+        let Some(docker) = state.docker.as_ref() else {
+            return;
+        };
+        let joined = domains.join(", ");
+        tracing::info!("Automatically provisioning Let's Encrypt SSL certificate for {label} ({joined})...");
+        let mut cmd = vec![
+            "certbot".to_string(),
+            "certonly".to_string(),
+            "--webroot".to_string(),
+            "-w".to_string(),
+            "/var/www/certbot".to_string(),
+            "--email".to_string(),
+            email.clone(),
+            "--agree-tos".to_string(),
+            "--non-interactive".to_string(),
+            "--keep-until-expiring".to_string(),
+            "--expand".to_string(),
+        ];
+        for d in &domains {
+            cmd.push("-d".to_string());
+            cmd.push(d.clone());
+        }
+        match exec_in_container(docker, &state.config.certbot_container, cmd).await {
+            Ok((0, _)) => {
+                if let Ok(Some(mut h)) = load_host_by_id(&state, host_id) {
+                    if h.cert_exists {
+                        h.ssl_enabled = true;
+                        h.force_ssl = true;
+                        h.ssl_email = email.clone();
+                        h.updated_at = Utc::now().timestamp();
+                        if write_and_apply_host(&state, &h).await.is_ok() {
+                            if let Ok(conn) = state.db.lock() {
+                                let _ = conn.execute(
+                                    "UPDATE proxy_hosts SET ssl_enabled = 1, force_ssl = 1, ssl_email = ?1, updated_at = ?2 WHERE id = ?3",
+                                    rusqlite::params![h.ssl_email, h.updated_at, host_id],
+                                );
+                            }
+                            tracing::info!("SSL certificate enabled for {label} ({joined})");
+                        }
+                    }
+                }
+            }
+            Ok((_, out)) => {
+                tracing::warn!("Automatic Certbot issuance failed for {label} ({joined}): {out}");
+            }
+            Err(e) => {
+                tracing::warn!("Certbot exec error for {label} ({joined}): {e}");
+            }
+        }
+    });
+}
+
+async fn issue_cert_for_host_sync(
+    state: &AppState,
+    host_id: i64,
+    email: &str,
+) -> (bool, String) {
+    let _guard = certbot_lock().lock().await;
+    let Ok(Some(mut host)) = load_host_by_id(state, host_id) else {
+        return (false, format!("[host #{host_id}] Proxy host not found."));
+    };
+    let label = host.domains.join(", ");
+    let Some(docker) = state.docker.as_ref() else {
+        return (false, format!("[{label}] Docker unavailable."));
+    };
+    host.enabled = true;
+    if !host.cert_exists {
+        host.ssl_enabled = false;
+    }
+    if let Err(err) = write_and_apply_host(state, &host).await {
+        return (false, format!("[{label}] Failed to prepare Nginx HTTP block: {err}"));
+    }
+
+    let mut cmd = vec![
+        "certbot".to_string(),
+        "certonly".to_string(),
+        "--webroot".to_string(),
+        "-w".to_string(),
+        "/var/www/certbot".to_string(),
+        "--email".to_string(),
+        email.to_string(),
+        "--agree-tos".to_string(),
+        "--non-interactive".to_string(),
+        "--keep-until-expiring".to_string(),
+        "--expand".to_string(),
+    ];
+    for d in &host.domains {
+        cmd.push("-d".to_string());
+        cmd.push(d.clone());
+    }
+
+    match exec_in_container(docker, &state.config.certbot_container, cmd).await {
+        Ok((0, out)) => {
+            let primary = host.domains.first().cloned().unwrap_or_default();
+            host.cert_exists = cert_path(&state.config.letsencrypt_dir, &primary).exists();
+            host.ssl_enabled = host.cert_exists;
+            host.force_ssl = true;
+            host.ssl_email = email.to_string();
+            host.updated_at = Utc::now().timestamp();
+            if let Err(err) = write_and_apply_host(state, &host).await {
+                return (
+                    false,
+                    format!("[{label}] Certbot succeeded, but Nginx reload failed: {err}\n{out}"),
+                );
+            }
+            if let Ok(conn) = state.db.lock() {
+                let _ = conn.execute(
+                    "UPDATE proxy_hosts SET ssl_enabled = ?1, force_ssl = 1, ssl_email = ?2, enabled = 1, updated_at = ?3 WHERE id = ?4",
+                    rusqlite::params![
+                        if host.ssl_enabled { 1 } else { 0 },
+                        host.ssl_email,
+                        host.updated_at,
+                        host_id
+                    ],
+                );
+            }
+            (true, format!("[{label}] SSL certificate active.\n{}", out.trim()))
+        }
+        Ok((_, out)) => (
+            false,
+            format!("[{label}] Certbot failed:\n{}", out.trim()),
+        ),
+        Err(e) => (false, format!("[{label}] Certbot exec error: {e}")),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProxyHost {
@@ -378,15 +610,20 @@ pub async fn bootstrap_admin_host(state: AppState) {
 
     let email = state.config.admin_email.clone().unwrap_or_default();
 
-    // Find existing host for this domain or create one
-    let existing_id = load_all_hosts(&state)
-        .ok()
-        .and_then(|hosts| {
-            hosts
-                .into_iter()
-                .find(|h| h.domains.iter().any(|d| d == &domain))
-                .map(|h| h.id)
-        });
+    // Reuse existing protected non-homepage admin host (including after base_domain migration)
+    // instead of recreating a stale STACKYDECK_ADMIN_DOMAIN entry.
+    let homepage_id = crate::settings::read_homepage_proxy_host_id(&state);
+    let existing_id = load_all_hosts(&state).ok().and_then(|hosts| {
+        hosts
+            .iter()
+            .find(|h| h.domains.iter().any(|d| d == &domain))
+            .or_else(|| {
+                hosts
+                    .iter()
+                    .find(|h| h.is_protected && Some(h.id) != homepage_id)
+            })
+            .map(|h| h.id)
+    });
 
     let host_id = match existing_id {
         Some(id) => id,
@@ -425,65 +662,316 @@ pub async fn bootstrap_admin_host(state: AppState) {
     }
 
     if let Err(e) = write_and_apply_host(&state, &host).await {
-        tracing::warn!("Failed to apply admin Nginx config ({domain}): {e}");
+        tracing::warn!("Failed to apply admin Nginx config ({}): {e}", host.domains.join(", "));
         return;
     }
-    tracing::info!("Admin proxy host configured for {domain} -> stackydeck:3001");
+    tracing::info!("Admin proxy host configured for {} -> stackydeck:3001", host.domains.join(", "));
 
     // Provision Let's Encrypt certificate asynchronously if email is valid and cert not yet issued
     if !host.cert_exists && email_regex().is_match(&email) {
-        let state_bg = state.clone();
-        let domain_bg = domain.clone();
-        let email_bg = email.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let Some(docker) = state_bg.docker.as_ref() else {
-                return;
-            };
-            tracing::info!("Automatically provisioning Let's Encrypt SSL certificate for {domain_bg}...");
-            let cmd = vec![
-                "certbot".to_string(),
-                "certonly".to_string(),
-                "--webroot".to_string(),
-                "-w".to_string(),
-                "/var/www/certbot".to_string(),
-                "--email".to_string(),
-                email_bg.clone(),
-                "--agree-tos".to_string(),
-                "--non-interactive".to_string(),
-                "--keep-until-expiring".to_string(),
-                "-d".to_string(),
-                domain_bg.clone(),
-            ];
-            match exec_in_container(docker, &state_bg.config.certbot_container, cmd).await {
-                Ok((0, _)) => {
-                    if let Ok(Some(mut h)) = load_host_by_id(&state_bg, host_id) {
-                        if h.cert_exists {
-                            h.ssl_enabled = true;
-                            h.force_ssl = true;
-                            h.ssl_email = email_bg.clone();
-                            h.updated_at = Utc::now().timestamp();
-                            if write_and_apply_host(&state_bg, &h).await.is_ok() {
-                                if let Ok(conn) = state_bg.db.lock() {
-                                    let _ = conn.execute(
-                                        "UPDATE proxy_hosts SET ssl_enabled = 1, force_ssl = 1, ssl_email = ?1, updated_at = ?2 WHERE id = ?3",
-                                        rusqlite::params![h.ssl_email, h.updated_at, host_id],
-                                    );
-                                }
-                                tracing::info!("SSL certificate enabled for https://{domain_bg}");
-                            }
-                        }
-                    }
-                }
-                Ok((_, out)) => {
-                    tracing::warn!("Automatic Certbot issuance failed for {domain_bg}: {out}");
-                }
-                Err(e) => {
-                    tracing::warn!("Certbot exec error for {domain_bg}: {e}");
+        let domains = host.domains.clone();
+        spawn_background_certbot(state.clone(), host_id, domains, email, "admin");
+    }
+}
+
+pub fn effective_admin_domain(state: &AppState) -> Option<String> {
+    let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let base_dom = crate::settings::effective_base_domain(state);
+    if let Ok(hosts) = load_all_hosts(state) {
+        let candidates: Vec<ProxyHost> = hosts
+            .into_iter()
+            .filter(|h| h.is_protected && Some(h.id) != homepage_id)
+            .collect();
+        let chosen = base_dom
+            .as_deref()
+            .and_then(|b| {
+                candidates
+                    .iter()
+                    .find(|h| host_matches_base_domain(&h.domains, b))
+            })
+            .or_else(|| candidates.first());
+        if let Some(h) = chosen {
+            if let Some(dom) = h.domains.first().map(|d| d.trim().to_lowercase()) {
+                if !dom.is_empty() {
+                    return Some(dom);
                 }
             }
+        }
+    }
+    state
+        .config
+        .admin_domain
+        .as_deref()
+        .map(|d| d.trim().to_lowercase())
+        .filter(|d| !d.is_empty())
+}
+
+pub async fn migrate_protected_admin_hosts(
+    state: &AppState,
+    old_base: &str,
+    new_base: &str,
+) -> Vec<DomainMigrationCandidate> {
+    let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
+    let Ok(hosts) = load_all_hosts(state) else {
+        return Vec::new();
+    };
+    let mut updated = Vec::new();
+    for mut host in hosts {
+        if !host.is_protected || Some(host.id) == homepage_id {
+            continue;
+        }
+        let Some(new_domains) = rewrite_host_domains(&host.domains, old_base, new_base) else {
+            continue;
+        };
+        let old_domains = host.domains.clone();
+        let had_ssl = host.ssl_enabled && host.cert_exists;
+        let primary = new_domains.first().cloned().unwrap_or_default();
+        let cert_exists = !primary.is_empty()
+            && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+        let joined = new_domains.join(",");
+        let next_email = if email.is_empty() {
+            host.ssl_email.clone()
+        } else {
+            email.clone()
+        };
+        let now = Utc::now().timestamp();
+        let updated_ok = state
+            .db
+            .lock()
+            .ok()
+            .and_then(|conn| {
+                conn.execute(
+                    "UPDATE proxy_hosts SET domains = ?1, ssl_enabled = ?2, ssl_email = ?3, updated_at = ?4 WHERE id = ?5",
+                    rusqlite::params![
+                        joined,
+                        if cert_exists { 1 } else { 0 },
+                        next_email,
+                        now,
+                        host.id
+                    ],
+                )
+                .ok()
+            })
+            .is_some();
+        if !updated_ok {
+            continue;
+        }
+        host.domains = new_domains.clone();
+        host.cert_exists = cert_exists;
+        host.ssl_enabled = cert_exists;
+        host.ssl_email = next_email.clone();
+        host.updated_at = now;
+        if let Err(e) = write_and_apply_host(state, &host).await {
+            tracing::warn!(
+                "Failed to apply migrated admin Nginx config ({}): {e}",
+                host.domains.join(", ")
+            );
+        }
+        if !cert_exists && email_regex().is_match(&next_email) && state.docker.is_some() {
+            spawn_background_certbot(
+                state.clone(),
+                host.id,
+                new_domains.clone(),
+                next_email,
+                "migrated admin",
+            );
+        }
+        updated.push(DomainMigrationCandidate {
+            host_id: host.id,
+            forward_target: format!("{}:{}", host.forward_host, host.forward_port),
+            old_domains,
+            new_domains,
+            had_ssl,
         });
     }
+    updated
+}
+
+pub fn find_app_domain_migration_candidates(
+    state: &AppState,
+    old_base: &str,
+    new_base: &str,
+) -> Vec<DomainMigrationCandidate> {
+    let Ok(hosts) = load_all_hosts(state) else {
+        return Vec::new();
+    };
+    let mut candidates = Vec::new();
+    for host in hosts {
+        if host.is_protected {
+            continue;
+        }
+        if let Some(new_domains) = rewrite_host_domains(&host.domains, old_base, new_base) {
+            candidates.push(DomainMigrationCandidate {
+                host_id: host.id,
+                forward_target: format!("{}:{}", host.forward_host, host.forward_port),
+                old_domains: host.domains,
+                new_domains,
+                had_ssl: host.ssl_enabled && host.cert_exists,
+            });
+        }
+    }
+    candidates
+}
+
+pub async fn migrate_base_domain_hosts(
+    State(state): State<AppState>,
+    Json(payload): Json<MigrateBaseDomainPayload>,
+) -> Response {
+    let old_base = payload.old_base_domain.trim().to_lowercase();
+    let new_base = payload.new_base_domain.trim().to_lowercase();
+    if !domain_regex().is_match(&old_base)
+        || !domain_regex().is_match(&new_base)
+        || old_base == new_base
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "Provide two distinct valid base domains."
+            })),
+        )
+            .into_response();
+    }
+
+    let mut logs: Vec<String> = Vec::new();
+    let mut migrated_count = 0usize;
+    let mut migration_errors = 0usize;
+    let mut migrated_host_ids: Vec<i64> = Vec::new();
+    let mut seen_ids = HashSet::new();
+    let default_email = crate::settings::effective_ssl_email(&state).unwrap_or_default();
+
+    for host_id in payload.host_ids {
+        if !seen_ids.insert(host_id) {
+            continue;
+        }
+        let Ok(Some(mut host)) = load_host_by_id(&state, host_id) else {
+            logs.push(format!("[host #{host_id}] Skipped: proxy host not found."));
+            migration_errors += 1;
+            continue;
+        };
+        if host.is_protected {
+            continue;
+        }
+        let Some(new_domains) = rewrite_host_domains(&host.domains, &old_base, &new_base) else {
+            continue;
+        };
+
+        // Ensure rewritten domains don't collide with another host
+        let conflict = load_all_hosts(&state).ok().and_then(|all| {
+            all.into_iter().find_map(|other| {
+                if other.id == host.id {
+                    return None;
+                }
+                other
+                    .domains
+                    .iter()
+                    .find(|d| new_domains.iter().any(|nd| nd.eq_ignore_ascii_case(d)))
+                    .cloned()
+            })
+        });
+        if let Some(dup) = conflict {
+            logs.push(format!(
+                "[{}] Conflict: domain '{dup}' is already used by another proxy host.",
+                host.domains.join(", ")
+            ));
+            migration_errors += 1;
+            continue;
+        }
+
+        let old_label = host.domains.join(", ");
+        let new_label = new_domains.join(", ");
+        let primary = new_domains.first().cloned().unwrap_or_default();
+        let cert_exists = !primary.is_empty()
+            && cert_path(&state.config.letsencrypt_dir, &primary).exists();
+        let next_email = if default_email.is_empty() {
+            host.ssl_email.clone()
+        } else {
+            default_email.clone()
+        };
+        let now = Utc::now().timestamp();
+        let db_res = state.db.lock().map_err(|e| e.to_string()).and_then(|conn| {
+            conn.execute(
+                "UPDATE proxy_hosts SET domains = ?1, ssl_enabled = ?2, ssl_email = ?3, updated_at = ?4 WHERE id = ?5",
+                rusqlite::params![
+                    new_domains.join(","),
+                    if cert_exists { 1 } else { 0 },
+                    next_email,
+                    now,
+                    host.id
+                ],
+            )
+            .map_err(|e| e.to_string())
+        });
+        if let Err(e) = db_res {
+            logs.push(format!("[{old_label} -> {new_label}] DB update failed: {e}"));
+            migration_errors += 1;
+            continue;
+        }
+        host.domains = new_domains;
+        host.cert_exists = cert_exists;
+        host.ssl_enabled = cert_exists;
+        host.ssl_email = next_email;
+        host.updated_at = now;
+        if let Err(err) = write_and_apply_host(&state, &host).await {
+            logs.push(format!(
+                "[{old_label} -> {new_label}] Nginx reload failed: {err}"
+            ));
+            migration_errors += 1;
+            continue;
+        }
+        logs.push(format!("[{old_label} -> {new_label}] Proxy host updated."));
+        migrated_count += 1;
+        migrated_host_ids.push(host.id);
+    }
+
+    let mut ssl_succeeded = 0usize;
+    let mut ssl_failed = 0usize;
+    if payload.issue_ssl {
+        let mut ssl_targets: Vec<i64> = migrated_host_ids.clone();
+        if payload.include_protected_ssl {
+            if let Ok(all) = load_all_hosts(&state) {
+                for h in all {
+                    if h.is_protected
+                        && h.enabled
+                        && host_matches_base_domain(&h.domains, &new_base)
+                        && !ssl_targets.contains(&h.id)
+                    {
+                        ssl_targets.push(h.id);
+                    }
+                }
+            }
+        }
+        if !ssl_targets.is_empty() {
+            if !email_regex().is_match(&default_email) {
+                logs.push(
+                    "SSL issuance skipped: configure a valid default SSL email in Settings."
+                        .to_string(),
+                );
+            } else if state.docker.is_none() {
+                logs.push("SSL issuance skipped: Docker is unavailable.".to_string());
+            } else {
+                for target_id in ssl_targets {
+                    let (ok, msg) =
+                        issue_cert_for_host_sync(&state, target_id, &default_email).await;
+                    if ok {
+                        ssl_succeeded += 1;
+                    } else {
+                        ssl_failed += 1;
+                    }
+                    logs.push(msg);
+                }
+            }
+        }
+    }
+
+    Json(serde_json::json!({
+        "ok": migration_errors == 0 && ssl_failed == 0,
+        "migrated_count": migrated_count,
+        "ssl_succeeded": ssl_succeeded,
+        "ssl_failed": ssl_failed,
+        "output": logs.join("\n\n"),
+    }))
+    .into_response()
 }
 
 pub fn homepage_host_ssl_active(state: &AppState) -> bool {
@@ -511,17 +999,25 @@ pub fn effective_admin_deck_url(state: &AppState) -> Option<String> {
         .map(|d| d.trim().to_lowercase())
         .filter(|d| !d.is_empty());
 
+    let base_dom = crate::settings::effective_base_domain(state);
     if let Ok(hosts) = load_all_hosts(state) {
         let candidates: Vec<ProxyHost> = hosts
             .into_iter()
             .filter(|h| h.is_protected && Some(h.id) != homepage_id)
             .collect();
-        let chosen = admin_dom_cfg
+        let chosen = base_dom
             .as_deref()
-            .and_then(|adm| {
+            .and_then(|b| {
                 candidates
                     .iter()
-                    .find(|h| h.domains.iter().any(|d| d.eq_ignore_ascii_case(adm)))
+                    .find(|h| host_matches_base_domain(&h.domains, b))
+            })
+            .or_else(|| {
+                admin_dom_cfg.as_deref().and_then(|adm| {
+                    candidates
+                        .iter()
+                        .find(|h| h.domains.iter().any(|d| d.eq_ignore_ascii_case(adm)))
+                })
             })
             .or_else(|| {
                 candidates.iter().find(|h| match homepage_dom.as_deref() {
@@ -580,10 +1076,9 @@ pub fn homepage_domain_conflicts_with_other_host(state: &AppState, domain: &str)
 pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
     let enabled = crate::settings::effective_homepage_enabled(state);
     let domain_opt = crate::settings::effective_homepage_domain(state);
+    let admin_dom_eff = effective_admin_domain(state);
     let is_admin_domain = |d: &str| {
-        state
-            .config
-            .admin_domain
+        admin_dom_eff
             .as_deref()
             .map(|a| a.eq_ignore_ascii_case(d))
             .unwrap_or(false)
@@ -675,62 +1170,13 @@ pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
     tracing::info!("Standalone homepage proxy host configured for {domain} -> stackydeck:3001");
 
     if !host.cert_exists && email_regex().is_match(&email) && state.docker.is_some() {
-        let state_bg = state.clone();
-        let domain_bg = domain.clone();
-        let email_bg = email.clone();
-        tokio::spawn(async move {
-            let Some(docker) = state_bg.docker.as_ref() else {
-                return;
-            };
-            tracing::info!(
-                "Automatically provisioning Let's Encrypt SSL certificate for homepage {domain_bg}..."
-            );
-            let cmd = vec![
-                "certbot".to_string(),
-                "certonly".to_string(),
-                "--webroot".to_string(),
-                "-w".to_string(),
-                "/var/www/certbot".to_string(),
-                "--email".to_string(),
-                email_bg.clone(),
-                "--agree-tos".to_string(),
-                "--non-interactive".to_string(),
-                "--keep-until-expiring".to_string(),
-                "-d".to_string(),
-                domain_bg.clone(),
-            ];
-            match exec_in_container(docker, &state_bg.config.certbot_container, cmd).await {
-                Ok((0, _)) => {
-                    if let Ok(Some(mut h)) = load_host_by_id(&state_bg, host_id) {
-                        if h.cert_exists {
-                            h.ssl_enabled = true;
-                            h.force_ssl = true;
-                            h.ssl_email = email_bg.clone();
-                            h.updated_at = Utc::now().timestamp();
-                            if write_and_apply_host(&state_bg, &h).await.is_ok() {
-                                if let Ok(conn) = state_bg.db.lock() {
-                                    let _ = conn.execute(
-                                        "UPDATE proxy_hosts SET ssl_enabled = 1, force_ssl = 1, ssl_email = ?1, updated_at = ?2 WHERE id = ?3",
-                                        rusqlite::params![h.ssl_email, h.updated_at, host_id],
-                                    );
-                                }
-                                tracing::info!(
-                                    "SSL certificate enabled for homepage https://{domain_bg}"
-                                );
-                            }
-                        }
-                    }
-                }
-                Ok((_, out)) => {
-                    tracing::warn!(
-                        "Automatic Certbot issuance failed for homepage {domain_bg}: {out}"
-                    );
-                }
-                Err(e) => {
-                    tracing::warn!("Certbot exec error for homepage {domain_bg}: {e}");
-                }
-            }
-        });
+        spawn_background_certbot(
+            state.clone(),
+            host_id,
+            vec![domain.clone()],
+            email,
+            "homepage",
+        );
     }
 
     Ok(())
@@ -1009,7 +1455,8 @@ pub async fn issue_ssl(
             .into_response();
     }
 
-    // 2. Run certbot certonly inside certbot container
+    // 2. Run certbot certonly inside certbot container (serialized via certbot_lock)
+    let _certbot_guard = certbot_lock().lock().await;
     let mut cmd = vec![
         "certbot".to_string(),
         "certonly".to_string(),
@@ -1108,6 +1555,7 @@ pub async fn renew_all_ssl(State(state): State<AppState>) -> Response {
             .into_response();
     };
 
+    let _certbot_guard = certbot_lock().lock().await;
     let (code, out) = match exec_in_container(
         docker,
         &state.config.certbot_container,
@@ -1202,5 +1650,42 @@ mod tests {
         assert!(is_stackydeck_proxy_host("host.docker.internal", 3001));
         assert!(!is_stackydeck_proxy_host("stackydeck", 8080));
         assert!(!is_stackydeck_proxy_host("uptime-kuma", 3001));
+    }
+
+    #[test]
+    fn rewrites_domains_for_base_domain_migration() {
+        assert_eq!(
+            rewrite_domain_base("old.be", "old.be", "new.be"),
+            Some("new.be".to_string())
+        );
+        assert_eq!(
+            rewrite_domain_base("deck.old.be", "old.be", "new.be"),
+            Some("deck.new.be".to_string())
+        );
+        assert_eq!(
+            rewrite_domain_base("a.b.OLD.BE", "old.be", "new.be"),
+            Some("a.b.new.be".to_string())
+        );
+        assert_eq!(rewrite_domain_base("notold.be", "old.be", "new.be"), None);
+        assert_eq!(rewrite_domain_base("app.other.org", "old.be", "new.be"), None);
+        assert_eq!(rewrite_domain_base("deck.old.be", "old.be", "old.be"), None);
+
+        let rewritten = rewrite_host_domains(
+            &[
+                "app.old.be".to_string(),
+                "alias.other.org".to_string(),
+                "APP.OLD.BE".to_string(),
+            ],
+            "old.be",
+            "new.be",
+        );
+        assert_eq!(
+            rewritten,
+            Some(vec!["app.new.be".to_string(), "alias.other.org".to_string()])
+        );
+        assert_eq!(
+            rewrite_host_domains(&["app.other.org".to_string()], "old.be", "new.be"),
+            None
+        );
     }
 }

@@ -496,6 +496,7 @@ pub struct SettingsResponse {
     pub homepage_ssl_active: bool,
     pub homepage_url: Option<String>,
     pub homepage_proxy_warning: Option<String>,
+    pub base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
     pub app_version: String,
     pub github_repo: String,
     pub storage_mode: String,
@@ -527,7 +528,11 @@ pub struct UpdateSettingsPayload {
     pub global_env: Option<String>,
 }
 
-fn build_response(state: &AppState, homepage_proxy_warning: Option<String>) -> SettingsResponse {
+fn build_response(
+    state: &AppState,
+    homepage_proxy_warning: Option<String>,
+    base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
+) -> SettingsResponse {
     let (detected_hostname, detected_os) = get_detected_host();
     let eff_stacks = effective_stacks_dir(state);
     let eff_configs = effective_configs_dir(state);
@@ -564,6 +569,7 @@ fn build_response(state: &AppState, homepage_proxy_warning: Option<String>) -> S
         homepage_ssl_active,
         homepage_url,
         homepage_proxy_warning,
+        base_domain_migration,
         app_version: state.config.app_version.clone(),
         github_repo: state.config.github_repo.clone(),
         storage_mode: effective_storage_mode(state),
@@ -642,7 +648,7 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Response {
-    Json(build_response(&state, None)).into_response()
+    Json(build_response(&state, None, None)).into_response()
 }
 
 pub async fn update_settings(
@@ -656,6 +662,12 @@ pub async fn update_settings(
         )
             .into_response();
     }
+
+    // Capture previous domain state before mutating settings to detect base_domain migrations
+    let prev_base_domain = effective_base_domain(&state);
+    let prev_homepage_domain = effective_homepage_domain(&state);
+    let prev_homepage_ssl = crate::proxy::homepage_host_ssl_active(&state);
+    let prev_homepage_enabled = effective_homepage_enabled(&state);
 
     // Validate prospective standalone homepage domain before mutating settings
     let next_homepage_enabled = payload
@@ -689,9 +701,7 @@ pub async fn update_settings(
             )
                 .into_response();
         };
-        if state
-            .config
-            .admin_domain
+        if crate::proxy::effective_admin_domain(&state)
             .as_deref()
             .map(|a| a.eq_ignore_ascii_case(dom))
             .unwrap_or(false)
@@ -913,6 +923,38 @@ pub async fn update_settings(
         let _ = state.metrics_tx.send(snap);
     }
 
+    // If base_domain changed, migrate protected admin & matching custom homepage domains
+    let updated_base_domain = effective_base_domain(&state);
+    let base_changed_pair = match (prev_base_domain.as_deref(), updated_base_domain.as_deref()) {
+        (Some(old_b), Some(new_b)) if !old_b.eq_ignore_ascii_case(new_b) => {
+            Some((old_b.to_lowercase(), new_b.to_lowercase()))
+        }
+        _ => None,
+    };
+
+    let mut protected_updated = Vec::new();
+    if let Some((ref old_b, ref new_b)) = base_changed_pair {
+        if let Some(stored_hp) = read_setting(&state.db, "homepage_domain") {
+            let payload_explicit_other = payload
+                .homepage_domain
+                .as_deref()
+                .map(|raw| {
+                    let t = raw.trim().to_lowercase();
+                    !t.is_empty() && crate::proxy::rewrite_domain_base(&t, old_b, new_b).is_none()
+                })
+                .unwrap_or(false);
+            if !payload_explicit_other {
+                if let Some(rewritten_hp) =
+                    crate::proxy::rewrite_domain_base(&stored_hp, old_b, new_b)
+                {
+                    let _ = write_setting(&state.db, "homepage_domain", &rewritten_hp);
+                }
+            }
+        }
+        protected_updated =
+            crate::proxy::migrate_protected_admin_hosts(&state, old_b, new_b).await;
+    }
+
     let homepage_proxy_warning = if payload.homepage_enabled.is_some()
         || payload.homepage_domain.is_some()
         || payload.base_domain.is_some()
@@ -923,7 +965,44 @@ pub async fn update_settings(
         None
     };
 
-    Json(build_response(&state, homepage_proxy_warning)).into_response()
+    let base_domain_migration = if let Some((old_b, new_b)) = base_changed_pair {
+        if effective_homepage_enabled(&state) || prev_homepage_enabled {
+            if let (Some(old_hp), Some(new_hp)) =
+                (prev_homepage_domain, effective_homepage_domain(&state))
+            {
+                if !old_hp.eq_ignore_ascii_case(&new_hp) {
+                    protected_updated.push(crate::proxy::DomainMigrationCandidate {
+                        host_id: read_homepage_proxy_host_id(&state).unwrap_or(0),
+                        forward_target: "stackydeck:3001".to_string(),
+                        old_domains: vec![old_hp],
+                        new_domains: vec![new_hp],
+                        had_ssl: prev_homepage_ssl,
+                    });
+                }
+            }
+        }
+        let app_candidates =
+            crate::proxy::find_app_domain_migration_candidates(&state, &old_b, &new_b);
+        if !protected_updated.is_empty() || !app_candidates.is_empty() {
+            Some(crate::proxy::BaseDomainMigrationInfo {
+                old_base_domain: old_b,
+                new_base_domain: new_b,
+                protected_updated,
+                app_candidates,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Json(build_response(
+        &state,
+        homepage_proxy_warning,
+        base_domain_migration,
+    ))
+    .into_response()
 }
 
 #[cfg(test)]

@@ -824,8 +824,8 @@ export const fr: Record<TranslationKey, string> = {
   'homepage.loginSubtitle': 'Connectez-vous pour accéder à vos apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Retourner sur StackyDeck ({url})',
-  'shell.openHome': 'Home',
-  'shell.tooltip.openHome': 'Accéder à Home ({url})',
+  'shell.openHome': 'Apps',
+  'shell.tooltip.openHome': 'Accéder à Apps ({url})',
   'settings.homepage.title': 'Page d’accueil dédiée (Homepage)',
   'settings.homepage.subtitle':
     'Expose un lanceur d’applications en lecture seule sur un domaine séparé (ex. apps.exemple.com), distinct du deck d’administration.',
@@ -842,4 +842,32 @@ export const fr: Record<TranslationKey, string> = {
   'settings.homepage.tooltip.openLink': 'Ouvrir la page d’accueil dédiée dans un nouvel onglet',
   'settings.homepage.dnsHint':
     'Assurez-vous qu’un enregistrement DNS A ou CNAME pour {domain} pointe vers ce VPS afin d’activer Nginx et le certificat Let’s Encrypt.',
+
+  // Base domain migration modal
+  'settings.domainMigration.title': 'Mettre à jour les domaines & certificats SSL',
+  'settings.domainMigration.subtitle': 'Domaine de base modifié de {old} vers {new}.',
+  'settings.domainMigration.protectedTitle': 'Hôtes protégés mis à jour automatiquement',
+  'settings.domainMigration.protectedDesc':
+    'Les routes Nginx pour StackyDeck et Apps ont été migrées vers le nouveau domaine et le SSL a été lancé si configuré.',
+  'settings.domainMigration.appsTitle': 'Hôtes proxy applicatifs à migrer ({count})',
+  'settings.domainMigration.appsEmpty': 'Aucun hôte proxy applicatif ne correspond à {old}.',
+  'settings.domainMigration.selectAll': 'Tout sélectionner',
+  'settings.domainMigration.deselectAll': 'Tout désélectionner',
+  'settings.domainMigration.issueSslLabel': 'Demander / renouveler les certificats SSL Let’s Encrypt maintenant',
+  'settings.domainMigration.issueSslHelp':
+    'Exécute Certbot séquentiellement pour les hôtes sélectionnés (nécessite que le DNS de {new} pointe vers ce VPS).',
+  'settings.domainMigration.includeProtectedSslLabel':
+    'Vérifier / renouveler aussi le SSL des hôtes protégés (Deck & Apps)',
+  'settings.domainMigration.dnsWarning':
+    'Vérifiez que vos enregistrements DNS (ex. A/AAAA pour *.{new}) pointent déjà vers ce VPS avant de demander les certificats SSL.',
+  'settings.domainMigration.cancel': 'Plus tard',
+  'settings.domainMigration.confirm': 'Migrer {count} hôte(s)',
+  'settings.domainMigration.confirmSslOnly': 'Renouveler SSL protégés',
+  'settings.domainMigration.runningHint':
+    'Mise à jour des hôtes proxy Nginx et exécution de Certbot en cours...',
+  'settings.domainMigration.tooltip.close': 'Fermer la fenêtre de migration de domaine',
+  'settings.domainMigration.tooltip.selectAll': 'Basculer la sélection de tous les hôtes applicatifs',
+  'settings.domainMigration.tooltip.cancel': 'Laisser les hôtes applicatifs inchangés pour le moment',
+  'settings.domainMigration.tooltip.confirm':
+    'Mettre à jour les hôtes sélectionnés vers le nouveau domaine et renouveler le SSL si coché',
 };

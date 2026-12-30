@@ -198,6 +198,7 @@ export interface AppSettings {
   homepage_ssl_active?: boolean;
   homepage_url?: string | null;
   homepage_proxy_warning?: string | null;
+  base_domain_migration?: BaseDomainMigrationInfo | null;
   app_version: string;
   github_repo: string;
   storage_mode: StorageMode;
@@ -208,6 +209,29 @@ export interface AppSettings {
   data_dir: string;
   global_env: string;
   detected_env: DetectedEnvDefaults;
+}
+
+export interface DomainMigrationCandidate {
+  host_id: number;
+  forward_target: string;
+  old_domains: string[];
+  new_domains: string[];
+  had_ssl: boolean;
+}
+
+export interface BaseDomainMigrationInfo {
+  old_base_domain: string;
+  new_base_domain: string;
+  protected_updated: DomainMigrationCandidate[];
+  app_candidates: DomainMigrationCandidate[];
+}
+
+export interface MigrateBaseDomainResponse {
+  ok: boolean;
+  migrated_count: number;
+  ssl_succeeded: number;
+  ssl_failed: number;
+  output: string;
 }
 
 export interface Fail2banJail {

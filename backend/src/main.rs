@@ -151,6 +151,10 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/proxy/hosts/:id/ssl", post(proxy::issue_ssl))
         .route("/api/proxy/reload", post(proxy::reload_nginx))
         .route("/api/proxy/renew", post(proxy::renew_all_ssl))
+        .route(
+            "/api/proxy/migrate-base-domain",
+            post(proxy::migrate_base_domain_hosts),
+        )
         .layer(middleware::from_fn_with_state(
             app_state.clone(),
             auth::require_admin,

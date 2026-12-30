@@ -804,8 +804,8 @@ export const en = {
   'homepage.loginSubtitle': 'Sign in to access your apps.',
   'homepage.openDeck': 'Deck',
   'homepage.tooltip.openDeck': 'Return to StackyDeck ({url})',
-  'shell.openHome': 'Home',
-  'shell.tooltip.openHome': 'Open Home ({url})',
+  'shell.openHome': 'Apps',
+  'shell.tooltip.openHome': 'Open Apps ({url})',
   'settings.homepage.title': 'Standalone Homepage',
   'settings.homepage.subtitle':
     'Expose a clean read-only app launcher on a dedicated domain (e.g. apps.example.com) separate from the admin deck.',
@@ -822,6 +822,34 @@ export const en = {
   'settings.homepage.tooltip.openLink': 'Open standalone homepage in a new tab',
   'settings.homepage.dnsHint':
     'Make sure a DNS A or CNAME record for {domain} points to this VPS so Nginx and Let’s Encrypt SSL can activate.',
+
+  // Base domain migration modal
+  'settings.domainMigration.title': 'Update domains & SSL certificates',
+  'settings.domainMigration.subtitle': 'Base domain changed from {old} to {new}.',
+  'settings.domainMigration.protectedTitle': 'Protected hosts updated automatically',
+  'settings.domainMigration.protectedDesc':
+    'Nginx routes for StackyDeck and Apps have been migrated to the new domain and SSL provisioning was triggered when configured.',
+  'settings.domainMigration.appsTitle': 'Application proxy hosts to migrate ({count})',
+  'settings.domainMigration.appsEmpty': 'No application proxy host matches {old}.',
+  'settings.domainMigration.selectAll': 'Select all',
+  'settings.domainMigration.deselectAll': 'Deselect all',
+  'settings.domainMigration.issueSslLabel': 'Request / renew Let’s Encrypt SSL certificates now',
+  'settings.domainMigration.issueSslHelp':
+    'Runs Certbot sequentially for the selected hosts (requires DNS records for {new} pointing to this VPS).',
+  'settings.domainMigration.includeProtectedSslLabel':
+    'Also verify / renew SSL for protected hosts (Deck & Apps)',
+  'settings.domainMigration.dnsWarning':
+    'Make sure your DNS records (e.g. A/AAAA for *.{new}) already point to this VPS before requesting SSL certificates.',
+  'settings.domainMigration.cancel': 'Later',
+  'settings.domainMigration.confirm': 'Migrate {count} host(s)',
+  'settings.domainMigration.confirmSslOnly': 'Renew protected SSL',
+  'settings.domainMigration.runningHint':
+    'Updating Nginx proxy hosts and running Certbot. This may take a moment...',
+  'settings.domainMigration.tooltip.close': 'Close domain migration dialog',
+  'settings.domainMigration.tooltip.selectAll': 'Toggle selection of all application hosts',
+  'settings.domainMigration.tooltip.cancel': 'Keep application hosts unchanged for now',
+  'settings.domainMigration.tooltip.confirm':
+    'Update selected proxy hosts to the new domain and optionally request SSL certificates',
 } as const;
 
 export type TranslationKey = keyof typeof en;

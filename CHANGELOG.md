@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.2]
+- **Automatic protected host migration & SSL provisioning on `base_domain` change**:
+  - Serializes all Certbot executions with a process-wide async mutex (`certbot_lock`) and adds domain-rewriting helpers (`rewrite_domain_base`, `rewrite_host_domains`) plus `effective_admin_domain()` in `backend/src/proxy.rs`.
+  - Automatically migrates protected admin hosts (`deck.<old>` → `deck.<new>`) and the standalone Homepage (`apps.<old>` → `apps.<new>`, when enabled) upon changing `base_domain` in **Settings**, updates `bootstrap_admin_host` and `effective_admin_deck_url` to reuse migrated hosts, and triggers background Let's Encrypt issuance when configured.
+  - Adds `POST /api/proxy/migrate-base-domain` (`backend/src/main.rs`, `backend/src/proxy.rs`) and a pinned-header/footer **Base Domain Migration** modal + `ExecutionOutputModal` in `frontend/src/pages/Settings.tsx` so admins can selectively migrate application proxy hosts and request/renew SSL certificates (including protected hosts on demand).
+- **Rename `Home` shortcut to `Apps` (all 5 locales)**: updates `shell.openHome` and `shell.tooltip.openHome` across `en`, `fr`, `es`, `it`, and `de` (`726 / 726` keys).
+- **Tests**: adds unit test `rewrites_domains_for_base_domain_migration` (`proxy.rs`) and integration test `base_domain_change_migrates_protected_hosts_and_proposes_app_migration` (`integration_tests.rs`).
+
 ## [v0.8.1]
 - **Default standalone Homepage domain changed to `apps.<base_domain>`**:
   - Replaces `home.<base_domain>` with `apps.<base_domain>` as the default standalone Homepage domain so existing `home.<base_domain>` DNS/DynHost entries are not overridden.
