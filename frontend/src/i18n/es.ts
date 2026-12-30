@@ -950,4 +950,28 @@ export const es: Record<TranslationKey, string> = {
   'settings.fallback404.dnsHint':
     'Requiere un registro DNS wildcard (*.{base} → IP del VPS). Let’s Encrypt HTTP-01 protege 404.{base}; las solicitudes HTTPS a subdominios desconocidos mostrarán un aviso TLS porque los certificados wildcard requieren DNS-01.',
   'settings.fallback404.tooltip.openTarget': 'Abrir el destino 404 en una nueva pestaña',
+  'settings.fallback404.prompt': 'Qué mostrar cuando Nginx recibe un host desconocido',
+  'settings.fallback404.mode404': 'Página 404',
+  'settings.fallback404.mode404Desc':
+    'Muestra directamente una página HTTP 404 limpia (o redirige a 404.<dominio> con SSL automático).',
+  'settings.fallback404.mode444': 'Sin respuesta (444)',
+  'settings.fallback404.mode444Desc':
+    'Cierra silenciosamente la conexión sin devolver ninguna respuesta HTTP (por defecto).',
+  'settings.fallback404.modeRedirect': 'Redirección',
+  'settings.fallback404.modeRedirectDesc':
+    'Redirige los hosts desconocidos (302) a una URL personalizada (ej. tu página Apps u otro sitio).',
+  'settings.fallback404.modeHtml': 'HTML personalizado',
+  'settings.fallback404.modeHtmlDesc':
+    'Sirve directamente tu propia página HTML personalizada para cualquier host desconocido.',
+  'settings.fallback404.useSubdomainLabel':
+    'Redirigir hosts desconocidos a {domain} (con SSL Let’s Encrypt automático)',
+  'settings.fallback404.useSubdomainHelp':
+    'Si está desmarcado, Nginx devuelve HTTP 404 directamente en el host solicitado sin redirigir.',
+  'settings.fallback404.urlPlaceholderRedirect': 'https://{domain}',
+  'settings.fallback404.urlHelpRedirect':
+    'Introduce una URL de destino completa (empezando por http:// o https://).',
+  'settings.fallback404.htmlLabel': 'Contenido HTML personalizado',
+  'settings.fallback404.htmlPlaceholder': '<!DOCTYPE html><html><body><h1>No encontrado</h1></body></html>',
+  'settings.fallback404.htmlHelp':
+    'Servido directamente por Nginx como text/html; charset=utf-8 (máx. 64 KB). Déjalo vacío para usar la plantilla 404 integrada.',
 };

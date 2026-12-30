@@ -950,4 +950,28 @@ export const it: Record<TranslationKey, string> = {
   'settings.fallback404.dnsHint':
     'Richiede un record DNS wildcard (*.{base} → IP del VPS). Let’s Encrypt HTTP-01 protegge 404.{base}; le richieste HTTPS verso sottodomini sconosciuti mostreranno un avviso TLS perché i certificati wildcard richiedono DNS-01.',
   'settings.fallback404.tooltip.openTarget': 'Apri la destinazione 404 in una nuova scheda',
+  'settings.fallback404.prompt': 'Cosa mostrare quando Nginx riceve un host sconosciuto',
+  'settings.fallback404.mode404': 'Pagina 404',
+  'settings.fallback404.mode404Desc':
+    'Mostra direttamente una pagina HTTP 404 pulita (o reindirizza a 404.<dominio> con SSL automatico).',
+  'settings.fallback404.mode444': 'Nessuna risposta (444)',
+  'settings.fallback404.mode444Desc':
+    'Chiude silenziosamente la connessione senza restituire alcuna risposta HTTP (predefinito).',
+  'settings.fallback404.modeRedirect': 'Reindirizzamento',
+  'settings.fallback404.modeRedirectDesc':
+    'Reindirizza gli host sconosciuti (302) a un URL personalizzato (es. la tua pagina Apps o un altro sito).',
+  'settings.fallback404.modeHtml': 'HTML personalizzato',
+  'settings.fallback404.modeHtmlDesc':
+    'Serve direttamente la tua pagina HTML personalizzata per qualsiasi host sconosciuto.',
+  'settings.fallback404.useSubdomainLabel':
+    'Reindirizza gli host sconosciuti a {domain} (con SSL Let’s Encrypt automatico)',
+  'settings.fallback404.useSubdomainHelp':
+    'Se deselezionato, Nginx restituisce HTTP 404 direttamente sull’host richiesto senza reindirizzare.',
+  'settings.fallback404.urlPlaceholderRedirect': 'https://{domain}',
+  'settings.fallback404.urlHelpRedirect':
+    'Inserisci un URL di destinazione completo (che inizi con http:// o https://).',
+  'settings.fallback404.htmlLabel': 'Contenuto HTML personalizzato',
+  'settings.fallback404.htmlPlaceholder': '<!DOCTYPE html><html><body><h1>Non trovato</h1></body></html>',
+  'settings.fallback404.htmlHelp':
+    'Servito direttamente da Nginx come text/html; charset=utf-8 (max 64 KB). Lascia vuoto per usare il modello 404 integrato.',
 };

@@ -38,6 +38,7 @@ import { useTheme, type ThemeMode } from '../theme';
 import type {
   AppSettings,
   BaseDomainMigrationInfo,
+  Fallback404Mode,
   StorageMode,
   UpdateInfo,
   UserAccount,
@@ -142,10 +143,12 @@ export default function Settings({
   const [homepageEnabled, setHomepageEnabled] = useState(false);
   const [homepageDomain, setHomepageDomain] = useState('');
   const [homepageRequireAuth, setHomepageRequireAuth] = useState(false);
-  const [fallback404Enabled, setFallback404Enabled] = useState(false);
+  const [fallback404Mode, setFallback404Mode] = useState<Fallback404Mode>('444');
+  const [fallback404UseSubdomain, setFallback404UseSubdomain] = useState(false);
   const [fallback404Url, setFallback404Url] = useState('');
   const [fallback404Title, setFallback404Title] = useState('');
   const [fallback404Message, setFallback404Message] = useState('');
+  const [fallback404Html, setFallback404Html] = useState('');
   const [storageMode, setStorageMode] = useState<StorageMode>('unified');
   const [stacksDir, setStacksDir] = useState('');
   const [configsDir, setConfigsDir] = useState('');
@@ -191,10 +194,23 @@ export default function Settings({
       setHomepageEnabled(Boolean(data.homepage_enabled));
       setHomepageDomain(data.homepage_domain ?? '');
       setHomepageRequireAuth(Boolean(data.homepage_require_auth));
-      setFallback404Enabled(Boolean(data.fallback_404_enabled));
+      const resolved404Mode: Fallback404Mode =
+        data.fallback_404_mode === '404' ||
+        data.fallback_404_mode === 'redirect' ||
+        data.fallback_404_mode === 'html' ||
+        data.fallback_404_mode === '444'
+          ? data.fallback_404_mode
+          : data.fallback_404_enabled
+            ? data.fallback_404_url
+              ? 'redirect'
+              : '404'
+            : '444';
+      setFallback404Mode(resolved404Mode);
+      setFallback404UseSubdomain(Boolean(data.fallback_404_use_subdomain));
       setFallback404Url(data.fallback_404_url ?? '');
       setFallback404Title(data.fallback_404_title ?? '');
       setFallback404Message(data.fallback_404_message ?? '');
+      setFallback404Html(data.fallback_404_html ?? '');
       setStorageMode(data.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(data.stacks_dir);
       setConfigsDir(data.configs_dir);
@@ -387,10 +403,13 @@ export default function Settings({
         homepage_enabled: homepageEnabled,
         homepage_domain: homepageDomain.trim(),
         homepage_require_auth: homepageRequireAuth,
-        fallback_404_enabled: fallback404Enabled,
+        fallback_404_mode: fallback404Mode,
+        fallback_404_use_subdomain: fallback404UseSubdomain,
+        fallback_404_enabled: fallback404Mode !== '444',
         fallback_404_url: fallback404Url.trim(),
         fallback_404_title: fallback404Title.trim(),
         fallback_404_message: fallback404Message.trim(),
+        fallback_404_html: fallback404Html,
         storage_mode: storageMode,
         stacks_dir: stacksDir,
         global_env: globalEnv,
@@ -414,10 +433,23 @@ export default function Settings({
       setHomepageEnabled(Boolean(updated.homepage_enabled));
       setHomepageDomain(updated.homepage_domain ?? '');
       setHomepageRequireAuth(Boolean(updated.homepage_require_auth));
-      setFallback404Enabled(Boolean(updated.fallback_404_enabled));
+      const saved404Mode: Fallback404Mode =
+        updated.fallback_404_mode === '404' ||
+        updated.fallback_404_mode === 'redirect' ||
+        updated.fallback_404_mode === 'html' ||
+        updated.fallback_404_mode === '444'
+          ? updated.fallback_404_mode
+          : updated.fallback_404_enabled
+            ? updated.fallback_404_url
+              ? 'redirect'
+              : '404'
+            : '444';
+      setFallback404Mode(saved404Mode);
+      setFallback404UseSubdomain(Boolean(updated.fallback_404_use_subdomain));
       setFallback404Url(updated.fallback_404_url ?? '');
       setFallback404Title(updated.fallback_404_title ?? '');
       setFallback404Message(updated.fallback_404_message ?? '');
+      setFallback404Html(updated.fallback_404_html ?? '');
       setStorageMode(updated.storage_mode === 'separate' ? 'separate' : 'unified');
       setStacksDir(updated.stacks_dir);
       setConfigsDir(updated.configs_dir);
@@ -1348,7 +1380,7 @@ export default function Settings({
             })()}
           </div>
 
-          {/* 404 / Unknown Subdomain Redirection */}
+          {/* Default Site / Unknown Hosts (NPM-style) */}
           <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -1357,10 +1389,10 @@ export default function Settings({
                   {t('settings.fallback404.title')}
                 </h3>
                 <p className="mt-0.5 text-[11px] text-slate-400">
-                  {t('settings.fallback404.subtitle')}
+                  {t('settings.fallback404.prompt')}
                 </p>
               </div>
-              {settings?.fallback_404_enabled && settings.fallback_404_effective_target && (
+              {settings?.fallback_404_effective_target && (
                 <a
                   href={settings.fallback_404_effective_target}
                   target="_blank"
@@ -1368,9 +1400,9 @@ export default function Settings({
                   title={t('settings.fallback404.tooltip.openTarget')}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/25"
                 >
-                  {settings.fallback_404_ssl_active && !settings.fallback_404_url && (
-                    <Lock className="h-3 w-3" />
-                  )}
+                  {settings.fallback_404_ssl_active &&
+                    settings.fallback_404_mode === '404' &&
+                    settings.fallback_404_use_subdomain && <Lock className="h-3 w-3" />}
                   <span className="font-mono">{settings.fallback_404_effective_target}</span>
                   <ExternalLink className="h-3 w-3" />
                 </a>
@@ -1384,79 +1416,189 @@ export default function Settings({
               </div>
             )}
 
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
-              <input
-                type="checkbox"
-                checked={fallback404Enabled}
-                onChange={(e) => setFallback404Enabled(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
-              />
-              <div>
-                <div className="font-medium text-slate-200">
-                  {t('settings.fallback404.enableLabel')}
-                </div>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {t('settings.fallback404.enableHelp')}
-                </p>
-              </div>
-            </label>
-
             {(() => {
               const effectiveBase =
                 baseDomain.trim() || settings?.effective_base_domain || 'example.com';
               const builtinDomain = `404.${effectiveBase}`;
               const trimmedUrl = fallback404Url.trim();
-              const previewTarget = trimmedUrl || builtinDomain;
+              const modeOptions: {
+                id: Fallback404Mode;
+                label: string;
+                desc: string;
+                badge?: string;
+              }[] = [
+                {
+                  id: '404',
+                  label: t('settings.fallback404.mode404'),
+                  desc: t('settings.fallback404.mode404Desc'),
+                  badge: fallback404UseSubdomain ? `* → ${builtinDomain}` : 'HTTP 404',
+                },
+                {
+                  id: '444',
+                  label: t('settings.fallback404.mode444'),
+                  desc: t('settings.fallback404.mode444Desc'),
+                  badge: '444',
+                },
+                {
+                  id: 'redirect',
+                  label: t('settings.fallback404.modeRedirect'),
+                  desc: t('settings.fallback404.modeRedirectDesc'),
+                  badge: trimmedUrl ? `* → ${trimmedUrl}` : '302',
+                },
+                {
+                  id: 'html',
+                  label: t('settings.fallback404.modeHtml'),
+                  desc: t('settings.fallback404.modeHtmlDesc'),
+                  badge: 'HTML',
+                },
+              ];
+
               return (
                 <div className="space-y-3">
-                  <div>
-                    <label className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                      <span>{t('settings.fallback404.urlLabel')}</span>
-                      <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
-                        *.{effectiveBase}
-                        <ArrowRight className="h-2.5 w-2.5" />
-                        {previewTarget}
-                      </span>
-                    </label>
-                    <input
-                      value={fallback404Url}
-                      onChange={(e) => setFallback404Url(e.target.value)}
-                      placeholder={t('settings.fallback404.urlPlaceholder', {
-                        domain: builtinDomain,
-                      })}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-lg"
-                    />
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      {t('settings.fallback404.urlHelp', { domain: builtinDomain })}
-                    </p>
+                  <div
+                    role="radiogroup"
+                    aria-label={t('settings.fallback404.prompt')}
+                    className="space-y-2"
+                  >
+                    {modeOptions.map((opt) => {
+                      const active = fallback404Mode === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          title={opt.desc}
+                          onClick={() => setFallback404Mode(opt.id)}
+                          className={`flex w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-3 text-left transition ${
+                            active
+                              ? 'border-sky-500/80 bg-sky-500/15 ring-1 ring-sky-500/30'
+                              : 'border-slate-800 bg-slate-950/60 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span
+                              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition ${
+                                active
+                                  ? 'border-sky-400 bg-sky-500'
+                                  : 'border-slate-600 bg-transparent'
+                              }`}
+                            >
+                              {active && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-100">{opt.label}</div>
+                              <div className="truncate text-[11px] text-slate-400">{opt.desc}</div>
+                            </div>
+                          </div>
+                          {opt.badge && (
+                            <span
+                              className={`hidden shrink-0 rounded px-2 py-0.5 font-mono text-[10px] sm:inline-block ${
+                                active
+                                  ? 'bg-sky-500/20 text-sky-200'
+                                  : 'bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {opt.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
                   </div>
 
-                  {!trimmedUrl && (
-                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-xs text-slate-300">
-                          {t('settings.fallback404.titleLabel')}
-                        </label>
+                  {fallback404Mode === '404' && (
+                    <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/50 p-3.5">
+                      <label className="flex cursor-pointer items-start gap-2.5 text-xs">
                         <input
-                          value={fallback404Title}
-                          onChange={(e) => setFallback404Title(e.target.value)}
-                          maxLength={120}
-                          placeholder={t('settings.fallback404.titlePlaceholder')}
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                          type="checkbox"
+                          checked={fallback404UseSubdomain}
+                          onChange={(e) => setFallback404UseSubdomain(e.target.checked)}
+                          className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
                         />
+                        <div>
+                          <div className="font-medium text-slate-200">
+                            {t('settings.fallback404.useSubdomainLabel', {
+                              domain: builtinDomain,
+                            })}
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-slate-400">
+                            {t('settings.fallback404.useSubdomainHelp', {
+                              domain: builtinDomain,
+                            })}
+                          </p>
+                        </div>
+                      </label>
+
+                      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-xs text-slate-300">
+                            {t('settings.fallback404.titleLabel')}
+                          </label>
+                          <input
+                            value={fallback404Title}
+                            onChange={(e) => setFallback404Title(e.target.value)}
+                            maxLength={120}
+                            placeholder={t('settings.fallback404.titlePlaceholder')}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs text-slate-300">
+                            {t('settings.fallback404.messageLabel')}
+                          </label>
+                          <input
+                            value={fallback404Message}
+                            onChange={(e) => setFallback404Message(e.target.value)}
+                            maxLength={400}
+                            placeholder={t('settings.fallback404.messagePlaceholder')}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                          />
+                        </div>
                       </div>
-                      <div>
-                        <label className="mb-1 block text-xs text-slate-300">
-                          {t('settings.fallback404.messageLabel')}
-                        </label>
-                        <input
-                          value={fallback404Message}
-                          onChange={(e) => setFallback404Message(e.target.value)}
-                          maxLength={400}
-                          placeholder={t('settings.fallback404.messagePlaceholder')}
-                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
-                        />
-                      </div>
+                    </div>
+                  )}
+
+                  {fallback404Mode === 'redirect' && (
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3.5">
+                      <label className="mb-1 flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                        <span>{t('settings.fallback404.urlLabel')}</span>
+                        <span className="inline-flex items-center gap-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                          *.{effectiveBase}
+                          <ArrowRight className="h-2.5 w-2.5" />
+                          {trimmedUrl || 'https://...'}
+                        </span>
+                      </label>
+                      <input
+                        required
+                        value={fallback404Url}
+                        onChange={(e) => setFallback404Url(e.target.value)}
+                        placeholder={t('settings.fallback404.urlPlaceholderRedirect', {
+                          domain: `apps.${effectiveBase}`,
+                        })}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-lg"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        {t('settings.fallback404.urlHelpRedirect')}
+                      </p>
+                    </div>
+                  )}
+
+                  {fallback404Mode === 'html' && (
+                    <div className="rounded-lg border border-slate-800 bg-slate-950/50 p-3.5">
+                      <label className="mb-1 block text-xs text-slate-300">
+                        {t('settings.fallback404.htmlLabel')}
+                      </label>
+                      <textarea
+                        rows={7}
+                        value={fallback404Html}
+                        onChange={(e) => setFallback404Html(e.target.value)}
+                        placeholder={t('settings.fallback404.htmlPlaceholder')}
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        {t('settings.fallback404.htmlHelp')}
+                      </p>
                     </div>
                   )}
 

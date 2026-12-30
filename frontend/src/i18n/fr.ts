@@ -966,4 +966,28 @@ export const fr: Record<TranslationKey, string> = {
   'settings.fallback404.dnsHint':
     'Nécessite un enregistrement DNS wildcard (*.{base} → IP du VPS). Let’s Encrypt HTTP-01 sécurise 404.{base} ; les requêtes HTTPS sur des sous-domaines inconnus afficheront une alerte TLS car un certificat wildcard nécessite DNS-01.',
   'settings.fallback404.tooltip.openTarget': 'Ouvrir la cible de redirection 404 dans un nouvel onglet',
+  'settings.fallback404.prompt': 'Que afficher lorsque Nginx reçoit un hôte inconnu',
+  'settings.fallback404.mode404': 'Page 404',
+  'settings.fallback404.mode404Desc':
+    'Affiche directement une page HTTP 404 propre (ou redirige vers 404.<domaine> avec SSL automatique).',
+  'settings.fallback404.mode444': 'Aucune réponse (444)',
+  'settings.fallback404.mode444Desc':
+    'Ferme silencieusement la connexion sans renvoyer de réponse HTTP (défaut).',
+  'settings.fallback404.modeRedirect': 'Redirection',
+  'settings.fallback404.modeRedirectDesc':
+    'Redirige les hôtes inconnus (302) vers une URL personnalisée (ex. votre page Apps ou un autre site).',
+  'settings.fallback404.modeHtml': 'HTML personnalisé',
+  'settings.fallback404.modeHtmlDesc':
+    'Affiche directement votre propre page HTML personnalisée pour tout hôte inconnu.',
+  'settings.fallback404.useSubdomainLabel':
+    'Rediriger les hôtes inconnus vers {domain} (avec SSL Let’s Encrypt automatique)',
+  'settings.fallback404.useSubdomainHelp':
+    'Si décoché, Nginx renvoie directement une page HTTP 404 sur l’hôte demandé sans redirection.',
+  'settings.fallback404.urlPlaceholderRedirect': 'https://{domain}',
+  'settings.fallback404.urlHelpRedirect':
+    'Saisissez une URL de destination complète (commençant par http:// ou https://).',
+  'settings.fallback404.htmlLabel': 'Contenu HTML personnalisé',
+  'settings.fallback404.htmlPlaceholder': '<!DOCTYPE html><html><body><h1>Introuvable</h1></body></html>',
+  'settings.fallback404.htmlHelp':
+    'Servi directement par Nginx en text/html; charset=utf-8 (max 64 Ko). Laissez vide pour utiliser le modèle 404 intégré.',
 };

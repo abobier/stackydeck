@@ -946,6 +946,30 @@ export const en = {
   'settings.fallback404.dnsHint':
     'Requires a wildcard DNS record (*.{base} → VPS IP). Let’s Encrypt HTTP-01 secures 404.{base}; HTTPS requests to unknown subdomains show a TLS mismatch because wildcard certs require DNS-01.',
   'settings.fallback404.tooltip.openTarget': 'Open 404 fallback destination in a new tab',
+  'settings.fallback404.prompt': 'What to show when Nginx is hit with an unknown Host',
+  'settings.fallback404.mode404': '404 Page',
+  'settings.fallback404.mode404Desc':
+    'Serve a clean HTTP 404 page directly (or redirect to 404.<base_domain> with automatic SSL).',
+  'settings.fallback404.mode444': 'No Response (444)',
+  'settings.fallback404.mode444Desc':
+    'Silently close the connection without returning any HTTP response (default).',
+  'settings.fallback404.modeRedirect': 'Redirect',
+  'settings.fallback404.modeRedirectDesc':
+    'Redirect unknown hosts (302) to a custom URL such as your Apps launcher or another site.',
+  'settings.fallback404.modeHtml': 'Custom HTML',
+  'settings.fallback404.modeHtmlDesc':
+    'Serve your own custom HTML page directly for any unknown host.',
+  'settings.fallback404.useSubdomainLabel':
+    'Redirect unknown hosts to {domain} (with automatic Let’s Encrypt SSL)',
+  'settings.fallback404.useSubdomainHelp':
+    'When unchecked, Nginx returns HTTP 404 directly on the requested host without redirecting.',
+  'settings.fallback404.urlPlaceholderRedirect': 'https://{domain}',
+  'settings.fallback404.urlHelpRedirect':
+    'Enter a full destination URL (starting with http:// or https://).',
+  'settings.fallback404.htmlLabel': 'Custom HTML content',
+  'settings.fallback404.htmlPlaceholder': '<!DOCTYPE html><html><body><h1>Not found</h1></body></html>',
+  'settings.fallback404.htmlHelp':
+    'Served directly by Nginx as text/html; charset=utf-8 (max 64 KB). Leave empty to use the built-in 404 template.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

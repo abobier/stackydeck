@@ -286,11 +286,49 @@ pub fn write_homepage_proxy_host_id(state: &AppState, id: Option<i64>) -> Result
     }
 }
 
-pub fn effective_fallback_404_enabled(state: &AppState) -> bool {
-    matches!(
+pub fn effective_fallback_404_mode(state: &AppState) -> String {
+    if let Some(m) = read_setting(&state.db, "fallback_404_mode") {
+        let low = m.trim().to_lowercase();
+        if matches!(low.as_str(), "444" | "404" | "redirect" | "html") {
+            return low;
+        }
+    }
+    let legacy_enabled = matches!(
         read_setting(&state.db, "fallback_404_enabled").as_deref(),
         Some("true" | "1" | "yes")
-    )
+    );
+    if legacy_enabled {
+        if effective_fallback_404_url(state).is_some() {
+            "redirect".to_string()
+        } else {
+            "404".to_string()
+        }
+    } else {
+        "444".to_string()
+    }
+}
+
+pub fn effective_fallback_404_use_subdomain(state: &AppState) -> bool {
+    match read_setting(&state.db, "fallback_404_use_subdomain").as_deref() {
+        Some("true" | "1" | "yes") => true,
+        Some("false" | "0" | "no") => false,
+        _ => {
+            read_setting(&state.db, "fallback_404_mode").is_none()
+                && matches!(
+                    read_setting(&state.db, "fallback_404_enabled").as_deref(),
+                    Some("true" | "1" | "yes")
+                )
+                && effective_fallback_404_url(state).is_none()
+        }
+    }
+}
+
+pub fn effective_fallback_404_html(state: &AppState) -> String {
+    read_setting_raw(&state.db, "fallback_404_html").unwrap_or_default()
+}
+
+pub fn effective_fallback_404_enabled(state: &AppState) -> bool {
+    effective_fallback_404_mode(state) != "444"
 }
 
 pub fn effective_fallback_404_url(state: &AppState) -> Option<String> {
@@ -300,7 +338,7 @@ pub fn effective_fallback_404_url(state: &AppState) -> Option<String> {
 }
 
 pub fn effective_fallback_404_domain(state: &AppState) -> Option<String> {
-    if effective_fallback_404_url(state).is_some() {
+    if effective_fallback_404_mode(state) != "404" || !effective_fallback_404_use_subdomain(state) {
         return None;
     }
     effective_base_domain(state).map(|b| format!("404.{b}"))
@@ -567,6 +605,9 @@ pub struct SettingsResponse {
     pub homepage_ssl_active: bool,
     pub homepage_url: Option<String>,
     pub homepage_proxy_warning: Option<String>,
+    pub fallback_404_mode: String,
+    pub fallback_404_use_subdomain: bool,
+    pub fallback_404_html: String,
     pub fallback_404_enabled: bool,
     pub fallback_404_url: String,
     pub fallback_404_domain: Option<String>,
@@ -602,6 +643,9 @@ pub struct UpdateSettingsPayload {
     pub homepage_enabled: Option<bool>,
     pub homepage_domain: Option<String>,
     pub homepage_require_auth: Option<bool>,
+    pub fallback_404_mode: Option<String>,
+    pub fallback_404_use_subdomain: Option<bool>,
+    pub fallback_404_html: Option<String>,
     pub fallback_404_enabled: Option<bool>,
     pub fallback_404_url: Option<String>,
     pub fallback_404_title: Option<String>,
@@ -637,23 +681,24 @@ fn build_response(
     } else {
         None
     };
-    let fallback_404_enabled = effective_fallback_404_enabled(state);
+    let fallback_404_mode = effective_fallback_404_mode(state);
+    let fallback_404_use_subdomain = effective_fallback_404_use_subdomain(state);
+    let fallback_404_html = effective_fallback_404_html(state);
+    let fallback_404_enabled = fallback_404_mode != "444";
     let fallback_404_url_opt = effective_fallback_404_url(state);
     let fallback_404_domain = effective_fallback_404_domain(state);
     let fallback_404_ssl_active = crate::proxy::fallback_404_ssl_active(state);
-    let fallback_404_effective_target = if fallback_404_enabled {
-        fallback_404_url_opt.clone().or_else(|| {
-            fallback_404_domain.as_ref().map(|dom| {
-                let scheme = if fallback_404_ssl_active {
-                    "https"
-                } else {
-                    "http"
-                };
-                format!("{scheme}://{dom}")
-            })
-        })
-    } else {
-        None
+    let fallback_404_effective_target = match fallback_404_mode.as_str() {
+        "redirect" => fallback_404_url_opt.clone(),
+        "404" if fallback_404_use_subdomain => fallback_404_domain.as_ref().map(|dom| {
+            let scheme = if fallback_404_ssl_active {
+                "https"
+            } else {
+                "http"
+            };
+            format!("{scheme}://{dom}")
+        }),
+        _ => None,
     };
     SettingsResponse {
         server_name: read_setting(&state.db, "server_name").unwrap_or_default(),
@@ -674,6 +719,9 @@ fn build_response(
         homepage_ssl_active,
         homepage_url,
         homepage_proxy_warning,
+        fallback_404_mode,
+        fallback_404_use_subdomain,
+        fallback_404_html,
         fallback_404_enabled,
         fallback_404_url: fallback_404_url_opt.unwrap_or_default(),
         fallback_404_domain,
@@ -719,6 +767,22 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
             return Err(
                 "Invalid homepage domain or subdomain (e.g. apps.example.com or apps)."
                     .to_string(),
+            );
+        }
+    }
+    if let Some(mode) = p.fallback_404_mode.as_deref() {
+        let t = mode.trim().to_lowercase();
+        if !matches!(t.as_str(), "444" | "404" | "redirect" | "html") {
+            return Err(
+                "Invalid default site mode (expected '444', '404', 'redirect', or 'html')."
+                    .to_string(),
+            );
+        }
+    }
+    if let Some(html) = p.fallback_404_html.as_deref() {
+        if html.len() > 65_536 || html.contains('\0') {
+            return Err(
+                "Custom HTML must be at most 64 KB without null characters.".to_string(),
             );
         }
     }
@@ -864,10 +928,7 @@ pub async fn update_settings(
         }
     }
 
-    // Validate prospective 404 fallback configuration before mutating settings
-    let next_fallback_404_enabled = payload
-        .fallback_404_enabled
-        .unwrap_or_else(|| effective_fallback_404_enabled(&state));
+    // Validate prospective 404 / Default Site configuration before mutating settings
     let next_fallback_404_url = match payload.fallback_404_url.as_deref() {
         Some(raw) => {
             let t = raw.trim().to_string();
@@ -875,7 +936,34 @@ pub async fn update_settings(
         }
         None => effective_fallback_404_url(&state),
     };
-    if next_fallback_404_enabled {
+    let next_fallback_404_mode = match payload.fallback_404_mode.as_deref() {
+        Some(raw) => raw.trim().to_lowercase(),
+        None => match payload.fallback_404_enabled {
+            Some(false) => "444".to_string(),
+            Some(true) => {
+                if next_fallback_404_url.is_some() {
+                    "redirect".to_string()
+                } else {
+                    "404".to_string()
+                }
+            }
+            None => effective_fallback_404_mode(&state),
+        },
+    };
+    let next_fallback_404_use_subdomain = payload
+        .fallback_404_use_subdomain
+        .unwrap_or_else(|| effective_fallback_404_use_subdomain(&state));
+
+    if next_fallback_404_mode == "redirect" && next_fallback_404_url.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "Enter a destination URL for unknown host redirection."
+            })),
+        )
+            .into_response();
+    }
+    if next_fallback_404_mode == "404" && next_fallback_404_use_subdomain {
         let Some(ref base) = next_base_domain else {
             return (
                 StatusCode::BAD_REQUEST,
@@ -885,46 +973,42 @@ pub async fn update_settings(
             )
                 .into_response();
         };
-        if next_fallback_404_url.is_none() {
-            let dom_404 = format!("404.{base}");
-            if crate::proxy::effective_admin_domain(&state)
+        let dom_404 = format!("404.{base}");
+        if crate::proxy::effective_admin_domain(&state)
+            .as_deref()
+            .map(|a| a.eq_ignore_ascii_case(&dom_404))
+            .unwrap_or(false)
+        {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Built-in 404 domain '{dom_404}' conflicts with the StackyDeck admin domain.")
+                })),
+            )
+                .into_response();
+        }
+        if next_homepage_enabled
+            && next_homepage_domain
                 .as_deref()
-                .map(|a| a.eq_ignore_ascii_case(&dom_404))
+                .map(|h| h.eq_ignore_ascii_case(&dom_404))
                 .unwrap_or(false)
-            {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({
-                        "error": format!("Built-in 404 domain '{dom_404}' conflicts with the StackyDeck admin domain.")
-                    })),
-                )
-                    .into_response();
-            }
-            if next_homepage_enabled
-                && next_homepage_domain
-                    .as_deref()
-                    .map(|h| h.eq_ignore_ascii_case(&dom_404))
-                    .unwrap_or(false)
-            {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({
-                        "error": format!("Built-in 404 domain '{dom_404}' conflicts with the standalone homepage domain.")
-                    })),
-                )
-                    .into_response();
-            }
-            if crate::proxy::find_conflicting_domain(&state, &[dom_404.clone()], None, None)
-                .is_some()
-            {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({
-                        "error": format!("Built-in 404 domain '{dom_404}' is already used by another proxy or redirect host.")
-                    })),
-                )
-                    .into_response();
-            }
+        {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Built-in 404 domain '{dom_404}' conflicts with the standalone homepage domain.")
+                })),
+            )
+                .into_response();
+        }
+        if crate::proxy::find_conflicting_domain(&state, &[dom_404.clone()], None, None).is_some() {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Built-in 404 domain '{dom_404}' is already used by another proxy or redirect host.")
+                })),
+            )
+                .into_response();
         }
     }
 
@@ -1041,9 +1125,41 @@ pub async fn update_settings(
         }
     }
 
-    if let Some(enabled) = payload.fallback_404_enabled {
-        let val = if enabled { "true" } else { "false" };
-        if let Err(e) = write_setting(&state.db, "fallback_404_enabled", val) {
+    if payload.fallback_404_mode.is_some() || payload.fallback_404_enabled.is_some() {
+        if let Err(e) = write_setting(&state.db, "fallback_404_mode", &next_fallback_404_mode) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+        let legacy_val = if next_fallback_404_mode != "444" {
+            "true"
+        } else {
+            "false"
+        };
+        if let Err(e) = write_setting(&state.db, "fallback_404_enabled", legacy_val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(use_sub) = payload.fallback_404_use_subdomain {
+        let val = if use_sub { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "fallback_404_use_subdomain", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(html) = payload.fallback_404_html.as_deref() {
+        if let Err(e) = write_setting_raw(&state.db, "fallback_404_html", html) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e })),
@@ -1211,8 +1327,15 @@ pub async fn update_settings(
         None
     };
 
-    let fallback_404_warning = if payload.fallback_404_enabled.is_some()
+    let fallback_404_warning = if payload.fallback_404_mode.is_some()
+        || payload.fallback_404_enabled.is_some()
+        || payload.fallback_404_use_subdomain.is_some()
         || payload.fallback_404_url.is_some()
+        || payload.fallback_404_title.is_some()
+        || payload.fallback_404_message.is_some()
+        || payload.fallback_404_html.is_some()
+        || payload.homepage_enabled.is_some()
+        || payload.homepage_domain.is_some()
         || payload.base_domain.is_some()
         || payload.ssl_email.is_some()
     {
@@ -1289,6 +1412,9 @@ mod tests {
             homepage_enabled: Some(true),
             homepage_domain: Some("apps.example.be".to_string()),
             homepage_require_auth: Some(false),
+            fallback_404_mode: Some("redirect".to_string()),
+            fallback_404_use_subdomain: Some(false),
+            fallback_404_html: Some("<h1>Custom</h1>".to_string()),
             fallback_404_enabled: Some(true),
             fallback_404_url: Some("https://example.org/404".to_string()),
             fallback_404_title: Some("Not found".to_string()),
@@ -1312,6 +1438,9 @@ mod tests {
             homepage_enabled: Some(false),
             homepage_domain: Some("".to_string()),
             homepage_require_auth: Some(true),
+            fallback_404_mode: Some("444".to_string()),
+            fallback_404_use_subdomain: Some(false),
+            fallback_404_html: Some("".to_string()),
             fallback_404_enabled: Some(false),
             fallback_404_url: Some("".to_string()),
             fallback_404_title: Some("".to_string()),
@@ -1323,6 +1452,19 @@ mod tests {
             global_env: Some("".to_string()),
         })
         .is_ok());
+
+        for valid_mode in ["444", "404", "redirect", "html"] {
+            assert!(validate_settings_payload(&UpdateSettingsPayload {
+                fallback_404_mode: Some(valid_mode.to_string()),
+                ..Default::default()
+            })
+            .is_ok());
+        }
+        assert!(validate_settings_payload(&UpdateSettingsPayload {
+            fallback_404_mode: Some("bogus".to_string()),
+            ..Default::default()
+        })
+        .is_err());
 
         assert!(validate_settings_payload(&UpdateSettingsPayload {
             fallback_404_url: Some("https://example.org/404".to_string()),

@@ -1671,50 +1671,78 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     let (app, _state, dirs) = test_app("fallback_404");
     let sa_cookie = setup_superadmin(&app).await;
     let conf_file = dirs.nginx_conf_dir.join("fallback-404.conf");
+    let html_file = dirs.nginx_conf_dir.join("default-site.html");
 
-    // 1. Invalid custom redirect URL fails with 400 Bad Request
-    let (st, _, _) = send_req(
-        &app,
-        Method::PUT,
-        "/api/settings",
-        Some(&sa_cookie),
-        Some(json!({
-            "fallback_404_enabled": true,
-            "fallback_404_url": "ftp://bad.example.be"
-        })),
-    )
-    .await;
-    assert_eq!(st, StatusCode::BAD_REQUEST);
+    // 1. Invalid mode, invalid URL, and redirect with empty URL fail with 400 Bad Request
+    for bad_payload in [
+        json!({ "fallback_404_mode": "invalid" }),
+        json!({ "fallback_404_mode": "redirect", "fallback_404_url": "" }),
+        json!({ "fallback_404_mode": "redirect", "fallback_404_url": "ftp://bad.example.be" }),
+    ] {
+        let (st, _, _) = send_req(
+            &app,
+            Method::PUT,
+            "/api/settings",
+            Some(&sa_cookie),
+            Some(bad_payload),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
 
-    // 2. Enable built-in 404 page with custom title/message and standalone homepage
-    let (st, _, body) = send_req(
+    // 2. Mode "404" direct (NPM default): serves default-site.html directly with HTTP 404
+    let (st, _, body_direct) = send_req(
         &app,
         Method::PUT,
         "/api/settings",
         Some(&sa_cookie),
         Some(json!({
             "base_domain": "abobier.be",
-            "fallback_404_enabled": true,
-            "fallback_404_url": "",
-            "fallback_404_title": "Oups, introuvable",
+            "fallback_404_mode": "404",
+            "fallback_404_use_subdomain": false,
+            "fallback_404_title": "Oups <introuvable>",
             "fallback_404_message": "Ce sous-domaine n'existe pas.",
             "homepage_enabled": true
         })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(body["fallback_404_enabled"], true);
-    assert_eq!(body["fallback_404_domain"], "404.abobier.be");
-    assert_eq!(body["fallback_404_effective_target"], "http://404.abobier.be");
+    assert_eq!(body_direct["fallback_404_mode"], "404");
+    assert_eq!(body_direct["fallback_404_use_subdomain"], false);
+    assert_eq!(body_direct["fallback_404_enabled"], true);
+    let conf_direct = fs::read_to_string(&conf_file).expect("direct 404 conf written");
+    assert!(conf_direct.contains("server_name ~^.+$;"));
+    assert!(conf_direct.contains("error_page 404 /_stackydeck_default.html;"));
+    assert!(conf_direct.contains("return 404;"));
+    assert!(!conf_direct.contains("default_server"));
+    let html_direct = fs::read_to_string(&html_file).expect("default-site.html written");
+    assert!(html_direct.contains("Oups &lt;introuvable&gt;"));
+    assert!(html_direct.contains("Ce sous-domaine n&#39;existe pas."));
+    assert!(html_direct.contains(r#"href="http://apps.abobier.be""#));
 
-    // 3. Verify generated Nginx fallback-404.conf
-    let conf_txt = fs::read_to_string(&conf_file).expect("fallback-404.conf written");
-    assert!(conf_txt.contains("server_name *.abobier.be;"));
-    assert!(conf_txt.contains("return 302 http://404.abobier.be;"));
-    assert!(conf_txt.contains("server_name 404.abobier.be;"));
-    assert!(!conf_txt.contains("default_server"));
+    // 3. Mode "404" subdomain: redirects unknown hosts to 404.abobier.be & isolates API
+    let (st, _, body_sub) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({
+            "fallback_404_mode": "404",
+            "fallback_404_use_subdomain": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body_sub["fallback_404_domain"], "404.abobier.be");
+    assert_eq!(body_sub["fallback_404_effective_target"], "http://404.abobier.be");
+    assert!(!html_file.exists());
+    let conf_sub = fs::read_to_string(&conf_file).expect("subdomain 404 conf written");
+    assert!(conf_sub.contains("server_name ~^.+$;"));
+    assert!(conf_sub.contains("return 302 http://404.abobier.be;"));
+    assert!(conf_sub.contains("server_name 404.abobier.be;"));
+    assert!(!conf_sub.contains("default_server"));
 
-    // 4. GET /api/auth/status on 404.abobier.be returns isolated not_found_mode even with admin cookie
+    // GET /api/auth/status on 404.abobier.be returns isolated not_found_mode even with admin cookie
     let status_req = Request::builder()
         .method(Method::GET)
         .uri("/api/auth/status")
@@ -1728,14 +1756,10 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
     assert_eq!(status_json["not_found_mode"], true);
     assert_eq!(status_json["authenticated"], false);
-    assert_eq!(status_json["not_found_title"], "Oups, introuvable");
-    assert_eq!(
-        status_json["not_found_message"],
-        "Ce sous-domaine n'existe pas."
-    );
+    assert_eq!(status_json["not_found_title"], "Oups <introuvable>");
     assert_eq!(status_json["not_found_apps_url"], "http://apps.abobier.be");
 
-    // 5. All other /api/* endpoints are blocked with 403 on 404.abobier.be
+    // All other /api/* endpoints are blocked with 403 on 404.abobier.be
     for path in ["/api/settings", "/api/apps"] {
         let req = Request::builder()
             .method(Method::GET)
@@ -1752,33 +1776,58 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
         );
     }
 
-    // 6. Switch to custom redirect URL -> drops built-in 404 server block
-    let (st, _, body_custom) = send_req(
+    // 4. Mode "redirect": redirects unknown hosts to custom URL
+    let (st, _, body_redir) = send_req(
         &app,
         Method::PUT,
         "/api/settings",
         Some(&sa_cookie),
-        Some(json!({ "fallback_404_url": "https://example.org/custom-404" })),
+        Some(json!({
+            "fallback_404_mode": "redirect",
+            "fallback_404_url": "https://example.org/custom-404"
+        })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(
-        body_custom["fallback_404_effective_target"],
+        body_redir["fallback_404_effective_target"],
         "https://example.org/custom-404"
     );
     let conf_custom = fs::read_to_string(&conf_file).expect("updated fallback-404.conf");
     assert!(conf_custom.contains("return 302 https://example.org/custom-404;"));
     assert!(!conf_custom.contains("server_name 404.abobier.be;"));
+    assert!(!html_file.exists());
 
-    // 7. Disable removes fallback-404.conf
-    let (st, _, _) = send_req(
+    // 5. Mode "html": serves custom HTML directly
+    let (st, _, body_html) = send_req(
         &app,
         Method::PUT,
         "/api/settings",
         Some(&sa_cookie),
-        Some(json!({ "fallback_404_enabled": false })),
+        Some(json!({
+            "fallback_404_mode": "html",
+            "fallback_404_html": "<h1>Maintenance</h1>"
+        })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
+    assert_eq!(body_html["fallback_404_mode"], "html");
+    let conf_html = fs::read_to_string(&conf_file).expect("html conf written");
+    assert!(conf_html.contains("rewrite ^ /_stackydeck_default.html last;"));
+    let html_custom = fs::read_to_string(&html_file).expect("custom html written");
+    assert!(html_custom.contains("<h1>Maintenance</h1>"));
+
+    // 6. Mode "444": removes both fallback-404.conf and default-site.html
+    let (st, _, body_444) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "fallback_404_mode": "444" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body_444["fallback_404_enabled"], false);
     assert!(!conf_file.exists());
+    assert!(!html_file.exists());
 }

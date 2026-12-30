@@ -950,4 +950,28 @@ export const de: Record<TranslationKey, string> = {
   'settings.fallback404.dnsHint':
     'Erfordert einen Wildcard-DNS-Eintrag (*.{base} → VPS-IP). Let’s Encrypt HTTP-01 sichert 404.{base} ab; HTTPS-Anfragen an unbekannte Subdomains zeigen eine TLS-Warnung, da Wildcard-Zertifikate DNS-01 erfordern.',
   'settings.fallback404.tooltip.openTarget': '404-Weiterleitungsziel in einem neuen Tab öffnen',
+  'settings.fallback404.prompt': 'Was angezeigt wird, wenn Nginx einen unbekannten Host erhält',
+  'settings.fallback404.mode404': '404-Seite',
+  'settings.fallback404.mode444Desc':
+    'Schließt die Verbindung stillschweigend ohne HTTP-Antwort (Standard).',
+  'settings.fallback404.mode404Desc':
+    'Zeigt direkt eine saubere HTTP-404-Seite an (oder leitet zu 404.<domain> mit automatischem SSL weiter).',
+  'settings.fallback404.mode444': 'Keine Antwort (444)',
+  'settings.fallback404.modeRedirect': 'Weiterleitung',
+  'settings.fallback404.modeRedirectDesc':
+    'Leitet unbekannte Hosts (302) auf eine benutzerdefinierte URL weiter (z. B. Apps-Seite oder andere Website).',
+  'settings.fallback404.modeHtml': 'Benutzerdefiniertes HTML',
+  'settings.fallback404.modeHtmlDesc':
+    'Liefert direkt deine eigene benutzerdefinierte HTML-Seite für jeden unbekannten Host aus.',
+  'settings.fallback404.useSubdomainLabel':
+    'Unbekannte Hosts zu {domain} weiterleiten (mit automatischem Let’s Encrypt SSL)',
+  'settings.fallback404.useSubdomainHelp':
+    'Wenn deaktiviert, liefert Nginx HTTP 404 direkt auf dem angefragten Host ohne Weiterleitung aus.',
+  'settings.fallback404.urlPlaceholderRedirect': 'https://{domain}',
+  'settings.fallback404.urlHelpRedirect':
+    'Gib eine vollständige Ziel-URL ein (beginnend mit http:// oder https://).',
+  'settings.fallback404.htmlLabel': 'Benutzerdefinierter HTML-Inhalt',
+  'settings.fallback404.htmlPlaceholder': '<!DOCTYPE html><html><body><h1>Nicht gefunden</h1></body></html>',
+  'settings.fallback404.htmlHelp':
+    'Wird direkt von Nginx als text/html; charset=utf-8 ausgeliefert (max. 64 KB). Leer lassen für die integrierte 404-Vorlage.',
 };

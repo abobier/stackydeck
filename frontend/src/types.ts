@@ -187,6 +187,7 @@ export interface UpdateInfo {
 }
 
 export type StorageMode = 'unified' | 'separate';
+export type Fallback404Mode = '444' | '404' | 'redirect' | 'html';
 
 export interface DetectedEnvDefaults {
   tz: string;
@@ -219,6 +220,9 @@ export interface AppSettings {
   homepage_ssl_active?: boolean;
   homepage_url?: string | null;
   homepage_proxy_warning?: string | null;
+  fallback_404_mode?: Fallback404Mode;
+  fallback_404_use_subdomain?: boolean;
+  fallback_404_html?: string;
   fallback_404_enabled?: boolean;
   fallback_404_url?: string;
   fallback_404_domain?: string | null;

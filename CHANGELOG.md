@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.8.9]
+- **NPM-style Default Site for unknown hosts (`backend/src/{settings.rs, proxy.rs, integration_tests.rs}`, `frontend/src/{types.ts, pages/Settings.tsx}`)**:
+  - Replaces the single toggle with 4 selectable radio-card modes matching Nginx Proxy Manager: **404 Page** (direct HTTP 404 via generated `/etc/nginx/conf.d/default-site.html` with XSS escaping, or optional redirect to `404.<base_domain>` with automatic Let's Encrypt SSL), **No Response (444)** (default), **Redirect** (302 to a custom URL), and **Custom HTML** (served directly by Nginx).
+  - Switches `fallback-404.conf` to `server_name ~^.+$;` (no `default_server` directive) so exact proxy, redirect, Deck, Apps, and `404.<base>` hosts always take priority while unknown hosts are handled cleanly without modifying read-only `nginx/nginx.conf`.
+  - Preserves backward compatibility with legacy `fallback_404_enabled` settings, validates modes & HTML size/null-bytes, updates unit & integration tests, and translates all 5 locales (`en`, `fr`, `es`, `it`, `de`, `818 / 818` keys).
+
 ## [v0.8.8]
 - **Upgrade GitHub Actions workflow to Node.js 24 native actions (`.github/workflows/docker.yml`)**:
   - Upgrades `actions/checkout` (`@v4` → `@v7`), `docker/setup-buildx-action` (`@v3` → `@v4`), `docker/login-action` (`@v3` → `@v4`), `docker/metadata-action` (`@v5` → `@v6`), and `docker/build-push-action` (`@v6` → `@v7`) to eliminate Node.js 20 runner deprecation warnings.
