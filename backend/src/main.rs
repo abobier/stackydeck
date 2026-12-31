@@ -163,6 +163,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         )
         .route("/api/proxy/reload", post(proxy::reload_nginx))
         .route("/api/proxy/renew", post(proxy::renew_all_ssl))
+        .route("/api/proxy/fail2ban-info", get(proxy::fail2ban_info))
         .route(
             "/api/proxy/pending-migrations",
             get(proxy::pending_migrations),

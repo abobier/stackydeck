@@ -681,6 +681,26 @@ export const en = {
   'proxy.redirects.modal.customNginxLabel': 'Custom Nginx directives (optional)',
   'proxy.tooltip.toggleUnproxied': 'Show or hide containers without a proxy host',
   'proxy.tooltip.configureAssistant': 'Open automatic Nginx proxy & SSL setup wizard',
+  'proxy.modal.fail2banLabel': 'Log requests for Fail2ban (HTTP 401/403)',
+  'proxy.modal.fail2banHelp':
+    'Logs real client IPs to /var/log/stackydeck-nginx/fail2ban-access.log so host Fail2ban can ban brute-force attackers in DOCKER-USER.',
+  'proxy.assistant.fail2ban': 'Enable Fail2ban access logging (HTTP 401/403)',
+  'proxy.fail2ban.btn': 'Fail2ban',
+  'proxy.fail2ban.tooltipBtn': 'View Fail2ban integration status and setup instructions',
+  'proxy.fail2ban.badgeTooltip': 'Requests logged to /var/log/stackydeck-nginx/fail2ban-access.log for Fail2ban',
+  'proxy.fail2ban.modalTitle': 'Fail2ban Integration for Containers',
+  'proxy.fail2ban.intro':
+    'Enable Fail2ban logging on any proxy host to record HTTP and WebDAV authentication failures (401/403) with the real client IP in a host-mounted log file.',
+  'proxy.fail2ban.statusMounted': 'Host log volume is mounted and ready',
+  'proxy.fail2ban.statusNotMounted': 'Host log volume not mounted yet',
+  'proxy.fail2ban.enabledCount': '{count} host(s) enabled',
+  'proxy.fail2ban.mountReminder':
+    'Run ./install.sh --update on the VPS to mount /var/log/stackydeck-nginx on stackydeck-nginx.',
+  'proxy.fail2ban.quickSetupTitle': 'Automatic setup command (recommended)',
+  'proxy.fail2ban.filterTitle': 'Manual filter — /etc/fail2ban/filter.d/stackydeck-proxy.conf',
+  'proxy.fail2ban.jailTitle': 'Manual jail — /etc/fail2ban/jail.d/stackydeck-proxy.local',
+  'proxy.fail2ban.dockerUserNote':
+    'Because Docker publishes ports 80/443 via FORWARD, bans must target the DOCKER-USER chain. Once active, banned IPs appear in Dashboard → Security.',
 
   // Apps tooltips
   'apps.tooltip.addApp': 'Add a custom application tile',

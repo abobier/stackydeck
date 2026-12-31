@@ -66,6 +66,7 @@ services:
       - nginx_conf:/etc/nginx/conf.d:ro
       - certbot_www:/var/www/certbot:ro
       - certbot_conf:/etc/letsencrypt:ro
+      - /var/log/stackydeck-nginx:/var/log/nginx
     command: >
       /bin/sh -c 'while :; do sleep 6h & wait $${!}; nginx -s reload; done & nginx -g "daemon off;"'
     networks:

@@ -734,16 +734,19 @@ async fn proxy_hosts_crud_nginx_files_and_protected_host_guard() {
     )
     .await;
     assert_eq!(st, StatusCode::CREATED);
+    assert_eq!(created["fail2ban_enabled"], false);
     let host_id = created["id"].as_i64().expect("host id");
     let conf_file = dirs.nginx_conf_dir.join(format!("stackydeck-host-{host_id}.conf"));
     assert!(conf_file.is_file(), "expected nginx conf file to be created");
+    let initial_conf = fs::read_to_string(&conf_file).unwrap();
+    assert!(!initial_conf.contains("fail2ban-access.log"));
 
     // List hosts
     let (st, _, hosts) = send_req(&app, Method::GET, "/api/proxy/hosts", Some(&cookie), None).await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(hosts.as_array().unwrap().len(), 1);
 
-    // Update host
+    // Update host (including enabling Fail2ban access logging)
     let (st, _, updated) = send_req(
         &app,
         Method::PUT,
@@ -752,15 +755,28 @@ async fn proxy_hosts_crud_nginx_files_and_protected_host_guard() {
         Some(json!({
             "domains": ["app2.example.be"],
             "forward_host": "my-app",
-            "forward_port": 9090
+            "forward_port": 9090,
+            "fail2ban_enabled": true
         })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
     assert_eq!(updated["forward_port"], 9090);
+    assert_eq!(updated["fail2ban_enabled"], true);
     let conf_content = fs::read_to_string(&conf_file).unwrap();
     assert!(conf_content.contains("app2.example.be"));
     assert!(conf_content.contains("my-app:9090"));
+    assert!(conf_content.contains("access_log /var/log/nginx/fail2ban-access.log;"));
+
+    // Fail2ban info endpoint reports enabled host count & log path
+    let (st, _, f2b_info) =
+        send_req(&app, Method::GET, "/api/proxy/fail2ban-info", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(f2b_info["enabled_hosts_count"], 1);
+    assert_eq!(
+        f2b_info["log_file_path"],
+        "/var/log/stackydeck-nginx/fail2ban-access.log"
+    );
 
     // Delete host removes row and nginx file
     let (st, _, _) = send_req(

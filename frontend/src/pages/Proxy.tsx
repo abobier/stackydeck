@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   CornerUpRight,
   Globe,
   Lock,
@@ -26,7 +28,13 @@ import ExecutionOutputModal, {
 } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
-import type { BaseDomainMigrationInfo, ContainerInfo, ProxyHost, RedirectHost } from '../types';
+import type {
+  BaseDomainMigrationInfo,
+  ContainerInfo,
+  ProxyFail2banInfo,
+  ProxyHost,
+  RedirectHost,
+} from '../types';
 
 interface RedirectForm {
   domains: string;
@@ -57,6 +65,7 @@ interface HostForm {
   forward_port: number;
   force_ssl: boolean;
   websockets: boolean;
+  fail2ban_enabled: boolean;
   client_max_body_size: string;
   custom_nginx: string;
   enabled: boolean;
@@ -69,10 +78,32 @@ const EMPTY_FORM: HostForm = {
   forward_port: 80,
   force_ssl: true,
   websockets: false,
+  fail2ban_enabled: false,
   client_max_body_size: '50m',
   custom_nginx: '',
   enabled: true,
 };
+
+const FAIL2BAN_FILTER_SNIPPET = `[Definition]
+# Match HTTP & WebDAV auth failures (401, 403) logged by stackydeck-nginx
+failregex = ^<HOST> - [^[]*\\[[^\\]]+\\] "(?:GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|PROPFIND|PROPPATCH|MKCOL|COPY|MOVE|LOCK|UNLOCK) [^"]*" (?:401|403) \\d+
+ignoreregex =`;
+
+const FAIL2BAN_JAIL_SNIPPET = `[stackydeck-proxy]
+enabled   = true
+port      = http,https
+filter    = stackydeck-proxy
+logpath   = /var/log/stackydeck-nginx/fail2ban-access.log
+backend   = auto
+maxretry  = 10
+findtime  = 10m
+bantime   = 1h
+banaction = iptables-multiport
+chain     = DOCKER-USER
+ignoreip  = 127.0.0.1/8 ::1 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16`;
+
+const FAIL2BAN_SETUP_CMD =
+  'cd /opt/stackydeck && ./install.sh --update && ./install.sh --setup-fail2ban';
 
 function sanitizeSlug(value: string): string {
   return value
@@ -214,24 +245,40 @@ export default function Proxy({
   const [assistantPort, setAssistantPort] = useState('80');
   const [assistantAttachNet, setAssistantAttachNet] = useState(false);
   const [assistantWebsockets, setAssistantWebsockets] = useState(false);
+  const [assistantFail2ban, setAssistantFail2ban] = useState(false);
   const [assistantIssueSsl, setAssistantIssueSsl] = useState(false);
   const [assistantSslEmail, setAssistantSslEmail] = useState('');
   const [assistantForceSsl, setAssistantForceSsl] = useState(true);
   const [assistantError, setAssistantError] = useState<string | null>(null);
+  const [fail2banInfo, setFail2banInfo] = useState<ProxyFail2banInfo | null>(null);
+  const [showFail2banModal, setShowFail2banModal] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const copySnippet = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 2000);
+    } catch {
+      // ignore clipboard error
+    }
+  };
 
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [h, r, c, pm] = await Promise.all([
+      const [h, r, c, pm, f2b] = await Promise.all([
         apiRequest<ProxyHost[]>('/api/proxy/hosts'),
         apiRequest<RedirectHost[]>('/api/proxy/redirects').catch(() => []),
         apiRequest<ContainerInfo[]>('/api/containers?stats=false').catch(() => []),
         apiRequest<BaseDomainMigrationInfo[]>('/api/proxy/pending-migrations').catch(() => []),
+        apiRequest<ProxyFail2banInfo>('/api/proxy/fail2ban-info').catch(() => null),
       ]);
       setHosts(h);
       setRedirects(r);
       setContainers(c);
       setPendingMigrations(pm);
+      setFail2banInfo(f2b);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
     } finally {
@@ -258,6 +305,7 @@ export default function Proxy({
       forward_port: h.forward_port,
       force_ssl: h.force_ssl,
       websockets: h.websockets,
+      fail2ban_enabled: Boolean(h.fail2ban_enabled),
       client_max_body_size: h.client_max_body_size,
       custom_nginx: h.custom_nginx,
       enabled: h.enabled,
@@ -279,6 +327,7 @@ export default function Proxy({
       forward_port: Number(form.forward_port),
       force_ssl: form.force_ssl,
       websockets: form.websockets,
+      fail2ban_enabled: form.fail2ban_enabled,
       client_max_body_size: form.client_max_body_size.trim() || '50m',
       custom_nginx: form.custom_nginx,
       enabled: form.enabled,
@@ -504,6 +553,7 @@ export default function Proxy({
     setAssistantPort(String(recommended));
     setAssistantAttachNet(!c.networks.includes('stackydeck-net'));
     setAssistantWebsockets(false);
+    setAssistantFail2ban(false);
     setAssistantSslEmail(defaultEmail || '');
     setAssistantIssueSsl(Boolean(defaultEmail));
     setAssistantForceSsl(true);
@@ -528,6 +578,7 @@ export default function Proxy({
           forward_port: port,
           force_ssl: false,
           websockets: assistantWebsockets,
+          fail2ban_enabled: assistantFail2ban,
           client_max_body_size: '50m',
           custom_nginx: '',
           enabled: true,
@@ -684,6 +735,15 @@ export default function Proxy({
                     WS
                   </span>
                 )}
+                {h.fail2ban_enabled && (
+                  <span
+                    title={t('proxy.fail2ban.badgeTooltip')}
+                    className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-300 ring-1 ring-violet-500/30"
+                  >
+                    <Shield className="h-2.5 w-2.5" />
+                    Fail2ban
+                  </span>
+                )}
               </div>
 
               <div className="flex gap-1.5">
@@ -793,6 +853,15 @@ export default function Proxy({
                         WS
                       </span>
                     )}
+                    {h.fail2ban_enabled && (
+                      <span
+                        title={t('proxy.fail2ban.badgeTooltip')}
+                        className="inline-flex items-center gap-1 rounded-full bg-violet-500/15 px-2 py-0.5 text-[11px] font-medium text-violet-300 ring-1 ring-violet-500/30"
+                      >
+                        <Shield className="h-3 w-3" />
+                        Fail2ban
+                      </span>
+                    )}
                   </div>
                 </td>
                 <td className="px-4 py-3">
@@ -868,6 +937,26 @@ export default function Proxy({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            title={t('proxy.fail2ban.tooltipBtn')}
+            onClick={() => setShowFail2banModal(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-xs font-medium text-violet-300 hover:bg-violet-500/20"
+          >
+            <Shield className="h-3.5 w-3.5" />
+            {t('proxy.fail2ban.btn')}
+            {(fail2banInfo?.enabled_hosts_count ?? 0) > 0 && (
+              <span className="rounded-full bg-violet-500/25 px-1.5 py-0.5 font-mono text-[10px] text-violet-200">
+                {fail2banInfo?.enabled_hosts_count}
+              </span>
+            )}
+            {(fail2banInfo?.enabled_hosts_count ?? 0) > 0 && !fail2banInfo?.log_dir_mounted && (
+              <span
+                className="h-2 w-2 rounded-full bg-amber-400"
+                aria-hidden="true"
+              />
+            )}
+          </button>
           <button
             type="button"
             disabled={busy}
@@ -1498,6 +1587,21 @@ export default function Proxy({
                 </div>
               </div>
 
+              <div className="rounded-lg border border-violet-500/25 bg-violet-500/5 p-3 text-xs">
+                <label className="flex items-center gap-2 font-medium text-violet-200">
+                  <input
+                    type="checkbox"
+                    checked={form.fail2ban_enabled}
+                    onChange={(e) => setForm({ ...form, fail2ban_enabled: e.target.checked })}
+                  />
+                  <Shield className="h-3.5 w-3.5 text-violet-400" />
+                  <span>{t('proxy.modal.fail2banLabel')}</span>
+                </label>
+                <p className="mt-1 pl-6 text-[11px] text-slate-400">
+                  {t('proxy.modal.fail2banHelp')}
+                </p>
+              </div>
+
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
                   {t('proxy.modal.customNginx')}
@@ -1903,6 +2007,16 @@ export default function Proxy({
                   <span>{t('proxy.assistant.websockets')}</span>
                 </label>
 
+                <label className="flex items-center gap-2 text-violet-200">
+                  <input
+                    type="checkbox"
+                    checked={assistantFail2ban}
+                    onChange={(e) => setAssistantFail2ban(e.target.checked)}
+                  />
+                  <Shield className="h-3.5 w-3.5 text-violet-400" />
+                  <span>{t('proxy.assistant.fail2ban')}</span>
+                </label>
+
                 <label className="flex items-center gap-2 text-emerald-200">
                   <input
                     type="checkbox"
@@ -1993,6 +2107,167 @@ export default function Proxy({
             }
           }}
         />
+      )}
+
+      {showFail2banModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4">
+          <div className="flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-800 px-4 py-3.5 sm:px-5">
+              <div className="flex items-center gap-2">
+                <Shield className="h-5 w-5 text-violet-400" />
+                <h3 className="text-base font-semibold text-white">
+                  {t('proxy.fail2ban.modalTitle')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                onClick={() => setShowFail2banModal(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 text-xs sm:p-5">
+              <p className="text-slate-300">{t('proxy.fail2ban.intro')}</p>
+
+              {/* Live status summary */}
+              <div
+                className={`rounded-lg border p-3 ${
+                  fail2banInfo?.log_dir_mounted
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/40 bg-amber-500/10 text-amber-100'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold">
+                    {fail2banInfo?.log_dir_mounted
+                      ? t('proxy.fail2ban.statusMounted')
+                      : t('proxy.fail2ban.statusNotMounted')}
+                  </div>
+                  <span className="rounded-full bg-slate-950/60 px-2 py-0.5 font-mono text-[11px]">
+                    {t('proxy.fail2ban.enabledCount', {
+                      count: fail2banInfo?.enabled_hosts_count ?? hosts.filter((h) => h.enabled && h.fail2ban_enabled).length,
+                    })}
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono text-[11px] opacity-90">
+                  {fail2banInfo?.log_file_path || '/var/log/stackydeck-nginx/fail2ban-access.log'}
+                </div>
+                {!fail2banInfo?.log_dir_mounted && (
+                  <p className="mt-1.5 text-[11px] text-amber-200/90">
+                    {t('proxy.fail2ban.mountReminder')}
+                  </p>
+                )}
+              </div>
+
+              {/* Quick setup command */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">
+                    {t('proxy.fail2ban.quickSetupTitle')}
+                  </span>
+                  <button
+                    type="button"
+                    title={t('tooltip.copyCmd')}
+                    onClick={() => copySnippet('cmd', FAIL2BAN_SETUP_CMD)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                  >
+                    {copiedKey === 'cmd' ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        {t('shell.update.copied')}
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        {t('shell.update.copyCmd')}
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-sky-300">
+                  {FAIL2BAN_SETUP_CMD}
+                </pre>
+              </div>
+
+              {/* Manual filter snippet */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">
+                    {t('proxy.fail2ban.filterTitle')}
+                  </span>
+                  <button
+                    type="button"
+                    title={t('tooltip.copyCmd')}
+                    onClick={() => copySnippet('filter', FAIL2BAN_FILTER_SNIPPET)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                  >
+                    {copiedKey === 'filter' ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        {t('shell.update.copied')}
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        {t('shell.update.copyCmd')}
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-200">
+                  {FAIL2BAN_FILTER_SNIPPET}
+                </pre>
+              </div>
+
+              {/* Manual jail snippet */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-200">
+                    {t('proxy.fail2ban.jailTitle')}
+                  </span>
+                  <button
+                    type="button"
+                    title={t('tooltip.copyCmd')}
+                    onClick={() => copySnippet('jail', FAIL2BAN_JAIL_SNIPPET)}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                  >
+                    {copiedKey === 'jail' ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-400" />
+                        {t('shell.update.copied')}
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        {t('shell.update.copyCmd')}
+                      </>
+                    )}
+                  </button>
+                </div>
+                <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-200">
+                  {FAIL2BAN_JAIL_SNIPPET}
+                </pre>
+              </div>
+
+              <p className="text-[11px] text-slate-400">{t('proxy.fail2ban.dockerUserNote')}</p>
+            </div>
+
+            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
+              <button
+                type="button"
+                title={t('common.close')}
+                onClick={() => setShowFail2banModal(false)}
+                className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700"
+              >
+                {t('common.close')}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {execModal && (

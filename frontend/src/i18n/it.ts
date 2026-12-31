@@ -683,6 +683,26 @@ export const it: Record<TranslationKey, string> = {
   'proxy.redirects.modal.customNginxLabel': 'Direttive Nginx personalizzate (opzionale)',
   'proxy.tooltip.toggleUnproxied': 'Mostra o nascondi container senza host proxy',
   'proxy.tooltip.configureAssistant': 'Apri assistente automatico Proxy & SSL',
+  'proxy.modal.fail2banLabel': 'Registra per Fail2ban (HTTP 401/403)',
+  'proxy.modal.fail2banHelp':
+    'Registra gli IP reali dei client in /var/log/stackydeck-nginx/fail2ban-access.log così Fail2ban può bloccare gli attacchi in DOCKER-USER.',
+  'proxy.assistant.fail2ban': 'Attiva log Fail2ban (HTTP 401/403)',
+  'proxy.fail2ban.btn': 'Fail2ban',
+  'proxy.fail2ban.tooltipBtn': 'Visualizza stato e istruzioni di configurazione Fail2ban',
+  'proxy.fail2ban.badgeTooltip': 'Richieste registrate in /var/log/stackydeck-nginx/fail2ban-access.log per Fail2ban',
+  'proxy.fail2ban.modalTitle': 'Integrazione Fail2ban per i container',
+  'proxy.fail2ban.intro':
+    'Attiva il logging Fail2ban su un host proxy per registrare gli errori di autenticazione HTTP e WebDAV (401/403) con il vero IP client in un file montato sull’host.',
+  'proxy.fail2ban.statusMounted': 'Volume di log host montato e pronto',
+  'proxy.fail2ban.statusNotMounted': 'Volume di log host non ancora montato',
+  'proxy.fail2ban.enabledCount': '{count} host attivato/i',
+  'proxy.fail2ban.mountReminder':
+    'Esegui ./install.sh --update sul VPS per montare /var/log/stackydeck-nginx su stackydeck-nginx.',
+  'proxy.fail2ban.quickSetupTitle': 'Comando di configurazione automatica (consigliato)',
+  'proxy.fail2ban.filterTitle': 'Filtro manuale — /etc/fail2ban/filter.d/stackydeck-proxy.conf',
+  'proxy.fail2ban.jailTitle': 'Jail manuale — /etc/fail2ban/jail.d/stackydeck-proxy.local',
+  'proxy.fail2ban.dockerUserNote':
+    'Poiché Docker espone le porte 80/443 tramite FORWARD, i ban devono agire sulla catena DOCKER-USER. Una volta attivo, gli IP bannati compaiono in Dashboard → Sicurezza.',
 
   // Apps tooltips
   'apps.tooltip.addApp': 'Aggiungi un riquadro applicazione personalizzato',

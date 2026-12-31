@@ -689,6 +689,26 @@ export const fr: Record<TranslationKey, string> = {
   'proxy.redirects.modal.customNginxLabel': 'Directives Nginx personnalisées (optionnel)',
   'proxy.tooltip.toggleUnproxied': 'Afficher ou masquer les conteneurs sans hôte proxy',
   'proxy.tooltip.configureAssistant': "Ouvrir l'assistant automatique de configuration Proxy & SSL",
+  'proxy.modal.fail2banLabel': 'Journaliser pour Fail2ban (HTTP 401/403)',
+  'proxy.modal.fail2banHelp':
+    'Enregistre les vraies IP clientes dans /var/log/stackydeck-nginx/fail2ban-access.log afin que Fail2ban bannisse les attaques dans DOCKER-USER.',
+  'proxy.assistant.fail2ban': 'Activer les logs Fail2ban (HTTP 401/403)',
+  'proxy.fail2ban.btn': 'Fail2ban',
+  'proxy.fail2ban.tooltipBtn': "Voir l'état de l'intégration Fail2ban et les instructions d'installation",
+  'proxy.fail2ban.badgeTooltip': 'Requêtes journalisées dans /var/log/stackydeck-nginx/fail2ban-access.log pour Fail2ban',
+  'proxy.fail2ban.modalTitle': 'Intégration Fail2ban pour les conteneurs',
+  'proxy.fail2ban.intro':
+    "Activez la journalisation Fail2ban sur un hôte proxy pour enregistrer les échecs d'authentification HTTP et WebDAV (401/403) avec la vraie IP cliente dans un fichier monté sur l'hôte.",
+  'proxy.fail2ban.statusMounted': 'Volume de logs hôte monté et prêt',
+  'proxy.fail2ban.statusNotMounted': 'Volume de logs hôte non encore monté',
+  'proxy.fail2ban.enabledCount': '{count} hôte(s) activé(s)',
+  'proxy.fail2ban.mountReminder':
+    'Exécutez ./install.sh --update sur le VPS pour monter /var/log/stackydeck-nginx sur stackydeck-nginx.',
+  'proxy.fail2ban.quickSetupTitle': 'Commande d’installation automatique (recommandée)',
+  'proxy.fail2ban.filterTitle': 'Filtre manuel — /etc/fail2ban/filter.d/stackydeck-proxy.conf',
+  'proxy.fail2ban.jailTitle': 'Jail manuelle — /etc/fail2ban/jail.d/stackydeck-proxy.local',
+  'proxy.fail2ban.dockerUserNote':
+    'Comme Docker publie les ports 80/443 via FORWARD, les bannissements doivent cibler la chaîne DOCKER-USER. Une fois actif, les IP bannies apparaissent dans Dashboard → Sécurité.',
 
   // Apps tooltips
   'apps.tooltip.addApp': 'Ajouter une tuile d’application personnalisée',

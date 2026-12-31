@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.1]
+- **Native Fail2ban integration for proxied Docker containers**:
+  - **Host-mounted Nginx logs & setup CLI (`docker-compose.yml`, `install.sh`)**: mounts `/var/log/stackydeck-nginx:/var/log/nginx` on `stackydeck-nginx`, creates the log directory with `copytruncate` logrotate on install and `--update`, and adds `./install.sh --setup-fail2ban` to install/configure `/etc/fail2ban/filter.d/stackydeck-proxy.conf` (HTTP & WebDAV `401`/`403`) and `/etc/fail2ban/jail.d/stackydeck-proxy.local` targeting `DOCKER-USER`.
+  - **Per-host Fail2ban toggle & API (`backend/src/{db.rs, proxy.rs, stacks.rs, main.rs, integration_tests.rs}`)**: adds `fail2ban_enabled` (`DEFAULT 0`) to `proxy_hosts` with idempotent migration, emits `access_log /var/log/nginx/fail2ban-access.log;` only in active proxying `server` blocks when enabled, adds `GET /api/proxy/fail2ban-info`, and extends unit and integration tests.
+  - **Proxy UI & 5-language translations (`frontend/src/types.ts`, `frontend/src/pages/Proxy.tsx`, all 5 locales)**: adds a Fail2ban toggle to the Create/Edit modal and auto-proxy wizard, `Fail2ban` badges on host rows/cards, and a copyable Fail2ban setup modal with live mount status across `en`, `fr`, `es`, `it`, and `de` (`835 / 835` keys).
+
 ## [v0.9.0]
 Summary of all features, improvements, and fixes introduced across pre-releases `v0.8.1` – `v0.8.11`:
 

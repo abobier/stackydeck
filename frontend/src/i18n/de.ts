@@ -683,6 +683,26 @@ export const de: Record<TranslationKey, string> = {
   'proxy.redirects.modal.customNginxLabel': 'Eigene Nginx-Direktiven (optional)',
   'proxy.tooltip.toggleUnproxied': 'Container ohne Proxy-Host ein- oder ausblenden',
   'proxy.tooltip.configureAssistant': 'Automatischen Proxy & SSL Assistenten öffnen',
+  'proxy.modal.fail2banLabel': 'Für Fail2ban protokollieren (HTTP 401/403)',
+  'proxy.modal.fail2banHelp':
+    'Protokolliert echte Client-IPs in /var/log/stackydeck-nginx/fail2ban-access.log, damit Fail2ban Angriffe in DOCKER-USER sperren kann.',
+  'proxy.assistant.fail2ban': 'Fail2ban-Zugriffsprotokoll aktivieren (HTTP 401/403)',
+  'proxy.fail2ban.btn': 'Fail2ban',
+  'proxy.fail2ban.tooltipBtn': 'Fail2ban-Integrationsstatus und Einrichtungsanleitung anzeigen',
+  'proxy.fail2ban.badgeTooltip': 'Anfragen werden für Fail2ban in /var/log/stackydeck-nginx/fail2ban-access.log protokolliert',
+  'proxy.fail2ban.modalTitle': 'Fail2ban-Integration für Container',
+  'proxy.fail2ban.intro':
+    'Aktivieren Sie die Fail2ban-Protokollierung auf einem Proxy-Host, um HTTP- und WebDAV-Authentifizierungsfehler (401/403) mit der echten Client-IP in einer Host-Logdatei zu erfassen.',
+  'proxy.fail2ban.statusMounted': 'Host-Log-Volume ist eingebunden und bereit',
+  'proxy.fail2ban.statusNotMounted': 'Host-Log-Volume ist noch nicht eingebunden',
+  'proxy.fail2ban.enabledCount': '{count} Host(s) aktiv',
+  'proxy.fail2ban.mountReminder':
+    'Führen Sie ./install.sh --update auf dem VPS aus, um /var/log/stackydeck-nginx in stackydeck-nginx einzubinden.',
+  'proxy.fail2ban.quickSetupTitle': 'Automatischer Einrichtungsbefehl (empfohlen)',
+  'proxy.fail2ban.filterTitle': 'Manueller Filter — /etc/fail2ban/filter.d/stackydeck-proxy.conf',
+  'proxy.fail2ban.jailTitle': 'Manuelle Jail — /etc/fail2ban/jail.d/stackydeck-proxy.local',
+  'proxy.fail2ban.dockerUserNote':
+    'Da Docker die Ports 80/443 über FORWARD veröffentlicht, müssen Sperren die Kette DOCKER-USER verwenden. Aktive Sperren erscheinen unter Dashboard → Sicherheit.',
 
   // Apps tooltips
   'apps.tooltip.addApp': 'Eigene App-Kachel hinzufügen',

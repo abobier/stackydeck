@@ -11,6 +11,7 @@ set -euo pipefail
 #   ./install.sh -y               Non-interactive install (requires STACKYDECK_ADMIN_EMAIL)
 #   ./install.sh --reconfigure    Reconfigure domain/email/SSL (.env) and restart
 #   ./install.sh --reset-password Reset the admin account and generate a new password
+#   ./install.sh --setup-fail2ban Configure Fail2ban filter & jail (DOCKER-USER) for proxy hosts
 #   ./install.sh --update         Update StackyDeck (git pull + docker compose pull)
 #   ./install.sh --build          Force local build from source
 # ==============================================================================
@@ -23,6 +24,7 @@ UPDATE_ONLY=false
 RECONFIGURE=false
 LOCAL_BUILD=false
 RESET_PASSWORD=false
+SETUP_FAIL2BAN=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -30,9 +32,10 @@ for arg in "$@"; do
     --update) UPDATE_ONLY=true ;;
     --reconfigure) RECONFIGURE=true ;;
     --reset-password) RESET_PASSWORD=true ;;
+    --setup-fail2ban) SETUP_FAIL2BAN=true ;;
     --build) LOCAL_BUILD=true ;;
     -h|--help)
-      echo "Usage: $0 [-y|--yes] [--reconfigure] [--reset-password] [--update] [--build]"
+      echo "Usage: $0 [-y|--yes] [--reconfigure] [--reset-password] [--setup-fail2ban] [--update] [--build]"
       exit 0
       ;;
     *)
@@ -174,7 +177,102 @@ if [ ! -d "$STACKS_DIR" ]; then
 fi
 ok "Stacks directory ready: $STACKS_DIR"
 
+ensure_nginx_log_dir() {
+  $SUDO mkdir -p /var/log/stackydeck-nginx
+  $SUDO chmod 755 /var/log/stackydeck-nginx
+  if [ ! -f /var/log/stackydeck-nginx/fail2ban-access.log ]; then
+    $SUDO touch /var/log/stackydeck-nginx/fail2ban-access.log
+    $SUDO chmod 644 /var/log/stackydeck-nginx/fail2ban-access.log
+  fi
+  if [ -d /etc/logrotate.d ]; then
+    $SUDO tee /etc/logrotate.d/stackydeck-nginx >/dev/null <<'EOF'
+/var/log/stackydeck-nginx/*.log {
+    daily
+    rotate 14
+    maxsize 50M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    copytruncate
+    create 0644 root root
+}
+EOF
+  fi
+  ok "Nginx log directory ready: /var/log/stackydeck-nginx"
+}
+
+setup_fail2ban() {
+  ensure_nginx_log_dir
+
+  if ! command -v fail2ban-client >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      if [ "$AUTO_YES" = true ]; then
+        REPLY="y"
+      else
+        read -r -p "Fail2ban is not installed. Install it now via apt? [Y/n] " REPLY
+        REPLY="${REPLY:-y}"
+      fi
+      if [[ "$REPLY" =~ ^[yYoO]$ ]]; then
+        info "Installing fail2ban..."
+        $SUDO apt-get update
+        $SUDO apt-get install -y fail2ban
+      else
+        err "Fail2ban is required to continue."
+        exit 1
+      fi
+    else
+      err "fail2ban-client not found and apt-get is unavailable. Please install fail2ban manually."
+      exit 1
+    fi
+  fi
+
+  info "Writing Fail2ban filter /etc/fail2ban/filter.d/stackydeck-proxy.conf..."
+  $SUDO mkdir -p /etc/fail2ban/filter.d /etc/fail2ban/jail.d
+  $SUDO tee /etc/fail2ban/filter.d/stackydeck-proxy.conf >/dev/null <<'EOF'
+[Definition]
+# Match HTTP & WebDAV auth failures (401, 403) logged by stackydeck-nginx
+failregex = ^<HOST> - [^[]*\[[^\]]+\] "(?:GET|POST|PUT|DELETE|HEAD|OPTIONS|PATCH|PROPFIND|PROPPATCH|MKCOL|COPY|MOVE|LOCK|UNLOCK) [^"]*" (?:401|403) \d+
+ignoreregex =
+EOF
+
+  info "Writing Fail2ban jail /etc/fail2ban/jail.d/stackydeck-proxy.local..."
+  $SUDO tee /etc/fail2ban/jail.d/stackydeck-proxy.local >/dev/null <<'EOF'
+[stackydeck-proxy]
+enabled   = true
+port      = http,https
+filter    = stackydeck-proxy
+logpath   = /var/log/stackydeck-nginx/fail2ban-access.log
+backend   = auto
+maxretry  = 10
+findtime  = 10m
+bantime   = 1h
+banaction = iptables-multiport
+chain     = DOCKER-USER
+ignoreip  = 127.0.0.1/8 ::1 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16
+EOF
+
+  if command -v systemctl >/dev/null 2>&1; then
+    info "Enabling and restarting fail2ban..."
+    $SUDO systemctl enable --now fail2ban
+    $SUDO systemctl restart fail2ban
+  else
+    warn "systemctl not found; please restart fail2ban manually."
+  fi
+
+  $SUDO fail2ban-client status stackydeck-proxy || true
+
+  NGINX_MOUNTS="$($DOCKER_CMD inspect stackydeck-nginx --format '{{range .Mounts}}{{.Source}} {{end}}' 2>/dev/null || true)"
+  if ! echo "$NGINX_MOUNTS" | grep -q "/var/log/stackydeck-nginx"; then
+    warn "stackydeck-nginx does not yet mount /var/log/stackydeck-nginx."
+    warn "Run './install.sh --update' to recreate stackydeck-nginx with the host log volume."
+  fi
+
+  ok "Fail2ban configured for StackyDeck proxy hosts (chain: DOCKER-USER)."
+}
+
 deploy_stack() {
+  ensure_nginx_log_dir
   if [ "$LOCAL_BUILD" = true ]; then
     info "Building StackyDeck image locally (React + Rust)..."
     $DOCKER_CMD compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
@@ -195,9 +293,16 @@ if [ "$UPDATE_ONLY" = true ]; then
     info "Updating repository (git pull)..."
     git pull --ff-only
   fi
+  ensure_nginx_log_dir
   deploy_stack
   $DOCKER_CMD image prune -f >/dev/null 2>&1 || true
   ok "StackyDeck updated successfully!"
+  exit 0
+fi
+
+# 4a. Fail2ban setup mode
+if [ "$SETUP_FAIL2BAN" = true ]; then
+  setup_fail2ban
   exit 0
 fi
 
@@ -501,5 +606,6 @@ echo "Useful commands:"
 echo "  - Live logs      : cd $PROJECT_DIR && docker compose logs -f"
 echo "  - Reset password : cd $PROJECT_DIR && ./install.sh --reset-password"
 echo "  - Reconfigure    : cd $PROJECT_DIR && ./install.sh --reconfigure"
+echo "  - Setup Fail2ban : cd $PROJECT_DIR && ./install.sh --setup-fail2ban"
 echo "  - Update         : cd $PROJECT_DIR && ./install.sh --update"
 echo ""

@@ -149,10 +149,19 @@ export interface ProxyHost {
   custom_nginx: string;
   enabled: boolean;
   ssl_email: string;
+  fail2ban_enabled?: boolean;
   cert_exists: boolean;
   is_protected?: boolean;
   created_at: number;
   updated_at: number;
+}
+
+export interface ProxyFail2banInfo {
+  log_dir_mounted: boolean;
+  log_file_exists: boolean;
+  log_file_path: string;
+  fail2ban_detected: boolean;
+  enabled_hosts_count: number;
 }
 
 export interface RedirectHost {

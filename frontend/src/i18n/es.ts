@@ -683,6 +683,26 @@ export const es: Record<TranslationKey, string> = {
   'proxy.redirects.modal.customNginxLabel': 'Directivas Nginx personalizadas (opcional)',
   'proxy.tooltip.toggleUnproxied': 'Mostrar u ocultar contenedores sin host proxy',
   'proxy.tooltip.configureAssistant': 'Abrir asistente automático de Proxy & SSL',
+  'proxy.modal.fail2banLabel': 'Registrar para Fail2ban (HTTP 401/403)',
+  'proxy.modal.fail2banHelp':
+    'Registra las IP reales de los clientes en /var/log/stackydeck-nginx/fail2ban-access.log para que Fail2ban bloquee ataques en DOCKER-USER.',
+  'proxy.assistant.fail2ban': 'Activar registro Fail2ban (HTTP 401/403)',
+  'proxy.fail2ban.btn': 'Fail2ban',
+  'proxy.fail2ban.tooltipBtn': 'Ver estado e instrucciones de configuración de Fail2ban',
+  'proxy.fail2ban.badgeTooltip': 'Solicitudes registradas en /var/log/stackydeck-nginx/fail2ban-access.log para Fail2ban',
+  'proxy.fail2ban.modalTitle': 'Integración Fail2ban para contenedores',
+  'proxy.fail2ban.intro':
+    'Active el registro Fail2ban en cualquier host proxy para registrar fallos de autenticación HTTP y WebDAV (401/403) con la IP real del cliente en un archivo montado en el host.',
+  'proxy.fail2ban.statusMounted': 'Volumen de registros del host montado y listo',
+  'proxy.fail2ban.statusNotMounted': 'Volumen de registros del host aún no montado',
+  'proxy.fail2ban.enabledCount': '{count} host(s) activado(s)',
+  'proxy.fail2ban.mountReminder':
+    'Ejecute ./install.sh --update en el VPS para montar /var/log/stackydeck-nginx en stackydeck-nginx.',
+  'proxy.fail2ban.quickSetupTitle': 'Comando de configuración automática (recomendado)',
+  'proxy.fail2ban.filterTitle': 'Filtro manual — /etc/fail2ban/filter.d/stackydeck-proxy.conf',
+  'proxy.fail2ban.jailTitle': 'Jail manual — /etc/fail2ban/jail.d/stackydeck-proxy.local',
+  'proxy.fail2ban.dockerUserNote':
+    'Como Docker publica los puertos 80/443 mediante FORWARD, los bloqueos deben aplicarse a la cadena DOCKER-USER. Una vez activo, las IP bloqueadas aparecerán en Panel → Seguridad.',
 
   // Apps tooltips
   'apps.tooltip.addApp': 'Añadir una tarjeta de aplicación personalizada',

@@ -52,6 +52,7 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             custom_nginx TEXT NOT NULL DEFAULT '',
             enabled INTEGER NOT NULL DEFAULT 1,
             ssl_email TEXT NOT NULL DEFAULT '',
+            fail2ban_enabled INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -68,6 +69,7 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             custom_nginx TEXT NOT NULL DEFAULT '',
             enabled INTEGER NOT NULL DEFAULT 1,
             ssl_email TEXT NOT NULL DEFAULT '',
+            fail2ban_enabled INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -111,6 +113,10 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
          SET role = 'superadmin'
          WHERE id = (SELECT MIN(id) FROM users WHERE LOWER(role) = 'admin')
            AND NOT EXISTS (SELECT 1 FROM users WHERE LOWER(role) = 'superadmin')",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE proxy_hosts ADD COLUMN fail2ban_enabled INTEGER NOT NULL DEFAULT 0",
         [],
     );
 
@@ -208,6 +214,66 @@ mod tests {
         };
         assert_eq!(roles_after, roles);
         drop(pool2);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn adds_fail2ban_enabled_column_on_fresh_and_legacy_db() {
+        let pool = init_db(Path::new(":memory:")).expect("init fresh db");
+        {
+            let conn = pool.lock().unwrap();
+            let has_col: bool = conn
+                .prepare("PRAGMA table_info(proxy_hosts)")
+                .unwrap()
+                .query_map([], |row| row.get::<_, String>(1))
+                .unwrap()
+                .filter_map(Result::ok)
+                .any(|name| name == "fail2ban_enabled");
+            assert!(has_col, "expected fail2ban_enabled on fresh proxy_hosts");
+        }
+
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let db_path = std::env::temp_dir().join(format!("stackydeck_f2b_test_{unique}.sqlite"));
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE proxy_hosts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    domains TEXT NOT NULL,
+                    scheme TEXT NOT NULL DEFAULT 'http',
+                    forward_host TEXT NOT NULL,
+                    forward_port INTEGER NOT NULL,
+                    ssl_enabled INTEGER NOT NULL DEFAULT 0,
+                    force_ssl INTEGER NOT NULL DEFAULT 0,
+                    websockets INTEGER NOT NULL DEFAULT 1,
+                    client_max_body_size TEXT NOT NULL DEFAULT '50m',
+                    custom_nginx TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    ssl_email TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                INSERT INTO proxy_hosts (domains, forward_host, forward_port, created_at, updated_at)
+                VALUES ('app.example.be', 'my-app', 8080, 100, 100);",
+            )
+            .unwrap();
+        }
+
+        let pool_legacy = init_db(&db_path).expect("migrate legacy proxy_hosts");
+        let val: i64 = {
+            let conn = pool_legacy.lock().unwrap();
+            conn.query_row(
+                "SELECT fail2ban_enabled FROM proxy_hosts WHERE domains = 'app.example.be'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(val, 0);
+        drop(pool_legacy);
         let _ = std::fs::remove_file(&db_path);
     }
 }
