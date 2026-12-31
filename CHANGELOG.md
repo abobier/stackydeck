@@ -2,6 +2,9 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.3]
+- **Fix unit test compilation (`backend/src/settings.rs`)**: adds `..Default::default()` to the two `UpdateSettingsPayload` test initializers in `validates_settings_payload_properly` for the new `security_*` fields introduced in `v0.9.2`.
+
 ## [v0.9.2]
 - **Dedicated Security menu (live Fail2ban & UFW Firewall management)**:
   - **Runtime & setup CLI (`Dockerfile`, `install.sh`)**: adds `util-linux` (`nsenter`) to the Alpine runtime image for host Fail2ban/UFW management and waits up to 5 seconds for `/var/run/fail2ban/fail2ban.sock` after restarting Fail2ban in `./install.sh --setup-fail2ban`.

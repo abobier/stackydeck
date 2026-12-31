@@ -1561,6 +1561,7 @@ mod tests {
             configs_dir: Some("/opt/configs".to_string()),
             data_dir: Some("/opt/data".to_string()),
             global_env: Some("TZ=Europe/Brussels\nPUID=1000\n".to_string()),
+            ..Default::default()
         })
         .is_ok());
 
@@ -1587,6 +1588,7 @@ mod tests {
             configs_dir: Some("".to_string()),
             data_dir: Some("".to_string()),
             global_env: Some("".to_string()),
+            ..Default::default()
         })
         .is_ok());
 
