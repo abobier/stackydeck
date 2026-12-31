@@ -114,7 +114,7 @@ export default function Settings({
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const isSuperAdmin = role === 'superadmin';
   const isAdmin = role === 'admin' || isSuperAdmin;
-  type SettingsTab = 'general' | 'storage' | 'users' | 'account';
+  type SettingsTab = 'general' | 'storage' | 'security' | 'users' | 'account';
   const [activeTab, setActiveTab] = useState<SettingsTab>(isAdmin ? 'general' : 'account');
 
   useEffect(() => {
@@ -154,6 +154,14 @@ export default function Settings({
   const [configsDir, setConfigsDir] = useState('');
   const [dataDir, setDataDir] = useState('');
   const [globalEnv, setGlobalEnv] = useState('');
+  const [securityMgmtEnabled, setSecurityMgmtEnabled] = useState(true);
+  const [securityProtectedPorts, setSecurityProtectedPorts] = useState('22, 80, 443');
+  const [securityF2bBantime, setSecurityF2bBantime] = useState('1h');
+  const [securityF2bFindtime, setSecurityF2bFindtime] = useState('10m');
+  const [securityF2bMaxretry, setSecurityF2bMaxretry] = useState(10);
+  const [securityF2bIgnoreip, setSecurityF2bIgnoreip] = useState(
+    '127.0.0.1/8 ::1 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16'
+  );
   const [busy, setBusy] = useState(false);
   const [loadingSettings, setLoadingSettings] = useState(isAdmin);
   const [loadingUsers, setLoadingUsers] = useState(isAdmin);
@@ -216,6 +224,14 @@ export default function Settings({
       setConfigsDir(data.configs_dir);
       setDataDir(data.data_dir);
       setGlobalEnv(data.global_env);
+      setSecurityMgmtEnabled(data.security_management_enabled !== false);
+      setSecurityProtectedPorts(data.security_protected_ports ?? '22, 80, 443');
+      setSecurityF2bBantime(data.security_f2b_bantime ?? '1h');
+      setSecurityF2bFindtime(data.security_f2b_findtime ?? '10m');
+      setSecurityF2bMaxretry(data.security_f2b_maxretry ?? 10);
+      setSecurityF2bIgnoreip(
+        data.security_f2b_ignoreip ?? '127.0.0.1/8 ::1 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16'
+      );
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
     } finally {
@@ -413,6 +429,12 @@ export default function Settings({
         storage_mode: storageMode,
         stacks_dir: stacksDir,
         global_env: globalEnv,
+        security_management_enabled: securityMgmtEnabled,
+        security_protected_ports: securityProtectedPorts.trim(),
+        security_f2b_bantime: securityF2bBantime.trim(),
+        security_f2b_findtime: securityF2bFindtime.trim(),
+        security_f2b_maxretry: Number(securityF2bMaxretry),
+        security_f2b_ignoreip: securityF2bIgnoreip.trim(),
       };
       if (storageMode === 'separate') {
         payload.configs_dir = configsDir;
@@ -585,6 +607,21 @@ export default function Settings({
           >
             <FolderOpen className="h-3.5 w-3.5" />
             {t('settings.tabs.storage')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'security'}
+            title={t('settings.tabs.tooltip.security')}
+            onClick={() => setActiveTab('security')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'security'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Shield className="h-3.5 w-3.5" />
+            {t('settings.tabs.security')}
           </button>
           <button
             type="button"
@@ -971,7 +1008,9 @@ export default function Settings({
         </div>
       )}
 
-      {isAdmin && (activeTab === 'general' || activeTab === 'storage') && feedback && (
+      {isAdmin &&
+        (activeTab === 'general' || activeTab === 'storage' || activeTab === 'security') &&
+        feedback && (
         <div
           className={`rounded-xl border p-3 text-xs ${
             feedback.type === 'ok'
@@ -983,7 +1022,8 @@ export default function Settings({
         </div>
       )}
 
-      {isAdmin && (activeTab === 'general' || activeTab === 'storage') && (
+      {isAdmin &&
+        (activeTab === 'general' || activeTab === 'storage' || activeTab === 'security') && (
       loadingSettings && !settings ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/70">
           <LoadingSpinner />
@@ -1855,6 +1895,106 @@ export default function Settings({
             </div>
           </div>
           </>
+          )}
+
+          {activeTab === 'security' && (
+            <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Shield className="h-4 w-4 text-violet-400" />
+                  {t('settings.security.title')}
+                </h3>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {t('settings.security.subtitle')}
+                </p>
+              </div>
+
+              <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+                <label className="flex items-start gap-2.5 text-xs text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={securityMgmtEnabled}
+                    onChange={(e) => setSecurityMgmtEnabled(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium">{t('settings.security.mgmtEnabledLabel')}</div>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      {t('settings.security.mgmtEnabledHelp')}
+                    </p>
+                  </div>
+                </label>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t('settings.security.protectedPortsLabel')}
+                </label>
+                <input
+                  value={securityProtectedPorts}
+                  onChange={(e) => setSecurityProtectedPorts(e.target.value)}
+                  placeholder="22, 80, 443"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-md"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t('settings.security.protectedPortsHelp')}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 border-t border-slate-800 pt-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    {t('settings.security.f2bBantimeLabel')}
+                  </label>
+                  <input
+                    value={securityF2bBantime}
+                    onChange={(e) => setSecurityF2bBantime(e.target.value)}
+                    placeholder="1h"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    {t('settings.security.f2bFindtimeLabel')}
+                  </label>
+                  <input
+                    value={securityF2bFindtime}
+                    onChange={(e) => setSecurityF2bFindtime(e.target.value)}
+                    placeholder="10m"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-300">
+                    {t('settings.security.f2bMaxretryLabel')}
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={securityF2bMaxretry}
+                    onChange={(e) => setSecurityF2bMaxretry(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-white focus:border-sky-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs text-slate-300">
+                  {t('settings.security.f2bIgnoreipLabel')}
+                </label>
+                <textarea
+                  rows={2}
+                  value={securityF2bIgnoreip}
+                  onChange={(e) => setSecurityF2bIgnoreip(e.target.value)}
+                  placeholder="127.0.0.1/8 ::1 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t('settings.security.f2bIgnoreipHelp')}
+                </p>
+              </div>
+            </div>
           )}
         </div>
 

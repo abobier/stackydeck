@@ -2,6 +2,15 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.2]
+- **Dedicated Security menu (live Fail2ban & UFW Firewall management)**:
+  - **Runtime & setup CLI (`Dockerfile`, `install.sh`)**: adds `util-linux` (`nsenter`) to the Alpine runtime image for host Fail2ban/UFW management and waits up to 5 seconds for `/var/run/fail2ban/fail2ban.sock` after restarting Fail2ban in `./install.sh --setup-fail2ban`.
+  - **Host security backend & settings (`backend/src/{security_admin.rs, security.rs, settings.rs, main.rs, integration_tests.rs}`)**: adds strictly-validated Fail2ban & UFW admin endpoints (`GET /api/security/config`, ban/unban/reload/setup-proxy-jail/jail overrides, UFW toggle/defaults/add/delete with `409` protected-port guard/reload) using ephemeral `nsenter` Docker helpers with `LC_ALL=C`, cache invalidation (`invalidate_security_cache`), 6 new validated SQLite settings (`security_management_enabled`, `security_protected_ports`, `security_f2b_{bantime,findtime,maxretry,ignoreip}`), unit tests, and integration tests.
+  - **Security UI & Settings tab (`frontend/src/pages/Security.tsx`, `Settings.tsx`, `Dashboard.tsx`, `App.tsx`, `types.ts`, all 5 locales)**: adds the **Security** admin menu (Fail2ban & UFW tabs, edit-jail / ban-IP / add-rule modals, quick-block from blocked IPs, protected-port double confirmation), the **Settings → Security** tab, and a shortcut from the Dashboard Security tab.
+- **Unified auto-refresh live logs across Containers & Compose Stacks**:
+  - **Container logs snapshot endpoint (`backend/src/{docker_api.rs, main.rs, integration_tests.rs}`)**: adds `GET /api/containers/:id/logs` matching `stacks::get_stack_logs` response shape with safe UTF-8 truncation (`200 KB` max) while preserving `ws_container_logs`.
+  - **Containers `LogsModal` auto-refresh toolbar (`frontend/src/pages/Containers.tsx`, all 5 locales)**: replaces the raw WebSocket stream in `LogsModal` with the same auto-refresh toolbar used in Compose Stacks (default 10s interval synced with `stack_logs_refresh_secs`, status pill, updated time, interval selector, pause/resume, manual refresh, visibility-aware polling, smart scroll preservation) and updates Settings copy across `en`, `fr`, `es`, `it`, and `de` (`934 / 934` keys).
+
 ## [v0.9.1]
 - **Native Fail2ban integration for proxied Docker containers**:
   - **Host-mounted Nginx logs & setup CLI (`docker-compose.yml`, `install.sh`)**: mounts `/var/log/stackydeck-nginx:/var/log/nginx` on `stackydeck-nginx`, creates the log directory with `copytruncate` logrotate on install and `--update`, and adds `./install.sh --setup-fail2ban` to install/configure `/etc/fail2ban/filter.d/stackydeck-proxy.conf` (HTTP & WebDAV `401`/`403`) and `/etc/fail2ban/jail.d/stackydeck-proxy.local` targeting `DOCKER-USER`.

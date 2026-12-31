@@ -269,6 +269,50 @@ pub fn effective_homepage_require_auth(state: &AppState) -> bool {
     )
 }
 
+pub const DEFAULT_SECURITY_PROTECTED_PORTS: &str = "22, 80, 443";
+pub const DEFAULT_SECURITY_F2B_BANTIME: &str = "1h";
+pub const DEFAULT_SECURITY_F2B_FINDTIME: &str = "10m";
+pub const DEFAULT_SECURITY_F2B_MAXRETRY: u32 = 10;
+pub const DEFAULT_SECURITY_F2B_IGNOREIP: &str =
+    "127.0.0.1/8 ::1 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16";
+
+pub fn effective_security_management_enabled(state: &AppState) -> bool {
+    !matches!(
+        read_setting(&state.db, "security_management_enabled")
+            .as_deref()
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref(),
+        Some("false" | "0" | "no")
+    )
+}
+
+pub fn effective_security_protected_ports(state: &AppState) -> String {
+    read_setting(&state.db, "security_protected_ports")
+        .unwrap_or_else(|| DEFAULT_SECURITY_PROTECTED_PORTS.to_string())
+}
+
+pub fn effective_security_f2b_bantime(state: &AppState) -> String {
+    read_setting(&state.db, "security_f2b_bantime")
+        .unwrap_or_else(|| DEFAULT_SECURITY_F2B_BANTIME.to_string())
+}
+
+pub fn effective_security_f2b_findtime(state: &AppState) -> String {
+    read_setting(&state.db, "security_f2b_findtime")
+        .unwrap_or_else(|| DEFAULT_SECURITY_F2B_FINDTIME.to_string())
+}
+
+pub fn effective_security_f2b_maxretry(state: &AppState) -> u32 {
+    read_setting(&state.db, "security_f2b_maxretry")
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|v| (1..=1000).contains(v))
+        .unwrap_or(DEFAULT_SECURITY_F2B_MAXRETRY)
+}
+
+pub fn effective_security_f2b_ignoreip(state: &AppState) -> String {
+    read_setting(&state.db, "security_f2b_ignoreip")
+        .unwrap_or_else(|| DEFAULT_SECURITY_F2B_IGNOREIP.to_string())
+}
+
 pub fn effective_homepage_domain(state: &AppState) -> Option<String> {
     let configured = read_setting(&state.db, "homepage_domain");
     let base = effective_base_domain(state);
@@ -622,6 +666,12 @@ pub struct SettingsResponse {
     pub data_dir: String,
     pub global_env: String,
     pub detected_env: DetectedEnvDefaults,
+    pub security_management_enabled: bool,
+    pub security_protected_ports: String,
+    pub security_f2b_bantime: String,
+    pub security_f2b_findtime: String,
+    pub security_f2b_maxretry: u32,
+    pub security_f2b_ignoreip: String,
 }
 
 #[derive(Deserialize, Default)]
@@ -648,6 +698,12 @@ pub struct UpdateSettingsPayload {
     pub configs_dir: Option<String>,
     pub data_dir: Option<String>,
     pub global_env: Option<String>,
+    pub security_management_enabled: Option<bool>,
+    pub security_protected_ports: Option<String>,
+    pub security_f2b_bantime: Option<String>,
+    pub security_f2b_findtime: Option<String>,
+    pub security_f2b_maxretry: Option<i64>,
+    pub security_f2b_ignoreip: Option<String>,
 }
 
 fn build_response(
@@ -736,6 +792,12 @@ fn build_response(
         data_dir: eff_data.to_string_lossy().to_string(),
         global_env: read_setting_raw(&state.db, "global_env").unwrap_or_default(),
         detected_env,
+        security_management_enabled: effective_security_management_enabled(state),
+        security_protected_ports: effective_security_protected_ports(state),
+        security_f2b_bantime: effective_security_f2b_bantime(state),
+        security_f2b_findtime: effective_security_f2b_findtime(state),
+        security_f2b_maxretry: effective_security_f2b_maxretry(state),
+        security_f2b_ignoreip: effective_security_f2b_ignoreip(state),
     }
 }
 
@@ -839,6 +901,23 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
     }
     if let Some(env_raw) = p.global_env.as_deref() {
         validate_global_env(env_raw)?;
+    }
+    if let Some(ports_raw) = p.security_protected_ports.as_deref() {
+        crate::security_admin::normalize_protected_ports(ports_raw)?;
+    }
+    if let Some(bantime) = p.security_f2b_bantime.as_deref() {
+        crate::security_admin::validate_duration(bantime, true)?;
+    }
+    if let Some(findtime) = p.security_f2b_findtime.as_deref() {
+        crate::security_admin::validate_duration(findtime, false)?;
+    }
+    if let Some(maxretry) = p.security_f2b_maxretry {
+        if !(1..=1000).contains(&maxretry) {
+            return Err("Fail2ban maxretry must be between 1 and 1000.".to_string());
+        }
+    }
+    if let Some(ignoreip) = p.security_f2b_ignoreip.as_deref() {
+        crate::security_admin::normalize_ignoreip(ignoreip)?;
     }
     Ok(())
 }
@@ -1227,6 +1306,71 @@ pub async fn update_settings(
     if let Some(dir) = payload.data_dir.as_deref() {
         let normalized = normalize_abs_path(dir).unwrap_or_default();
         if let Err(e) = write_setting(&state.db, "data_dir", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(enabled) = payload.security_management_enabled {
+        let val = if enabled { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "security_management_enabled", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(ports_raw) = payload.security_protected_ports.as_deref() {
+        let normalized = crate::security_admin::normalize_protected_ports(ports_raw).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "security_protected_ports", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(bantime) = payload.security_f2b_bantime.as_deref() {
+        let normalized = crate::security_admin::validate_duration(bantime, true).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "security_f2b_bantime", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(findtime) = payload.security_f2b_findtime.as_deref() {
+        let normalized = crate::security_admin::validate_duration(findtime, false).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "security_f2b_findtime", &normalized) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(maxretry) = payload.security_f2b_maxretry {
+        if let Err(e) = write_setting(&state.db, "security_f2b_maxretry", &maxretry.to_string()) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(ignoreip) = payload.security_f2b_ignoreip.as_deref() {
+        let normalized = crate::security_admin::normalize_ignoreip(ignoreip).unwrap_or_default();
+        if let Err(e) = write_setting(&state.db, "security_f2b_ignoreip", &normalized) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e })),

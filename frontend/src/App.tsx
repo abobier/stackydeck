@@ -20,6 +20,7 @@ import {
   Moon,
   RefreshCw,
   Settings as SettingsIcon,
+  Shield,
   SlidersHorizontal,
   Sun,
   X,
@@ -33,9 +34,10 @@ import Apps from './pages/Apps';
 import Stacks from './pages/Stacks';
 import Containers from './pages/Containers';
 import Proxy from './pages/Proxy';
+import Security from './pages/Security';
 import Settings from './pages/Settings';
 
-type Page = 'dashboard' | 'apps' | 'stacks' | 'containers' | 'proxy' | 'settings';
+type Page = 'dashboard' | 'apps' | 'stacks' | 'containers' | 'proxy' | 'security' | 'settings';
 
 function PasswordInput({
   value,
@@ -600,6 +602,7 @@ export default function App() {
     ? [
         { id: 'stacks', label: t('shell.nav.stacks'), icon: <Layers className="h-4 w-4" /> },
         { id: 'proxy', label: t('shell.nav.proxy'), icon: <Globe className="h-4 w-4" /> },
+        { id: 'security', label: t('shell.nav.security'), icon: <Shield className="h-4 w-4" /> },
       ]
     : [];
   const navItems = [...primaryNavItems, ...adminNavItems];
@@ -964,7 +967,9 @@ export default function App() {
               </button>
             </div>
           )}
-          {page === 'dashboard' && <Dashboard />}
+          {page === 'dashboard' && (
+            <Dashboard onOpenSecurity={isAdmin ? () => setPage('security') : undefined} />
+          )}
           {page === 'apps' && <Apps canManage={isAdmin} />}
           {isAdmin && page === 'stacks' && <Stacks baseDomain={auth.base_domain ?? undefined} />}
           {isAdmin && page === 'containers' && <Containers />}
@@ -973,6 +978,9 @@ export default function App() {
               baseDomain={auth.base_domain ?? undefined}
               defaultEmail={auth.ssl_email ?? auth.default_username ?? undefined}
             />
+          )}
+          {isAdmin && page === 'security' && (
+            <Security onOpenSettings={() => setPage('settings')} />
           )}
           {page === 'settings' && (
             <Settings
@@ -992,7 +1000,7 @@ export default function App() {
       <nav
         aria-label="Mobile navigation"
         className={`pb-safe fixed inset-x-0 bottom-0 z-30 grid border-t border-slate-800 bg-slate-900/95 backdrop-blur-md md:hidden ${
-          isAdmin ? 'grid-cols-5' : 'grid-cols-2'
+          isAdmin ? 'grid-cols-6' : 'grid-cols-2'
         }`}
       >
         {navItems.map((item) => (

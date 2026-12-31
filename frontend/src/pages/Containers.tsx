@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Play,
+  Pause,
   Square,
   RotateCw,
   Trash2,
@@ -20,8 +21,14 @@ import { FitAddon } from '@xterm/addon-fit';
 import { apiRequest, formatBytes, wsUrl } from '../api';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
+import {
+  DEFAULT_STACK_LOGS_REFRESH_SECS,
+  STACK_LOGS_REFRESH_PRESETS,
+  normalizeLogsRefreshSecs,
+} from '../composeActions';
 import { useI18n } from '../i18n';
 import type {
+  AppSettings,
   ContainerInfo,
   ContainerUpdatesResponse,
   ContainerUpdateStatus,
@@ -1211,24 +1218,111 @@ function IconBtn({
 function LogsModal({ container, onClose }: { container: ContainerInfo; onClose: () => void }) {
   const { t } = useI18n();
   const [logs, setLogs] = useState('');
+  const [logsLoading, setLogsLoading] = useState(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [logsUpdatedAt, setLogsUpdatedAt] = useState<number | null>(null);
+  const [logsPaused, setLogsPaused] = useState(false);
+  const [logsRefreshSecs, setLogsRefreshSecs] = useState(DEFAULT_STACK_LOGS_REFRESH_SECS);
+  const logsFetchingRef = useRef(false);
+  const logsContainerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const ws = new WebSocket(wsUrl(`/api/ws/containers/${container.id}/logs?tail=300`));
-    ws.onmessage = (ev) => {
-      setLogs((prev) => (prev + ev.data).slice(-80000));
-    };
-    return () => ws.close();
-  }, [container.id]);
+    apiRequest<AppSettings>('/api/settings')
+      .then((s) => {
+        setLogsRefreshSecs(normalizeLogsRefreshSecs(s.stack_logs_refresh_secs));
+      })
+      .catch(() => {
+        // Keep default 10s interval when settings cannot be loaded
+      });
+  }, []);
+
+  const fetchContainerLogs = async () => {
+    if (logsFetchingRef.current) return;
+    logsFetchingRef.current = true;
+    setLogsLoading(true);
+    const el = logsContainerRef.current;
+    const wasNearBottom = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    try {
+      const res = await apiRequest<{ ok: boolean; logs: string; updated_at: number }>(
+        `/api/containers/${encodeURIComponent(container.id)}/logs?tail=300`
+      );
+      setLogs((res.logs || '').slice(-80000));
+      setLogsUpdatedAt(res.updated_at || Math.floor(Date.now() / 1000));
+      setLogsError(null);
+      if (wasNearBottom) {
+        window.requestAnimationFrame(() => {
+          endRef.current?.scrollIntoView({ behavior: 'auto' });
+        });
+      }
+    } catch (e: any) {
+      setLogsError(e?.message || String(e));
+    } finally {
+      logsFetchingRef.current = false;
+      setLogsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [logs]);
+    fetchContainerLogs();
+    if (logsPaused || logsRefreshSecs <= 0) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchContainerLogs();
+      }
+    }, logsRefreshSecs * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchContainerLogs();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [container.id, logsPaused, logsRefreshSecs]);
+
+  const handleLogsIntervalChange = (nextRaw: number) => {
+    const next = normalizeLogsRefreshSecs(nextRaw);
+    setLogsRefreshSecs(next);
+    if (next > 0) {
+      setLogsPaused(false);
+    }
+    apiRequest('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify({ stack_logs_refresh_secs: next }),
+    }).catch(() => {
+      // ignore background persistence failure
+    });
+  };
+
+  const presetList: number[] = Array.from(STACK_LOGS_REFRESH_PRESETS);
+  if (!presetList.includes(logsRefreshSecs)) {
+    const nonZero = presetList.filter((v) => v > 0);
+    nonZero.push(logsRefreshSecs);
+    nonZero.sort((a, b) => a - b);
+    presetList.splice(0, presetList.length, ...nonZero, 0);
+  }
+  const autoActive = !logsPaused && logsRefreshSecs > 0;
+  const statusText =
+    logsRefreshSecs === 0
+      ? t('stacks.logs.manual')
+      : logsPaused
+        ? t('stacks.logs.paused')
+        : t('stacks.logs.autoEvery', { secs: logsRefreshSecs });
+  const updatedLabel = logsUpdatedAt
+    ? t('stacks.logs.updatedAt', {
+        time: new Date(logsUpdatedAt * 1000).toLocaleTimeString(),
+      })
+    : null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-0 sm:p-4">
       <div className="flex h-[100dvh] w-full flex-col rounded-none border-0 border-slate-700 bg-slate-900 shadow-2xl sm:h-[82vh] sm:max-w-5xl sm:rounded-xl sm:border">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
           <span className="truncate font-mono text-sm font-semibold text-white">
             {t('containers.logsTitle', { name: container.name })}
           </span>
@@ -1242,8 +1336,84 @@ function LogsModal({ container, onClose }: { container: ContainerInfo; onClose: 
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="pb-safe flex-1 overflow-auto bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap sm:p-4">
-          {logs || t('containers.logsConnecting')}
+
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/70 px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                autoActive
+                  ? 'bg-emerald-500/15 text-emerald-400'
+                  : 'bg-amber-500/15 text-amber-400'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  autoActive ? 'animate-pulse bg-emerald-400' : 'bg-amber-400'
+                }`}
+              />
+              {statusText}
+            </span>
+            {updatedLabel && <span className="text-[11px] text-slate-400">{updatedLabel}</span>}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span>{t('stacks.logs.intervalLabel')}</span>
+              <select
+                value={logsRefreshSecs}
+                onChange={(e) => handleLogsIntervalChange(Number(e.target.value))}
+                className="rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              >
+                {presetList.map((sec) => (
+                  <option key={sec} value={sec}>
+                    {sec === 0
+                      ? t('stacks.logs.intervalManual')
+                      : t('stacks.logs.intervalSeconds', { secs: sec })}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {logsRefreshSecs > 0 && (
+              <button
+                type="button"
+                title={
+                  logsPaused ? t('stacks.logs.tooltip.resume') : t('stacks.logs.tooltip.pause')
+                }
+                onClick={() => setLogsPaused((p) => !p)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+              >
+                {logsPaused ? (
+                  <Play className="h-3 w-3 text-emerald-400" />
+                ) : (
+                  <Pause className="h-3 w-3 text-amber-400" />
+                )}
+                {logsPaused ? t('stacks.logs.resume') : t('stacks.logs.pause')}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={logsLoading}
+              title={t('stacks.logs.tooltip.refreshNow')}
+              onClick={fetchContainerLogs}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 ${logsLoading ? 'animate-spin' : ''}`} />
+              {t('stacks.logs.refreshNow')}
+            </button>
+          </div>
+        </div>
+
+        {logsError && (
+          <div className="shrink-0 border-b border-rose-500/30 bg-rose-500/10 px-4 py-2 text-xs text-rose-300">
+            {logsError}
+          </div>
+        )}
+
+        <div
+          ref={logsContainerRef}
+          className="pb-safe flex-1 overflow-auto bg-black p-3 font-mono text-xs text-slate-200 whitespace-pre-wrap sm:p-4"
+        >
+          {logs || (logsLoading ? t('containers.logsConnecting') : '')}
           <div ref={endRef} />
         </div>
       </div>

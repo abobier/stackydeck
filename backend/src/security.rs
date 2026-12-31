@@ -20,6 +20,12 @@ fn cache_lock() -> &'static Mutex<Option<(Instant, SecurityStats)>> {
     SECURITY_CACHE.get_or_init(|| Mutex::new(None))
 }
 
+pub fn invalidate_security_cache() {
+    if let Ok(mut guard) = cache_lock().lock() {
+        *guard = None;
+    }
+}
+
 #[derive(Deserialize)]
 pub struct SecurityQuery {
     pub force: Option<bool>,

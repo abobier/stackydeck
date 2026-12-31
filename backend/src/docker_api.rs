@@ -1506,6 +1506,80 @@ pub async fn prune_docker(
     .into_response()
 }
 
+pub async fn get_container_logs(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<LogsQuery>,
+) -> Response {
+    let trimmed_id = id.trim();
+    if trimmed_id.is_empty() || trimmed_id.chars().any(|c| c.is_control()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "Invalid container ID." })),
+        )
+            .into_response();
+    }
+
+    let Some(docker) = state.docker.as_ref() else {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(serde_json::json!({ "error": "Docker daemon unavailable." })),
+        )
+            .into_response();
+    };
+
+    let tail = query
+        .tail
+        .as_deref()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .map(|n| n.clamp(10, 2000).to_string())
+        .unwrap_or_else(|| "300".to_string());
+
+    let mut stream = docker.logs(
+        trimmed_id,
+        Some(LogsOptions::<String> {
+            follow: false,
+            stdout: true,
+            stderr: true,
+            timestamps: true,
+            tail,
+            ..Default::default()
+        }),
+    );
+
+    let mut output = String::new();
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(log) => output.push_str(&log.to_string()),
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({
+                        "error": format!("Failed to read container logs: {e}")
+                    })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    const MAX_LOG_BYTES: usize = 200_000;
+    if output.len() > MAX_LOG_BYTES {
+        let mut start = output.len() - MAX_LOG_BYTES;
+        while start < output.len() && !output.is_char_boundary(start) {
+            start += 1;
+        }
+        output.drain(..start);
+    }
+
+    Json(serde_json::json!({
+        "ok": true,
+        "logs": output,
+        "updated_at": chrono::Utc::now().timestamp(),
+    }))
+    .into_response()
+}
+
 pub async fn ws_container_logs(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,

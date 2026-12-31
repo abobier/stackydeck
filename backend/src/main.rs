@@ -7,6 +7,7 @@ mod docker_run_parser;
 mod metrics;
 mod proxy;
 mod security;
+mod security_admin;
 mod settings;
 mod stacks;
 mod state;
@@ -121,6 +122,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/containers/:id/stop", post(docker_api::stop_container))
         .route("/api/containers/:id/restart", post(docker_api::restart_container))
         .route("/api/containers/:id", delete(docker_api::remove_container))
+        .route("/api/containers/:id/logs", get(docker_api::get_container_logs))
         .route("/api/ws/containers/:id/logs", get(docker_api::ws_container_logs))
         .route("/api/ws/containers/:id/exec", get(docker_api::ws_container_exec))
         // Applications launcher management
@@ -171,6 +173,42 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route(
             "/api/proxy/migrate-base-domain",
             post(proxy::migrate_base_domain_hosts),
+        )
+        // Live security management (Fail2ban & UFW)
+        .route("/api/security/config", get(security_admin::get_security_config))
+        .route("/api/security/fail2ban/ban", post(security_admin::fail2ban_ban))
+        .route("/api/security/fail2ban/unban", post(security_admin::fail2ban_unban))
+        .route(
+            "/api/security/fail2ban/jails/:name",
+            put(security_admin::fail2ban_update_jail),
+        )
+        .route(
+            "/api/security/fail2ban/reload",
+            post(security_admin::fail2ban_reload),
+        )
+        .route(
+            "/api/security/fail2ban/setup-proxy-jail",
+            post(security_admin::fail2ban_setup_proxy_jail),
+        )
+        .route(
+            "/api/security/firewall/toggle",
+            post(security_admin::firewall_toggle),
+        )
+        .route(
+            "/api/security/firewall/defaults",
+            put(security_admin::firewall_update_defaults),
+        )
+        .route(
+            "/api/security/firewall/rules",
+            post(security_admin::firewall_add_rule),
+        )
+        .route(
+            "/api/security/firewall/rules/:num",
+            delete(security_admin::firewall_delete_rule),
+        )
+        .route(
+            "/api/security/firewall/reload",
+            post(security_admin::firewall_reload),
         )
         .layer(middleware::from_fn_with_state(
             app_state.clone(),

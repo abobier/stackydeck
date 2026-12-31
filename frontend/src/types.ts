@@ -253,6 +253,12 @@ export interface AppSettings {
   data_dir: string;
   global_env: string;
   detected_env: DetectedEnvDefaults;
+  security_management_enabled?: boolean;
+  security_protected_ports?: string;
+  security_f2b_bantime?: string;
+  security_f2b_findtime?: string;
+  security_f2b_maxretry?: number;
+  security_f2b_ignoreip?: string;
 }
 
 export interface DomainMigrationCandidate {
@@ -360,6 +366,64 @@ export interface SecurityStats {
   collected_at: number;
   fail2ban: Fail2banStats;
   firewall: FirewallStats;
+}
+
+export interface SecurityDefaults {
+  f2b_bantime: string;
+  f2b_findtime: string;
+  f2b_maxretry: number;
+  f2b_ignoreip: string;
+}
+
+export interface Fail2banLiveJail {
+  name: string;
+  enabled: boolean;
+  currently_failed: number;
+  total_failed: number;
+  currently_banned: number;
+  total_banned: number;
+  banned_ips: string[];
+  file_list: string[];
+  maxretry: number | null;
+  findtime: string | null;
+  bantime: string | null;
+  ignoreip: string[];
+}
+
+export interface Fail2banLiveConfig {
+  installed: boolean;
+  running: boolean;
+  jails: Fail2banLiveJail[];
+}
+
+export interface UfwNumberedRule {
+  num: number;
+  to: string;
+  action: string;
+  from: string;
+  comment: string | null;
+  ipv6: boolean;
+  is_protected: boolean;
+}
+
+export interface UfwLiveConfig {
+  installed: boolean;
+  enabled: boolean;
+  log_level: string | null;
+  default_policies: FirewallDefaultPolicies;
+  rules: UfwNumberedRule[];
+}
+
+export interface SecurityLiveConfig {
+  host_exec_available: boolean;
+  management_enabled: boolean;
+  protected_ports: number[];
+  nginx_log_mounted: boolean;
+  proxy_jail_configured: boolean;
+  defaults: SecurityDefaults;
+  fail2ban: Fail2banLiveConfig;
+  firewall: UfwLiveConfig;
+  error: string | null;
 }
 
 export interface HostDistroInfo {

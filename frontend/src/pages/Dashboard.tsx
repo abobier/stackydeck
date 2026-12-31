@@ -42,7 +42,7 @@ import type {
   SecurityStats,
 } from '../types';
 
-export default function Dashboard() {
+export default function Dashboard({ onOpenSecurity }: { onOpenSecurity?: () => void }) {
   const { locale, t } = useI18n();
   const { resolvedTheme } = useTheme();
   const isLight = resolvedTheme === 'light';
@@ -589,16 +589,29 @@ export default function Dashboard() {
               <ShieldAlert className="h-4 w-4 text-rose-400" />
               {t('dashboard.security.title')}
             </h3>
-            <button
-              type="button"
-              disabled={refreshingSec}
-              onClick={() => loadSecurity(true)}
-              title={t('dashboard.security.refresh')}
-              aria-label={t('dashboard.security.refresh')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshingSec ? 'animate-spin' : ''}`} />
-            </button>
+            <div className="flex items-center gap-2">
+              {onOpenSecurity && (
+                <button
+                  type="button"
+                  title={t('dashboard.security.tooltip.manage')}
+                  onClick={onOpenSecurity}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-300 hover:bg-violet-500/20"
+                >
+                  <Shield className="h-3.5 w-3.5" />
+                  {t('dashboard.security.manageBtn')}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={refreshingSec}
+                onClick={() => loadSecurity(true)}
+                title={t('dashboard.security.refresh')}
+                aria-label={t('dashboard.security.refresh')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${refreshingSec ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
           </div>
 
           <div

@@ -256,6 +256,10 @@ EOF
     info "Enabling and restarting fail2ban..."
     $SUDO systemctl enable --now fail2ban
     $SUDO systemctl restart fail2ban
+    for _ in $(seq 1 10); do
+      [ -S /var/run/fail2ban/fail2ban.sock ] && break
+      sleep 0.5
+    done
   else
     warn "systemctl not found; please restart fail2ban manually."
   fi

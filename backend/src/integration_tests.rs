@@ -1852,3 +1852,174 @@ async fn fallback_404_nginx_config_isolation_and_custom_url() {
     assert!(conf_444.contains("ssl_reject_handshake on;"));
     assert!(!conf_444.contains("listen 80 default_server;"));
 }
+
+#[tokio::test]
+async fn security_settings_and_admin_endpoints_validation() {
+    let (app, _state, _dirs) = test_app("security_admin");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // Create a standard user
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer@example.be",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer@example.be", "ViewerPassword123").await;
+
+    // Non-admin user gets 403 on live security endpoints
+    let (st, _, _) = send_req(&app, Method::GET, "/api/security/config", Some(&user_cookie), None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/fail2ban/ban",
+        Some(&user_cookie),
+        Some(json!({ "jail": "sshd", "ip": "203.0.113.10" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/firewall/rules",
+        Some(&user_cookie),
+        Some(json!({ "action": "allow", "port": "8080", "proto": "tcp" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Admin can read defaults and update all 6 security_* settings
+    let (st, _, initial) = send_req(&app, Method::GET, "/api/settings", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(initial["security_management_enabled"], true);
+    assert_eq!(initial["security_protected_ports"], "22, 80, 443");
+    assert_eq!(initial["security_f2b_bantime"], "1h");
+    assert_eq!(initial["security_f2b_findtime"], "10m");
+    assert_eq!(initial["security_f2b_maxretry"], 10);
+
+    // Invalid security settings return 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "security_f2b_ignoreip": "not-an-ip" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "security_f2b_maxretry": 0 })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Valid security settings persist cleanly
+    let (st, _, updated) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({
+            "security_management_enabled": false,
+            "security_protected_ports": "22, 80, 443, 2222",
+            "security_f2b_bantime": "2h",
+            "security_f2b_findtime": "15m",
+            "security_f2b_maxretry": 5,
+            "security_f2b_ignoreip": "127.0.0.1/8, ::1"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["security_management_enabled"], false);
+    assert_eq!(updated["security_protected_ports"], "22, 80, 443, 2222");
+    assert_eq!(updated["security_f2b_bantime"], "2h");
+    assert_eq!(updated["security_f2b_findtime"], "15m");
+    assert_eq!(updated["security_f2b_maxretry"], 5);
+    assert_eq!(updated["security_f2b_ignoreip"], "127.0.0.1/8 ::1");
+
+    // Disabled management blocks mutating endpoints with 403
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/fail2ban/ban",
+        Some(&sa_cookie),
+        Some(json!({ "jail": "sshd", "ip": "203.0.113.10" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/firewall/rules",
+        Some(&sa_cookie),
+        Some(json!({ "action": "allow", "port": "8080", "proto": "tcp" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Re-enable management and test strict input validation
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "security_management_enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/fail2ban/ban",
+        Some(&sa_cookie),
+        Some(json!({ "jail": "sshd;id", "ip": "203.0.113.10" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/fail2ban/ban",
+        Some(&sa_cookie),
+        Some(json!({ "jail": "sshd", "ip": "bad-ip" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/firewall/rules",
+        Some(&sa_cookie),
+        Some(json!({ "action": "allow", "port": "8000:8100", "proto": "any" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // GET /api/security/config succeeds gracefully without Docker daemon
+    let (st, _, cfg) = send_req(&app, Method::GET, "/api/security/config", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cfg["management_enabled"], true);
+    assert_eq!(cfg["protected_ports"], json!([22, 80, 443, 2222]));
+    assert_eq!(cfg["defaults"]["f2b_maxretry"], 5);
+
+    // Container logs snapshot endpoint enforces admin RBAC and reports Docker unavailable cleanly
+    let (st, _, _) =
+        send_req(&app, Method::GET, "/api/containers/test-id/logs", Some(&user_cookie), None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) =
+        send_req(&app, Method::GET, "/api/containers/test-id/logs", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+}
