@@ -265,6 +265,9 @@ pub struct ProxyHost {
     pub enabled: bool,
     pub ssl_email: String,
     pub fail2ban_enabled: bool,
+    pub authelia_policy: String,
+    pub authelia_access: String,
+    pub authelia_bypass_paths: String,
     pub cert_exists: bool,
     pub is_protected: bool,
     pub created_at: i64,
@@ -284,6 +287,9 @@ pub struct ProxyHostPayload {
     pub enabled: Option<bool>,
     pub ssl_email: Option<String>,
     pub fail2ban_enabled: Option<bool>,
+    pub authelia_policy: Option<String>,
+    pub authelia_access: Option<String>,
+    pub authelia_bypass_paths: Option<String>,
     pub attach_container: Option<String>,
 }
 
@@ -610,13 +616,31 @@ pub fn derive_base_domain(admin_domain: Option<&str>) -> Option<String> {
     Some(raw)
 }
 
+pub fn is_authelia_proxy_host(forward_host: &str, forward_port: u16) -> bool {
+    let h = forward_host.trim().to_ascii_lowercase();
+    forward_port == crate::authelia::AUTHELIA_PORT
+        && h == crate::authelia::AUTHELIA_CONTAINER_NAME
+}
+
 pub fn is_stackydeck_proxy_host(forward_host: &str, forward_port: u16) -> bool {
     let h = forward_host.trim().to_lowercase();
-    forward_port == 3001
-        && (h == "stackydeck"
-            || h == "127.0.0.1"
-            || h == "localhost"
-            || h == "host.docker.internal")
+    is_authelia_proxy_host(forward_host, forward_port)
+        || (forward_port == 3001
+            && (h == "stackydeck"
+                || h == "127.0.0.1"
+                || h == "localhost"
+                || h == "host.docker.internal"))
+}
+
+fn is_admin_deck_host(
+    h: &ProxyHost,
+    homepage_id: Option<i64>,
+    authelia_id: Option<i64>,
+) -> bool {
+    h.is_protected
+        && Some(h.id) != homepage_id
+        && Some(h.id) != authelia_id
+        && !is_authelia_proxy_host(&h.forward_host, h.forward_port)
 }
 
 pub fn domain_exists(state: &AppState, domain: &str) -> bool {
@@ -668,6 +692,10 @@ fn conf_path(nginx_conf_dir: &std::path::Path, id: i64) -> PathBuf {
 }
 
 pub fn render_nginx_config(host: &ProxyHost) -> String {
+    render_nginx_config_with_authelia(host, false)
+}
+
+pub fn render_nginx_config_with_authelia(host: &ProxyHost, authelia_active: bool) -> String {
     if !host.enabled {
         return format!(
             "# StackyDeck proxy host #{} ({}) disabled\n",
@@ -686,6 +714,31 @@ pub fn render_nginx_config(host: &ProxyHost) -> String {
         "        proxy_http_version 1.1;\n"
     };
 
+    let authelia_buffers = if is_authelia_proxy_host(&host.forward_host, host.forward_port) {
+        "        proxy_buffer_size 128k;\n        proxy_buffers 4 256k;\n        proxy_busy_buffers_size 256k;\n"
+    } else {
+        ""
+    };
+
+    let use_authelia =
+        authelia_active && !host.is_protected && host.authelia_policy != "none";
+
+    let authz_location_block = if use_authelia {
+        format!(
+            "    location /internal/authelia/authz {{\n        internal;\n        set $upstream_authelia http://{authelia_host}:{authelia_port}/api/authz/auth-request;\n        proxy_pass $upstream_authelia;\n        proxy_pass_request_body off;\n        proxy_set_header Content-Length \"\";\n        proxy_set_header Connection \"\";\n        proxy_set_header X-Original-Method $request_method;\n        proxy_set_header X-Original-URL $scheme://$http_host$request_uri;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Host $http_host;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_set_header X-Forwarded-URI $request_uri;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_next_upstream error timeout invalid_header http_500 http_502 http_503 http_504;\n        proxy_read_timeout 60s;\n    }}\n\n",
+            authelia_host = crate::authelia::AUTHELIA_CONTAINER_NAME,
+            authelia_port = crate::authelia::AUTHELIA_PORT,
+        )
+    } else {
+        String::new()
+    };
+
+    let auth_directives = if use_authelia {
+        "        auth_request /internal/authelia/authz;\n        auth_request_set $authelia_user $upstream_http_remote_user;\n        auth_request_set $authelia_groups $upstream_http_remote_groups;\n        auth_request_set $authelia_name $upstream_http_remote_name;\n        auth_request_set $authelia_email $upstream_http_remote_email;\n        auth_request_set $authelia_redirection_url $upstream_http_location;\n        error_page 401 =302 $authelia_redirection_url;\n        proxy_set_header Remote-User $authelia_user;\n        proxy_set_header Remote-Groups $authelia_groups;\n        proxy_set_header Remote-Name $authelia_name;\n        proxy_set_header Remote-Email $authelia_email;\n"
+    } else {
+        ""
+    };
+
     let custom = if host.custom_nginx.trim().is_empty() {
         String::new()
     } else {
@@ -698,7 +751,7 @@ pub fn render_nginx_config(host: &ProxyHost) -> String {
     };
 
     let location_block = format!(
-        "    location / {{\n        set $upstream {upstream};\n        proxy_pass $upstream;\n{ws_block}        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_read_timeout 300s;\n        proxy_send_timeout 300s;\n    }}\n"
+        "{authz_location_block}    location / {{\n{auth_directives}        set $upstream {upstream};\n        proxy_pass $upstream;\n{ws_block}{authelia_buffers}        proxy_set_header Host $host;\n        proxy_set_header X-Real-IP $remote_addr;\n        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n        proxy_set_header X-Forwarded-Proto $scheme;\n        proxy_read_timeout 300s;\n        proxy_send_timeout 300s;\n    }}\n"
     );
 
     let access_log_line = if host.fail2ban_enabled {
@@ -734,7 +787,7 @@ pub fn render_nginx_config(host: &ProxyHost) -> String {
 fn load_host_by_id(state: &AppState, id: i64) -> Result<Option<ProxyHost>, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     conn.query_row(
-        "SELECT id, domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at, fail2ban_enabled
+        "SELECT id, domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at, fail2ban_enabled, authelia_policy, authelia_access, authelia_bypass_paths
          FROM proxy_hosts WHERE id = ?1",
         [id],
         |row| {
@@ -764,6 +817,9 @@ fn load_host_by_id(state: &AppState, id: i64) -> Result<Option<ProxyHost>, Strin
                 enabled: row.get::<_, i64>(10)? != 0,
                 ssl_email: row.get(11)?,
                 fail2ban_enabled: row.get::<_, i64>(14)? != 0,
+                authelia_policy: row.get::<_, String>(15).unwrap_or_else(|_| "none".to_string()),
+                authelia_access: row.get::<_, String>(16).unwrap_or_else(|_| "all".to_string()),
+                authelia_bypass_paths: row.get::<_, String>(17).unwrap_or_default(),
                 cert_exists,
                 is_protected,
                 created_at: row.get(12)?,
@@ -779,7 +835,7 @@ pub fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
     let conn = state.db.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT id, domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at, fail2ban_enabled
+            "SELECT id, domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, created_at, updated_at, fail2ban_enabled, authelia_policy, authelia_access, authelia_bypass_paths
              FROM proxy_hosts ORDER BY id ASC",
         )
         .map_err(|e| e.to_string())?;
@@ -812,6 +868,9 @@ pub fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
                 enabled: row.get::<_, i64>(10)? != 0,
                 ssl_email: row.get(11)?,
                 fail2ban_enabled: row.get::<_, i64>(14)? != 0,
+                authelia_policy: row.get::<_, String>(15).unwrap_or_else(|_| "none".to_string()),
+                authelia_access: row.get::<_, String>(16).unwrap_or_else(|_| "all".to_string()),
+                authelia_bypass_paths: row.get::<_, String>(17).unwrap_or_default(),
                 cert_exists,
                 is_protected,
                 created_at: row.get(12)?,
@@ -820,7 +879,8 @@ pub fn load_all_hosts(state: &AppState) -> Result<Vec<ProxyHost>, String> {
         })
         .map_err(|e| e.to_string())?;
 
-    Ok(rows.filter_map(Result::ok).collect())
+    let list: Vec<ProxyHost> = rows.filter_map(Result::ok).collect();
+    Ok(list)
 }
 
 async fn test_and_reload_nginx(state: &AppState) -> Result<String, String> {
@@ -856,7 +916,8 @@ async fn test_and_reload_nginx(state: &AppState) -> Result<String, String> {
 async fn write_and_apply_host(state: &AppState, host: &ProxyHost) -> Result<String, String> {
     let path = conf_path(&state.config.nginx_conf_dir, host.id);
     let previous = fs::read_to_string(&path).ok();
-    let rendered = render_nginx_config(host);
+    let authelia_active = crate::authelia::effective_authelia_enabled(state);
+    let rendered = render_nginx_config_with_authelia(host, authelia_active);
 
     fs::write(&path, &rendered).map_err(|e| format!("Failed to write Nginx config: {e}"))?;
 
@@ -879,10 +940,11 @@ async fn write_and_apply_host(state: &AppState, host: &ProxyHost) -> Result<Stri
 
 /// Regenerates all proxy and redirect host files on startup to guarantee disk matches SQLite.
 pub async fn sync_all_configs(state: &AppState) {
+    let authelia_active = crate::authelia::effective_authelia_enabled(state);
     if let Ok(hosts) = load_all_hosts(state) {
         for h in &hosts {
             let path = conf_path(&state.config.nginx_conf_dir, h.id);
-            let _ = fs::write(&path, render_nginx_config(h));
+            let _ = fs::write(&path, render_nginx_config_with_authelia(h, authelia_active));
         }
     }
     if let Ok(redirects) = load_all_redirects(state) {
@@ -910,6 +972,7 @@ pub async fn bootstrap_admin_host(state: AppState) {
     // Reuse existing protected non-homepage admin host (including after base_domain migration)
     // instead of recreating a stale STACKYDECK_ADMIN_DOMAIN entry.
     let homepage_id = crate::settings::read_homepage_proxy_host_id(&state);
+    let authelia_id = crate::authelia::read_authelia_proxy_host_id(&state);
     let existing_id = load_all_hosts(&state).ok().and_then(|hosts| {
         hosts
             .iter()
@@ -917,7 +980,7 @@ pub async fn bootstrap_admin_host(state: AppState) {
             .or_else(|| {
                 hosts
                     .iter()
-                    .find(|h| h.is_protected && Some(h.id) != homepage_id)
+                    .find(|h| is_admin_deck_host(h, homepage_id, authelia_id))
             })
             .map(|h| h.id)
     });
@@ -973,11 +1036,12 @@ pub async fn bootstrap_admin_host(state: AppState) {
 
 pub fn effective_admin_domain(state: &AppState) -> Option<String> {
     let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let authelia_id = crate::authelia::read_authelia_proxy_host_id(state);
     let base_dom = crate::settings::effective_base_domain(state);
     if let Ok(hosts) = load_all_hosts(state) {
         let candidates: Vec<ProxyHost> = hosts
             .into_iter()
-            .filter(|h| h.is_protected && Some(h.id) != homepage_id)
+            .filter(|h| is_admin_deck_host(h, homepage_id, authelia_id))
             .collect();
         let chosen = base_dom
             .as_deref()
@@ -1010,13 +1074,14 @@ pub async fn migrate_protected_admin_hosts(
     sync_ssl: bool,
 ) -> Vec<DomainMigrationCandidate> {
     let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let authelia_id = crate::authelia::read_authelia_proxy_host_id(state);
     let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
     let Ok(hosts) = load_all_hosts(state) else {
         return Vec::new();
     };
     let mut updated = Vec::new();
     for mut host in hosts {
-        if !host.is_protected || Some(host.id) == homepage_id {
+        if !is_admin_deck_host(&host, homepage_id, authelia_id) {
             continue;
         }
         let Some(new_domains) = rewrite_host_domains(&host.domains, old_base, new_base) else {
@@ -1305,7 +1370,7 @@ pub async fn migrate_base_domain_hosts(
             migration_errors += 1;
             continue;
         }
-        if host.is_protected && Some(host.id) != homepage_id {
+        if is_admin_deck_host(&host, homepage_id, crate::authelia::read_authelia_proxy_host_id(&state)) {
             migrated_admin_host = true;
         }
         logs.push(format!("[{old_label} -> {new_label}] Proxy host updated."));
@@ -1449,6 +1514,7 @@ pub async fn cli_recover_domain(
 
     let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
     let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let authelia_id = crate::authelia::read_authelia_proxy_host_id(state);
     let cert_exists = cert_path(&state.config.letsencrypt_dir, &domain).exists();
     let ssl_enabled = !no_ssl && cert_exists;
     let force_ssl = !no_ssl;
@@ -1457,7 +1523,7 @@ pub async fn cli_recover_domain(
     let existing_id = load_all_hosts(state).ok().and_then(|hosts| {
         hosts
             .iter()
-            .find(|h| h.is_protected && Some(h.id) != homepage_id)
+            .find(|h| is_admin_deck_host(h, homepage_id, authelia_id))
             .map(|h| h.id)
     });
 
@@ -1568,6 +1634,7 @@ pub fn homepage_host_ssl_active(state: &AppState) -> bool {
 
 pub fn effective_admin_deck_url(state: &AppState) -> Option<String> {
     let homepage_id = crate::settings::read_homepage_proxy_host_id(state);
+    let authelia_id = crate::authelia::read_authelia_proxy_host_id(state);
     let homepage_dom = crate::settings::effective_homepage_domain(state);
     let admin_dom_cfg = state
         .config
@@ -1580,7 +1647,7 @@ pub fn effective_admin_deck_url(state: &AppState) -> Option<String> {
     if let Ok(hosts) = load_all_hosts(state) {
         let candidates: Vec<ProxyHost> = hosts
             .into_iter()
-            .filter(|h| h.is_protected && Some(h.id) != homepage_id)
+            .filter(|h| is_admin_deck_host(h, homepage_id, authelia_id))
             .collect();
         let chosen = base_dom
             .as_deref()
@@ -1705,6 +1772,7 @@ pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
                     .into_iter()
                     .find(|h| {
                         h.is_protected
+                            && !is_authelia_proxy_host(&h.forward_host, h.forward_port)
                             && !h.domains.iter().any(|d| is_admin_domain(d))
                             && h.domains.iter().any(|d| d.eq_ignore_ascii_case(&domain))
                     })
@@ -1753,6 +1821,164 @@ pub async fn sync_homepage_host(state: &AppState) -> Result<(), String> {
             vec![domain.clone()],
             email,
             "homepage",
+        );
+    }
+
+    Ok(())
+}
+
+pub fn authelia_host_ssl_active(state: &AppState) -> bool {
+    let host_opt = crate::authelia::read_authelia_proxy_host_id(state)
+        .and_then(|id| load_host_by_id(state, id).ok().flatten())
+        .or_else(|| {
+            let dom = crate::authelia::effective_authelia_domain(state)?;
+            load_all_hosts(state).ok()?.into_iter().find(|h| {
+                is_authelia_proxy_host(&h.forward_host, h.forward_port)
+                    && h.domains.iter().any(|d| d.eq_ignore_ascii_case(&dom))
+            })
+        });
+    match host_opt {
+        Some(h) => h.enabled && h.ssl_enabled && h.cert_exists,
+        None => false,
+    }
+}
+
+pub fn authelia_domain_conflicts_with_other_host(state: &AppState, domain: &str) -> bool {
+    let needle = domain.trim().to_lowercase();
+    let managed_id = crate::authelia::read_authelia_proxy_host_id(state);
+    load_all_hosts(state)
+        .ok()
+        .map(|hosts| {
+            hosts.into_iter().any(|h| {
+                Some(h.id) != managed_id
+                    && !is_authelia_proxy_host(&h.forward_host, h.forward_port)
+                    && h.domains.iter().any(|d| d.eq_ignore_ascii_case(&needle))
+            })
+        })
+        .unwrap_or(false)
+}
+
+pub async fn sync_authelia_proxy_host(state: &AppState) -> Result<(), String> {
+    let enabled = crate::authelia::effective_authelia_enabled(state);
+    let domain_opt = crate::authelia::effective_authelia_domain(state);
+    let admin_dom_eff = effective_admin_domain(state);
+    let hp_dom_eff = crate::settings::effective_homepage_domain(state);
+
+    if !enabled || domain_opt.is_none() {
+        if let Some(host_id) = crate::authelia::read_authelia_proxy_host_id(state) {
+            if let Ok(Some(host)) = load_host_by_id(state, host_id) {
+                if is_authelia_proxy_host(&host.forward_host, host.forward_port) {
+                    let path = conf_path(&state.config.nginx_conf_dir, host_id);
+                    let _ = fs::remove_file(&path);
+                    if let Ok(conn) = state.db.lock() {
+                        let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [host_id]);
+                    }
+                }
+            }
+            let _ = crate::authelia::write_authelia_proxy_host_id(state, None);
+            let _ = test_and_reload_nginx(state).await;
+        }
+        return Ok(());
+    }
+
+    let domain = domain_opt.unwrap();
+    if admin_dom_eff
+        .as_deref()
+        .map(|a| a.eq_ignore_ascii_case(&domain))
+        .unwrap_or(false)
+    {
+        return Err("Authelia domain cannot match the StackyDeck admin domain.".to_string());
+    }
+    if crate::settings::effective_homepage_enabled(state)
+        && hp_dom_eff
+            .as_deref()
+            .map(|h| h.eq_ignore_ascii_case(&domain))
+            .unwrap_or(false)
+    {
+        return Err("Authelia domain cannot match the standalone homepage domain.".to_string());
+    }
+    if authelia_domain_conflicts_with_other_host(state, &domain) {
+        return Err(format!(
+            "Domain '{domain}' is already used by another proxy host."
+        ));
+    }
+
+    let email = crate::settings::effective_ssl_email(state).unwrap_or_default();
+    let cert_exists = cert_path(&state.config.letsencrypt_dir, &domain).exists();
+    let now = Utc::now().timestamp();
+    let target_host = crate::authelia::AUTHELIA_CONTAINER_NAME;
+    let target_port = crate::authelia::AUTHELIA_PORT as i64;
+
+    let existing_id = crate::authelia::read_authelia_proxy_host_id(state)
+        .and_then(|id| load_host_by_id(state, id).ok().flatten())
+        .filter(|h| is_authelia_proxy_host(&h.forward_host, h.forward_port))
+        .map(|h| h.id)
+        .or_else(|| {
+            load_all_hosts(state).ok().and_then(|hosts| {
+                hosts
+                    .into_iter()
+                    .find(|h| is_authelia_proxy_host(&h.forward_host, h.forward_port))
+                    .map(|h| h.id)
+            })
+        });
+
+    let host_id = match existing_id {
+        Some(id) => {
+            let conn = state.db.lock().map_err(|e| e.to_string())?;
+            conn.execute(
+                "UPDATE proxy_hosts
+                 SET domains = ?1, scheme = 'http', forward_host = ?2, forward_port = ?3,
+                     ssl_enabled = ?4, force_ssl = 1, enabled = 1, ssl_email = ?5,
+                     authelia_policy = 'none', authelia_access = 'all', authelia_bypass_paths = '',
+                     updated_at = ?6
+                 WHERE id = ?7",
+                rusqlite::params![
+                    domain,
+                    target_host,
+                    target_port,
+                    if cert_exists { 1 } else { 0 },
+                    email,
+                    now,
+                    id
+                ],
+            )
+            .map_err(|e| format!("Failed to update Authelia proxy host: {e}"))?;
+            id
+        }
+        None => {
+            let conn = state.db.lock().map_err(|e| e.to_string())?;
+            conn.execute(
+                "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, authelia_policy, authelia_access, authelia_bypass_paths, created_at, updated_at)
+                 VALUES (?1, 'http', ?2, ?3, ?4, 1, 0, '10m', '', 1, ?5, 'none', 'all', '', ?6, ?6)",
+                rusqlite::params![
+                    domain,
+                    target_host,
+                    target_port,
+                    if cert_exists { 1 } else { 0 },
+                    email,
+                    now
+                ],
+            )
+            .map_err(|e| format!("Failed to create Authelia proxy host: {e}"))?;
+            conn.last_insert_rowid()
+        }
+    };
+
+    crate::authelia::write_authelia_proxy_host_id(state, Some(host_id))?;
+
+    let host = load_host_by_id(state, host_id)?
+        .ok_or_else(|| "Authelia proxy host disappeared after save.".to_string())?;
+
+    write_and_apply_host(state, &host).await?;
+    tracing::info!("Authelia SSO proxy host configured for {domain} -> {target_host}:{target_port}");
+
+    if !host.cert_exists && email_regex().is_match(&email) && state.docker.is_some() {
+        spawn_background_certbot(
+            state.clone(),
+            host_id,
+            vec![domain.clone()],
+            email,
+            "authelia",
         );
     }
 
@@ -2266,12 +2492,36 @@ pub async fn create_host_internal(
     let enabled = payload.enabled.unwrap_or(true);
     let ssl_email = payload.ssl_email.unwrap_or_default().trim().to_string();
     let fail2ban_enabled = payload.fail2ban_enabled.unwrap_or(false);
+    let is_protected_new = is_stackydeck_proxy_host(&forward_host, payload.forward_port);
+    let authelia_policy = if is_protected_new {
+        "none".to_string()
+    } else {
+        crate::authelia::validate_authelia_policy(
+            payload.authelia_policy.as_deref().unwrap_or("none"),
+        )?
+        .to_string()
+    };
+    let authelia_access = if is_protected_new {
+        "all".to_string()
+    } else {
+        crate::authelia::validate_authelia_access(
+            payload.authelia_access.as_deref().unwrap_or("all"),
+        )?
+        .to_string()
+    };
+    let authelia_bypass_paths = if is_protected_new {
+        String::new()
+    } else {
+        crate::authelia::normalize_bypass_paths(
+            payload.authelia_bypass_paths.as_deref().unwrap_or(""),
+        )?
+    };
 
     let id: i64 = {
         let conn = state.db.lock().map_err(|e| e.to_string())?;
         conn.execute(
-            "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, fail2ban_enabled, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+            "INSERT INTO proxy_hosts (domains, scheme, forward_host, forward_port, ssl_enabled, force_ssl, websockets, client_max_body_size, custom_nginx, enabled, ssl_email, fail2ban_enabled, authelia_policy, authelia_access, authelia_bypass_paths, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)",
             rusqlite::params![
                 domains_csv,
                 scheme,
@@ -2284,6 +2534,9 @@ pub async fn create_host_internal(
                 if enabled { 1 } else { 0 },
                 ssl_email,
                 if fail2ban_enabled { 1 } else { 0 },
+                authelia_policy,
+                authelia_access,
+                authelia_bypass_paths,
                 now
             ],
         )
@@ -2303,6 +2556,13 @@ pub async fn create_host_internal(
     }
 
     let _ = remove_ignored_container_internal(&state.db, &forward_host);
+
+    if !is_protected_new
+        && host.authelia_policy != "none"
+        && crate::authelia::effective_authelia_enabled(state)
+    {
+        let _ = crate::authelia::sync_authelia(state, true).await;
+    }
 
     Ok(host)
 }
@@ -2348,6 +2608,63 @@ pub async fn update_host(
     let forward_host = payload.forward_host.trim().to_string();
     let forward_port = payload.forward_port;
     let is_protected = is_stackydeck_proxy_host(&forward_host, forward_port);
+    let authelia_policy = if is_protected {
+        "none".to_string()
+    } else {
+        match crate::authelia::validate_authelia_policy(
+            payload
+                .authelia_policy
+                .as_deref()
+                .unwrap_or(&existing.authelia_policy),
+        ) {
+            Ok(v) => v.to_string(),
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    };
+    let authelia_access = if is_protected {
+        "all".to_string()
+    } else {
+        match crate::authelia::validate_authelia_access(
+            payload
+                .authelia_access
+                .as_deref()
+                .unwrap_or(&existing.authelia_access),
+        ) {
+            Ok(v) => v.to_string(),
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    };
+    let authelia_bypass_paths = if is_protected {
+        String::new()
+    } else {
+        match crate::authelia::normalize_bypass_paths(
+            payload
+                .authelia_bypass_paths
+                .as_deref()
+                .unwrap_or(&existing.authelia_bypass_paths),
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    };
     let now = Utc::now().timestamp();
     let updated = ProxyHost {
         id,
@@ -2373,6 +2690,9 @@ pub async fn update_host(
             .trim()
             .to_string(),
         fail2ban_enabled: payload.fail2ban_enabled.unwrap_or(existing.fail2ban_enabled),
+        authelia_policy,
+        authelia_access,
+        authelia_bypass_paths,
         cert_exists: !domains.is_empty()
             && cert_path(&state.config.letsencrypt_dir, &domains[0]).exists(),
         is_protected,
@@ -2392,8 +2712,8 @@ pub async fn update_host(
         let conn = state.db.lock().unwrap();
         let _ = conn.execute(
             "UPDATE proxy_hosts
-             SET domains = ?1, scheme = ?2, forward_host = ?3, forward_port = ?4, force_ssl = ?5, websockets = ?6, client_max_body_size = ?7, custom_nginx = ?8, enabled = ?9, ssl_email = ?10, fail2ban_enabled = ?11, updated_at = ?12
-             WHERE id = ?13",
+             SET domains = ?1, scheme = ?2, forward_host = ?3, forward_port = ?4, force_ssl = ?5, websockets = ?6, client_max_body_size = ?7, custom_nginx = ?8, enabled = ?9, ssl_email = ?10, fail2ban_enabled = ?11, authelia_policy = ?12, authelia_access = ?13, authelia_bypass_paths = ?14, updated_at = ?15
+             WHERE id = ?16",
             rusqlite::params![
                 updated.domains.join(","),
                 updated.scheme,
@@ -2406,10 +2726,24 @@ pub async fn update_host(
                 if updated.enabled { 1 } else { 0 },
                 updated.ssl_email,
                 if updated.fail2ban_enabled { 1 } else { 0 },
+                updated.authelia_policy,
+                updated.authelia_access,
+                updated.authelia_bypass_paths,
                 now,
                 id
             ],
         );
+    }
+
+    if !is_protected && crate::authelia::effective_authelia_enabled(&state) {
+        let authelia_changed = existing.authelia_policy != updated.authelia_policy
+            || existing.authelia_access != updated.authelia_access
+            || existing.authelia_bypass_paths != updated.authelia_bypass_paths
+            || existing.domains != updated.domains
+            || existing.enabled != updated.enabled;
+        if authelia_changed {
+            let _ = crate::authelia::sync_authelia(&state, true).await;
+        }
     }
 
     Json(updated).into_response()
@@ -2435,6 +2769,9 @@ pub async fn delete_host(State(state): State<AppState>, Path(id): Path<i64>) -> 
         let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [id]);
     }
     let _ = test_and_reload_nginx(&state).await;
+    if crate::authelia::effective_authelia_enabled(&state) {
+        let _ = crate::authelia::sync_authelia(&state, true).await;
+    }
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
@@ -2509,7 +2846,11 @@ pub async fn bulk_hosts_action(
                     db_ids.push(id);
                 } else {
                     host.enabled = action == "enable";
-                    if let Err(e) = fs::write(&path, render_nginx_config(&host)) {
+                    let authelia_active = crate::authelia::effective_authelia_enabled(&state);
+                    if let Err(e) = fs::write(
+                        &path,
+                        render_nginx_config_with_authelia(&host, authelia_active),
+                    ) {
                         errors.push(format!("Host #{id}: failed to write Nginx config: {e}"));
                         continue;
                     }
@@ -2554,6 +2895,9 @@ pub async fn bulk_hosts_action(
                     );
                 }
             }
+        }
+        if crate::authelia::effective_authelia_enabled(&state) {
+            let _ = crate::authelia::sync_authelia(&state, true).await;
         }
     }
 
@@ -3347,6 +3691,9 @@ mod tests {
             enabled: true,
             ssl_email: "admin@example.be".into(),
             fail2ban_enabled: false,
+            authelia_policy: "none".into(),
+            authelia_access: "all".into(),
+            authelia_bypass_paths: String::new(),
             cert_exists: true,
             is_protected: false,
             created_at: 0,
@@ -3359,6 +3706,59 @@ mod tests {
         assert!(conf.contains("resolver 127.0.0.11"));
         assert!(conf.contains("/etc/letsencrypt/live/app.example.be/fullchain.pem"));
         assert!(!conf.contains("fail2ban-access.log"));
+        assert!(!conf.contains("auth_request /internal/authelia/authz;"));
+    }
+
+    #[test]
+    fn renders_nginx_config_with_authelia_forward_auth() {
+        let host = ProxyHost {
+            id: 99,
+            domains: vec!["notes.example.be".into()],
+            scheme: "http".into(),
+            forward_host: "memos".into(),
+            forward_port: 5230,
+            ssl_enabled: true,
+            force_ssl: true,
+            websockets: true,
+            client_max_body_size: "50m".into(),
+            custom_nginx: "".into(),
+            enabled: true,
+            ssl_email: "admin@example.be".into(),
+            fail2ban_enabled: false,
+            authelia_policy: "two_factor".into(),
+            authelia_access: "admins".into(),
+            authelia_bypass_paths: "/api/".into(),
+            cert_exists: true,
+            is_protected: false,
+            created_at: 0,
+            updated_at: 0,
+        };
+        let active_conf = render_nginx_config_with_authelia(&host, true);
+        assert!(active_conf.contains("location /internal/authelia/authz"));
+        assert!(active_conf.contains("auth_request /internal/authelia/authz;"));
+        assert!(active_conf.contains("proxy_set_header Remote-User $authelia_user;"));
+        assert!(active_conf.contains("proxy_set_header Remote-Groups $authelia_groups;"));
+        assert!(active_conf.contains("error_page 401 =302 $authelia_redirection_url;"));
+
+        let disabled_conf = render_nginx_config_with_authelia(&host, false);
+        assert!(!disabled_conf.contains("auth_request /internal/authelia/authz;"));
+
+        let protected_host = ProxyHost {
+            is_protected: true,
+            ..host.clone()
+        };
+        assert!(!render_nginx_config_with_authelia(&protected_host, true)
+            .contains("auth_request /internal/authelia/authz;"));
+
+        let portal_host = ProxyHost {
+            forward_host: "stackydeck-authelia".into(),
+            forward_port: 9091,
+            authelia_policy: "none".into(),
+            is_protected: true,
+            ..host
+        };
+        assert!(render_nginx_config_with_authelia(&portal_host, true)
+            .contains("proxy_buffer_size 128k;"));
     }
 
     #[test]
@@ -3377,6 +3777,9 @@ mod tests {
             enabled: true,
             ssl_email: "admin@example.be".into(),
             fail2ban_enabled: true,
+            authelia_policy: "none".into(),
+            authelia_access: "all".into(),
+            authelia_bypass_paths: String::new(),
             cert_exists: true,
             is_protected: false,
             created_at: 0,

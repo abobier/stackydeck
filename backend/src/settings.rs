@@ -845,6 +845,13 @@ pub struct SettingsResponse {
     pub security_f2b_findtime: String,
     pub security_f2b_maxretry: u32,
     pub security_f2b_ignoreip: String,
+    pub authelia_enabled: bool,
+    pub authelia_domain: String,
+    pub effective_authelia_domain: Option<String>,
+    pub authelia_default_policy: String,
+    pub authelia_ssl_active: bool,
+    pub authelia_url: Option<String>,
+    pub authelia_warning: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -880,12 +887,16 @@ pub struct UpdateSettingsPayload {
     pub security_f2b_findtime: Option<String>,
     pub security_f2b_maxretry: Option<i64>,
     pub security_f2b_ignoreip: Option<String>,
+    pub authelia_enabled: Option<bool>,
+    pub authelia_domain: Option<String>,
+    pub authelia_default_policy: Option<String>,
 }
 
 fn build_response(
     state: &AppState,
     homepage_proxy_warning: Option<String>,
     fallback_404_warning: Option<String>,
+    authelia_warning: Option<String>,
     base_domain_migration: Option<crate::proxy::BaseDomainMigrationInfo>,
     new_admin_url: Option<String>,
 ) -> SettingsResponse {
@@ -976,6 +987,24 @@ fn build_response(
         security_f2b_findtime: effective_security_f2b_findtime(state),
         security_f2b_maxretry: effective_security_f2b_maxretry(state),
         security_f2b_ignoreip: effective_security_f2b_ignoreip(state),
+        authelia_enabled: crate::authelia::effective_authelia_enabled(state),
+        authelia_domain: crate::authelia::raw_authelia_domain(state),
+        effective_authelia_domain: crate::authelia::effective_authelia_domain(state),
+        authelia_default_policy: crate::authelia::effective_authelia_default_policy(state),
+        authelia_ssl_active: crate::proxy::authelia_host_ssl_active(state),
+        authelia_url: if crate::authelia::effective_authelia_enabled(state) {
+            crate::authelia::effective_authelia_domain(state).map(|dom| {
+                let scheme = if crate::proxy::authelia_host_ssl_active(state) {
+                    "https"
+                } else {
+                    "http"
+                };
+                format!("{scheme}://{dom}")
+            })
+        } else {
+            None
+        },
+        authelia_warning,
     }
 }
 
@@ -1017,6 +1046,12 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
                     .to_string(),
             );
         }
+    }
+    if let Some(domain) = p.authelia_domain.as_deref() {
+        crate::authelia::validate_authelia_domain_input(domain)?;
+    }
+    if let Some(policy) = p.authelia_default_policy.as_deref() {
+        crate::authelia::validate_authelia_default_policy(policy)?;
     }
     if let Some(mode) = p.fallback_404_mode.as_deref() {
         let t = mode.trim().to_lowercase();
@@ -1116,7 +1151,7 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
 }
 
 pub async fn get_settings(State(state): State<AppState>) -> Response {
-    Json(build_response(&state, None, None, None, None)).into_response()
+    Json(build_response(&state, None, None, None, None, None)).into_response()
 }
 
 pub async fn update_settings(
@@ -1644,6 +1679,81 @@ pub async fn update_settings(
         }
     }
 
+    // Validate Authelia enablement preconditions before persisting
+    let target_authelia_enabled = payload
+        .authelia_enabled
+        .unwrap_or_else(|| crate::authelia::effective_authelia_enabled(&state));
+    let target_base_domain = effective_base_domain(&state);
+    if target_authelia_enabled {
+        let Some(base_b) = target_base_domain.as_deref() else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "Base domain must be configured before enabling Authelia SSO."
+                })),
+            )
+                .into_response();
+        };
+        let raw_auth_dom = payload
+            .authelia_domain
+            .clone()
+            .unwrap_or_else(|| crate::authelia::raw_authelia_domain(&state));
+        let Some(resolved_auth_dom) =
+            crate::authelia::resolve_authelia_domain(&raw_auth_dom, Some(base_b))
+        else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": "Invalid Authelia domain configuration."
+                })),
+            )
+                .into_response();
+        };
+        if crate::proxy::authelia_domain_conflicts_with_other_host(&state, &resolved_auth_dom) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "error": format!("Domain '{resolved_auth_dom}' is already used by another proxy host.")
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(enabled) = payload.authelia_enabled {
+        let val = if enabled { "true" } else { "false" };
+        if let Err(e) = write_setting(&state.db, "authelia_enabled", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(dom) = payload.authelia_domain.as_deref() {
+        if let Err(e) = write_setting(&state.db, "authelia_domain", &dom.trim().to_ascii_lowercase())
+        {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(policy) = payload.authelia_default_policy.as_deref() {
+        if let Ok(norm) = crate::authelia::validate_authelia_default_policy(policy) {
+            if let Err(e) = write_setting(&state.db, "authelia_default_policy", norm) {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
     if let Some(env_raw) = payload.global_env.as_deref() {
         if let Err(e) = write_setting_raw(&state.db, "global_env", env_raw) {
             return (
@@ -1779,6 +1889,20 @@ pub async fn update_settings(
         None
     };
 
+    let authelia_warning = if payload.authelia_enabled.is_some()
+        || payload.authelia_domain.is_some()
+        || payload.authelia_default_policy.is_some()
+        || payload.base_domain.is_some()
+        || payload.ssl_email.is_some()
+    {
+        match crate::authelia::sync_authelia(&state, true).await {
+            Ok(st) => st.warning,
+            Err(e) => Some(e),
+        }
+    } else {
+        None
+    };
+
     let new_admin_url = if migrated_admin {
         crate::proxy::effective_admin_deck_url(&state)
     } else {
@@ -1789,6 +1913,7 @@ pub async fn update_settings(
         &state,
         homepage_proxy_warning,
         fallback_404_warning,
+        authelia_warning,
         base_domain_migration,
         new_admin_url,
     ))

@@ -38,6 +38,9 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import StickyPageHeader from '../components/StickyPageHeader';
 import { useI18n } from '../i18n';
 import type {
+  AutheliaAccess,
+  AutheliaPolicy,
+  AutheliaStatus,
   BaseDomainMigrationInfo,
   BulkProxyActionResponse,
   ContainerInfo,
@@ -76,6 +79,9 @@ interface HostForm {
   force_ssl: boolean;
   websockets: boolean;
   fail2ban_enabled: boolean;
+  authelia_policy: AutheliaPolicy;
+  authelia_access: AutheliaAccess;
+  authelia_bypass_paths: string;
   client_max_body_size: string;
   custom_nginx: string;
   enabled: boolean;
@@ -89,6 +95,9 @@ const EMPTY_FORM: HostForm = {
   force_ssl: true,
   websockets: false,
   fail2ban_enabled: false,
+  authelia_policy: 'none',
+  authelia_access: 'all',
+  authelia_bypass_paths: '',
   client_max_body_size: '50m',
   custom_nginx: '',
   enabled: true,
@@ -258,11 +267,13 @@ export default function Proxy({
   const [assistantAttachNet, setAssistantAttachNet] = useState(false);
   const [assistantWebsockets, setAssistantWebsockets] = useState(false);
   const [assistantFail2ban, setAssistantFail2ban] = useState(false);
+  const [assistantAutheliaPolicy, setAssistantAutheliaPolicy] = useState<AutheliaPolicy>('none');
   const [assistantIssueSsl, setAssistantIssueSsl] = useState(false);
   const [assistantSslEmail, setAssistantSslEmail] = useState('');
   const [assistantForceSsl, setAssistantForceSsl] = useState(true);
   const [assistantError, setAssistantError] = useState<string | null>(null);
   const [fail2banInfo, setFail2banInfo] = useState<ProxyFail2banInfo | null>(null);
+  const [autheliaStatus, setAutheliaStatus] = useState<AutheliaStatus | null>(null);
   const [showFail2banModal, setShowFail2banModal] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -314,13 +325,14 @@ export default function Proxy({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [h, r, c, pm, f2b, ign] = await Promise.all([
+      const [h, r, c, pm, f2b, ign, authSt] = await Promise.all([
         apiRequest<ProxyHost[]>('/api/proxy/hosts'),
         apiRequest<RedirectHost[]>('/api/proxy/redirects').catch(() => []),
         apiRequest<ContainerInfo[]>('/api/containers?stats=false').catch(() => []),
         apiRequest<BaseDomainMigrationInfo[]>('/api/proxy/pending-migrations').catch(() => []),
         apiRequest<ProxyFail2banInfo>('/api/proxy/fail2ban-info').catch(() => null),
         apiRequest<string[]>('/api/proxy/ignored-containers').catch(() => []),
+        apiRequest<AutheliaStatus>('/api/authelia/status').catch(() => null),
       ]);
       setHosts(h);
       setRedirects(r);
@@ -328,6 +340,7 @@ export default function Proxy({
       setPendingMigrations(pm);
       setFail2banInfo(f2b);
       setIgnoredContainers(ign);
+      setAutheliaStatus(authSt);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
     } finally {
@@ -355,6 +368,9 @@ export default function Proxy({
       force_ssl: h.force_ssl,
       websockets: h.websockets,
       fail2ban_enabled: Boolean(h.fail2ban_enabled),
+      authelia_policy: h.authelia_policy ?? 'none',
+      authelia_access: h.authelia_access ?? 'all',
+      authelia_bypass_paths: h.authelia_bypass_paths ?? '',
       client_max_body_size: h.client_max_body_size,
       custom_nginx: h.custom_nginx,
       enabled: h.enabled,
@@ -377,6 +393,9 @@ export default function Proxy({
       force_ssl: form.force_ssl,
       websockets: form.websockets,
       fail2ban_enabled: form.fail2ban_enabled,
+      authelia_policy: editing?.is_protected ? 'none' : form.authelia_policy,
+      authelia_access: editing?.is_protected ? 'all' : form.authelia_access,
+      authelia_bypass_paths: editing?.is_protected ? '' : form.authelia_bypass_paths.trim(),
       client_max_body_size: form.client_max_body_size.trim() || '50m',
       custom_nginx: form.custom_nginx,
       enabled: form.enabled,
@@ -603,6 +622,7 @@ export default function Proxy({
     setAssistantAttachNet(!c.networks.includes('stackydeck-net'));
     setAssistantWebsockets(false);
     setAssistantFail2ban(false);
+    setAssistantAutheliaPolicy('none');
     setAssistantSslEmail(defaultEmail || '');
     setAssistantIssueSsl(Boolean(defaultEmail));
     setAssistantForceSsl(true);
@@ -628,6 +648,7 @@ export default function Proxy({
           force_ssl: false,
           websockets: assistantWebsockets,
           fail2ban_enabled: assistantFail2ban,
+          authelia_policy: autheliaStatus?.enabled ? assistantAutheliaPolicy : 'none',
           client_max_body_size: '50m',
           custom_nginx: '',
           enabled: true,
@@ -978,6 +999,24 @@ export default function Proxy({
                     Fail2ban
                   </span>
                 )}
+                {!h.is_protected && h.authelia_policy && h.authelia_policy !== 'none' && (
+                  <span
+                    title={t(
+                      autheliaStatus?.enabled
+                        ? 'proxy.authelia.badgeTooltip'
+                        : 'proxy.authelia.badgeDisabledTooltip'
+                    )}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ring-1 ${
+                      autheliaStatus?.enabled
+                        ? 'bg-sky-500/15 text-sky-300 ring-sky-500/30'
+                        : 'bg-slate-800 text-slate-400 ring-slate-700'
+                    }`}
+                  >
+                    <ShieldCheck className="h-2.5 w-2.5" />
+                    {h.authelia_policy === 'two_factor' ? 'SSO 2FA' : 'SSO 1FA'}
+                    {h.authelia_access === 'admins' ? ' · Admin' : ''}
+                  </span>
+                )}
               </div>
 
               <div className="flex gap-1.5">
@@ -1123,6 +1162,24 @@ export default function Proxy({
                       >
                         <Shield className="h-3 w-3" />
                         Fail2ban
+                      </span>
+                    )}
+                    {!h.is_protected && h.authelia_policy && h.authelia_policy !== 'none' && (
+                      <span
+                        title={t(
+                          autheliaStatus?.enabled
+                            ? 'proxy.authelia.badgeTooltip'
+                            : 'proxy.authelia.badgeDisabledTooltip'
+                        )}
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${
+                          autheliaStatus?.enabled
+                            ? 'bg-sky-500/15 text-sky-300 ring-sky-500/30'
+                            : 'bg-slate-800 text-slate-400 ring-slate-700'
+                        }`}
+                      >
+                        <ShieldCheck className="h-3 w-3" />
+                        {h.authelia_policy === 'two_factor' ? 'SSO 2FA' : 'SSO 1FA'}
+                        {h.authelia_access === 'admins' ? ' · Admin' : ''}
                       </span>
                     )}
                   </div>
@@ -2099,6 +2156,79 @@ export default function Proxy({
                 </p>
               </div>
 
+              {!editing?.is_protected && (
+                <div className="space-y-3 rounded-lg border border-sky-500/25 bg-sky-500/5 p-3 text-xs">
+                  <div className="flex items-center gap-2 font-medium text-sky-200">
+                    <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
+                    <span>{t('proxy.authelia.sectionTitle')}</span>
+                  </div>
+                  {!autheliaStatus?.enabled && (
+                    <p className="text-[11px] text-amber-300/90">
+                      {t('proxy.authelia.disabledHint')}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        {t('proxy.authelia.policyLabel')}
+                      </label>
+                      <select
+                        value={form.authelia_policy}
+                        onChange={(e) =>
+                          setForm({
+                            ...form,
+                            authelia_policy: e.target.value as AutheliaPolicy,
+                          })
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none"
+                      >
+                        <option value="none">{t('proxy.authelia.policyNone')}</option>
+                        <option value="one_factor">{t('proxy.authelia.policy1fa')}</option>
+                        <option value="two_factor">{t('proxy.authelia.policy2fa')}</option>
+                      </select>
+                    </div>
+                    {form.authelia_policy !== 'none' && (
+                      <div>
+                        <label className="mb-1 block text-[11px] text-slate-400">
+                          {t('proxy.authelia.accessLabel')}
+                        </label>
+                        <select
+                          value={form.authelia_access}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              authelia_access: e.target.value as AutheliaAccess,
+                            })
+                          }
+                          className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-sky-500 focus:outline-none"
+                        >
+                          <option value="all">{t('proxy.authelia.accessAll')}</option>
+                          <option value="admins">{t('proxy.authelia.accessAdmins')}</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                  {form.authelia_policy !== 'none' && (
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-400">
+                        {t('proxy.authelia.bypassLabel')}
+                      </label>
+                      <input
+                        value={form.authelia_bypass_paths}
+                        onChange={(e) =>
+                          setForm({ ...form, authelia_bypass_paths: e.target.value })
+                        }
+                        placeholder="/api/, /webhooks/"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-sky-500 focus:outline-none"
+                      />
+                      <p className="mt-1 text-[11px] text-slate-400">
+                        {t('proxy.authelia.bypassHelp')}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div>
                 <label className="mb-1 block text-xs text-slate-400">
                   {t('proxy.modal.customNginx')}
@@ -2513,6 +2643,26 @@ export default function Proxy({
                   <Shield className="h-3.5 w-3.5 text-violet-400" />
                   <span>{t('proxy.assistant.fail2ban')}</span>
                 </label>
+
+                {autheliaStatus?.enabled && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                    <span className="inline-flex items-center gap-1.5 text-sky-200">
+                      <ShieldCheck className="h-3.5 w-3.5 text-sky-400" />
+                      {t('proxy.authelia.sectionTitle')}
+                    </span>
+                    <select
+                      value={assistantAutheliaPolicy}
+                      onChange={(e) =>
+                        setAssistantAutheliaPolicy(e.target.value as AutheliaPolicy)
+                      }
+                      className="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-white focus:border-sky-500 focus:outline-none"
+                    >
+                      <option value="none">{t('proxy.authelia.policyNone')}</option>
+                      <option value="one_factor">{t('proxy.authelia.policy1fa')}</option>
+                      <option value="two_factor">{t('proxy.authelia.policy2fa')}</option>
+                    </select>
+                  </div>
+                )}
 
                 <label className="flex items-center gap-2 text-emerald-200">
                   <input

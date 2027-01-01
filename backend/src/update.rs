@@ -27,7 +27,10 @@ const DEFAULT_SERVICE: &str = "stackydeck";
 
 static UPDATE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 static CHECK_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+static ROLLBACK_CACHE: OnceLock<tokio::sync::RwLock<Option<(i64, Vec<RollbackCandidate>)>>> =
+    OnceLock::new();
 static HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+const ROLLBACK_CACHE_TTL_SECS: i64 = 300;
 
 fn shared_http_client() -> Result<&'static reqwest::Client, String> {
     match HTTP_CLIENT.get_or_init(|| {
@@ -148,6 +151,29 @@ fn empty_update_info(
 #[derive(Deserialize)]
 pub struct UpdateQuery {
     pub force: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RollbackCandidate {
+    pub version: String,
+    pub tag_name: String,
+    pub is_prerelease: bool,
+    pub release_url: String,
+    pub published_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RollbackVersionsResponse {
+    pub current_version: String,
+    pub current_is_prerelease: bool,
+    pub minor_line: Option<String>,
+    pub versions: Vec<RollbackCandidate>,
+    pub error: Option<String>,
+}
+
+#[derive(Deserialize, Default)]
+pub struct ApplyUpdatePayload {
+    pub target_version: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -284,6 +310,174 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     match (parse_semver(current), parse_semver(latest)) {
         (Some(cur), Some(lat)) => lat > cur,
         _ => false,
+    }
+}
+
+fn filter_same_minor_rollback_candidates(
+    current: &str,
+    releases: Vec<GitHubRelease>,
+) -> Vec<RollbackCandidate> {
+    let Some((cur_maj, cur_min, cur_patch)) = parse_semver(current) else {
+        return Vec::new();
+    };
+    if cur_patch == 0 {
+        return Vec::new();
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<(u64, RollbackCandidate)> = Vec::new();
+    for rel in releases {
+        if rel.draft {
+            continue;
+        }
+        let Some((maj, min, patch)) = parse_semver(&rel.tag_name) else {
+            continue;
+        };
+        if maj != cur_maj || min != cur_min || patch >= cur_patch {
+            continue;
+        }
+        let clean = rel
+            .tag_name
+            .trim()
+            .trim_start_matches(|c| c == 'v' || c == 'V')
+            .to_string();
+        if !is_valid_docker_tag(&clean) || !seen.insert(clean.clone()) {
+            continue;
+        }
+        let is_prerelease = rel.prerelease || is_prerelease_version(&rel.tag_name);
+        out.push((
+            patch,
+            RollbackCandidate {
+                version: clean,
+                tag_name: rel.tag_name,
+                is_prerelease,
+                release_url: rel.html_url,
+                published_at: rel.published_at,
+            },
+        ));
+    }
+    out.sort_by(|a, b| b.0.cmp(&a.0));
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
+pub fn validate_rollback_target(current: &str, target_raw: &str) -> Result<String, String> {
+    let clean = target_raw
+        .trim()
+        .trim_start_matches(|c| c == 'v' || c == 'V')
+        .to_string();
+    if !is_valid_docker_tag(&clean) {
+        return Err("Invalid target version tag.".to_string());
+    }
+    let Some((cur_maj, cur_min, cur_patch)) = parse_semver(current) else {
+        return Err("Current version could not be parsed.".to_string());
+    };
+    let Some((tgt_maj, tgt_min, tgt_patch)) = parse_semver(&clean) else {
+        return Err("Target version must be a valid SemVer tag (e.g. 0.10.2).".to_string());
+    };
+    if tgt_maj != cur_maj || tgt_min != cur_min {
+        return Err(format!(
+            "Rollback is restricted to the same minor line ({cur_maj}.{cur_min}.x)."
+        ));
+    }
+    if tgt_patch >= cur_patch {
+        return Err(format!(
+            "Target version v{clean} must be older than current version v{current}."
+        ));
+    }
+    Ok(clean)
+}
+
+pub async fn list_rollback_versions(
+    State(state): State<AppState>,
+    Query(query): Query<UpdateQuery>,
+) -> Response {
+    let force = query.force.unwrap_or(false);
+    let current = state.config.app_version.clone();
+    let current_is_prerelease = is_prerelease_version(&current);
+    let parsed = parse_semver(&current);
+    let minor_line = parsed.map(|(maj, min, _)| format!("{maj}.{min}"));
+
+    if matches!(parsed, None | Some((_, _, 0))) {
+        return no_store_json(RollbackVersionsResponse {
+            current_version: current,
+            current_is_prerelease,
+            minor_line,
+            versions: Vec::new(),
+            error: None,
+        });
+    }
+
+    let now = Utc::now().timestamp();
+    let cache = ROLLBACK_CACHE.get_or_init(|| tokio::sync::RwLock::new(None));
+    if !force {
+        if let Some((ts, versions)) = cache.read().await.clone() {
+            if now - ts < ROLLBACK_CACHE_TTL_SECS {
+                return no_store_json(RollbackVersionsResponse {
+                    current_version: current,
+                    current_is_prerelease,
+                    minor_line,
+                    versions,
+                    error: None,
+                });
+            }
+        }
+    }
+
+    let client = match shared_http_client() {
+        Ok(c) => c,
+        Err(msg) => {
+            return no_store_json(RollbackVersionsResponse {
+                current_version: current,
+                current_is_prerelease,
+                minor_line,
+                versions: Vec::new(),
+                error: Some(msg),
+            });
+        }
+    };
+
+    let repo = state.config.github_repo.clone();
+    let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+    match client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", format!("stackydeck/{current}"))
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => match resp.json::<Vec<GitHubRelease>>().await {
+            Ok(list) => {
+                let versions = filter_same_minor_rollback_candidates(&current, list);
+                *cache.write().await = Some((now, versions.clone()));
+                no_store_json(RollbackVersionsResponse {
+                    current_version: current,
+                    current_is_prerelease,
+                    minor_line,
+                    versions,
+                    error: None,
+                })
+            }
+            Err(e) => no_store_json(RollbackVersionsResponse {
+                current_version: current,
+                current_is_prerelease,
+                minor_line,
+                versions: Vec::new(),
+                error: Some(format!("Failed to parse GitHub releases: {e}")),
+            }),
+        },
+        Ok(resp) => no_store_json(RollbackVersionsResponse {
+            current_version: current,
+            current_is_prerelease,
+            minor_line,
+            versions: Vec::new(),
+            error: Some(format!("GitHub API returned HTTP {}", resp.status())),
+        }),
+        Err(e) => no_store_json(RollbackVersionsResponse {
+            current_version: current,
+            current_is_prerelease,
+            minor_line,
+            versions: Vec::new(),
+            error: Some(format!("Failed to fetch previous versions: {e}")),
+        }),
     }
 }
 
@@ -447,7 +641,29 @@ pub async fn check_update(
     no_store_json(info)
 }
 
-pub async fn apply_update(State(state): State<AppState>) -> Response {
+pub async fn apply_update(
+    State(state): State<AppState>,
+    payload: Option<Json<ApplyUpdatePayload>>,
+) -> Response {
+    let requested_target = payload
+        .and_then(|Json(p)| p.target_version)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let validated_rollback_version = match requested_target.as_deref() {
+        Some(target_raw) => match validate_rollback_target(&state.config.app_version, target_raw) {
+            Ok(ver) => Some(ver),
+            Err(msg) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": msg })),
+                )
+                    .into_response();
+            }
+        },
+        None => None,
+    };
+
     if UPDATE_IN_PROGRESS
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -549,8 +765,12 @@ pub async fn apply_update(State(state): State<AppState>) -> Response {
 
     let include_prereleases = crate::settings::effective_include_prereleases(&state);
     let cached_info = state.update_cache.read().await.clone();
-    let target_image =
-        resolve_target_update_image(&image, cached_info.as_ref(), include_prereleases);
+    let target_image = if let Some(ref rollback_ver) = validated_rollback_version {
+        let (repo, _) = split_image_ref(&image);
+        format!("{repo}:{rollback_ver}")
+    } else {
+        resolve_target_update_image(&image, cached_info.as_ref(), include_prereleases)
+    };
 
     if !validate_updater_param(&target_image) || !is_pullable_registry_image(&target_image) {
         return (
@@ -954,5 +1174,52 @@ mod tests {
             resolve_target_update_image("ghcr.io/abobier/stackydeck:latest", None, false),
             "ghcr.io/abobier/stackydeck:latest"
         );
+    }
+
+    #[test]
+    fn filters_same_minor_rollback_candidates_sorted_desc() {
+        let mk = |tag: &str, prerelease: bool, draft: bool| GitHubRelease {
+            tag_name: tag.to_string(),
+            html_url: format!("https://github.com/abobier/stackydeck/releases/tag/{tag}"),
+            name: Some(tag.to_string()),
+            published_at: None,
+            prerelease,
+            draft,
+        };
+        let releases = vec![
+            mk("v0.10.4", true, false),
+            mk("v0.10.3", true, false),
+            mk("v0.10.1", true, false),
+            mk("v0.10.2", true, false),
+            mk("v0.10.2", true, false), // duplicate
+            mk("v0.10.0", false, false),
+            mk("v0.10.0", false, true), // draft
+            mk("v0.9.15", true, false), // different minor
+            mk("v1.10.0", false, false), // different major
+        ];
+        let got = filter_same_minor_rollback_candidates("0.10.3", releases);
+        let vers: Vec<&str> = got.iter().map(|c| c.version.as_str()).collect();
+        assert_eq!(vers, vec!["0.10.2", "0.10.1", "0.10.0"]);
+        assert!(got[0].is_prerelease);
+        assert!(got[1].is_prerelease);
+        assert!(!got[2].is_prerelease);
+        assert!(filter_same_minor_rollback_candidates("0.10.0", vec![mk("v0.9.15", true, false)]).is_empty());
+    }
+
+    #[test]
+    fn validates_rollback_target_within_same_minor() {
+        assert_eq!(
+            validate_rollback_target("0.10.3", "v0.10.2").unwrap(),
+            "0.10.2"
+        );
+        assert_eq!(
+            validate_rollback_target("0.10.3", "0.10.0").unwrap(),
+            "0.10.0"
+        );
+        assert!(validate_rollback_target("0.10.3", "0.10.3").is_err());
+        assert!(validate_rollback_target("0.10.3", "0.10.4").is_err());
+        assert!(validate_rollback_target("0.10.3", "0.9.15").is_err());
+        assert!(validate_rollback_target("0.10.3", "1.10.0").is_err());
+        assert!(validate_rollback_target("0.10.3", "bad tag!").is_err());
     }
 }

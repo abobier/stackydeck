@@ -1,5 +1,6 @@
 mod apps;
 mod auth;
+mod authelia;
 mod backups;
 mod config;
 mod db;
@@ -103,6 +104,10 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         // System updates & settings
         .route("/api/system/update", get(update::check_update))
         .route("/api/system/update/apply", post(update::apply_update))
+        .route(
+            "/api/system/update/versions",
+            get(update::list_rollback_versions),
+        )
         .route(
             "/api/settings",
             get(settings::get_settings).put(settings::update_settings),
@@ -210,6 +215,9 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
             "/api/proxy/ignored-containers/:name",
             delete(proxy::unignore_container),
         )
+        // Authelia SSO management (Lot 1: opt-in Forward Auth)
+        .route("/api/authelia/status", get(authelia::status_endpoint))
+        .route("/api/authelia/sync", post(authelia::sync_endpoint))
         .route(
             "/api/proxy/pending-migrations",
             get(proxy::pending_migrations),
@@ -416,6 +424,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     proxy::bootstrap_admin_host(app_state.clone()).await;
     let _ = proxy::sync_homepage_host(&app_state).await;
     let _ = proxy::sync_fallback_404_config(&app_state, false).await;
+    if authelia::effective_authelia_enabled(&app_state) {
+        let _ = authelia::sync_authelia(&app_state, false).await;
+    }
 
     let app = build_app(app_state);
 

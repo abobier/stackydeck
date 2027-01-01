@@ -64,6 +64,16 @@ export const fr: Record<TranslationKey, string> = {
   'shell.update.applyNow': 'Mettre à jour',
   'shell.update.applying':
     'Téléchargement de la nouvelle image et préparation de la mise à jour...',
+  'shell.update.applyingVersion': 'Téléchargement de {version} et préparation du redémarrage...',
+  'shell.update.stableBadge': 'Stable',
+  'shell.update.rollbackTitle': 'Revenir à une version antérieure ({line}.x)',
+  'shell.update.rollbackDesc':
+    'Revenez vers une pré-release ou la version stable précédente de la même branche mineure.',
+  'shell.update.rollbackLoading': 'Chargement des versions précédentes...',
+  'shell.update.rollbackBtn': 'Revenir',
+  'shell.update.rollbackTooltip': 'Revenir à la version {version} de StackyDeck',
+  'shell.update.confirmRollback':
+    'Revenir de {from} vers {to} ? L’interface web va redémarrer quelques secondes.',
   'shell.update.restarting':
     'StackyDeck redémarre avec la nouvelle version. La page va se recharger automatiquement...',
   'shell.update.confirmApply':
@@ -764,6 +774,22 @@ export const fr: Record<TranslationKey, string> = {
   'proxy.modal.fail2banLabel': 'Journaliser pour Fail2ban (HTTP 401/403)',
   'proxy.modal.fail2banHelp':
     'Enregistre les vraies IP clientes dans /var/log/stackydeck-nginx/fail2ban-access.log afin que Fail2ban bannisse les attaques dans DOCKER-USER.',
+  'proxy.authelia.sectionTitle': 'Protection SSO Authelia',
+  'proxy.authelia.disabledHint':
+    'Le SSO Authelia est actuellement désactivé dans Paramètres → Sécurité. Ces règles s’appliqueront dès son activation.',
+  'proxy.authelia.policyLabel': 'Politique de protection',
+  'proxy.authelia.policyNone': 'Désactivée (public / auth de l’app)',
+  'proxy.authelia.policy1fa': '1FA (Mot de passe)',
+  'proxy.authelia.policy2fa': '2FA (Mot de passe + TOTP/Passkey)',
+  'proxy.authelia.accessLabel': 'Utilisateurs autorisés',
+  'proxy.authelia.accessAll': 'Tous les utilisateurs StackyDeck',
+  'proxy.authelia.accessAdmins': 'Admins uniquement',
+  'proxy.authelia.bypassLabel': 'Chemins exclus (séparés par une virgule)',
+  'proxy.authelia.bypassHelp':
+    'Chemins exclus de la vérification Authelia (ex. /api/, /webhooks/). Doivent commencer par « / ».',
+  'proxy.authelia.badgeTooltip': 'Protégé par SSO Authelia (Nginx auth_request)',
+  'proxy.authelia.badgeDisabledTooltip':
+    'Règle Authelia configurée, mais le SSO Authelia est désactivé dans Paramètres → Sécurité',
   'proxy.assistant.fail2ban': 'Activer les logs Fail2ban (HTTP 401/403)',
   'proxy.fail2ban.btn': 'Fail2ban',
   'proxy.fail2ban.tooltipBtn': "Voir l'état de l'intégration Fail2ban et les instructions d'installation",
@@ -1198,6 +1224,30 @@ export const fr: Record<TranslationKey, string> = {
   'settings.security.f2bIgnoreipLabel': 'ignoreip Fail2ban par défaut',
   'settings.security.f2bIgnoreipHelp':
     'Adresses IP ou CIDR séparés par des espaces ou virgules exclus du bannissement (sous-réseaux Docker recommandés).',
+  'settings.authelia.title': 'SSO unifié (Authelia)',
+  'settings.authelia.subtitle':
+    'Conteneur Authelia géré en option fournissant le Forward Auth (Nginx auth_request) synchronisé avec vos utilisateurs StackyDeck.',
+  'settings.authelia.enabledLabel': 'Activer le SSO Authelia',
+  'settings.authelia.enabledHelp':
+    'Désactivé par défaut. Déploie automatiquement stackydeck-authelia (~40 Mo RAM) et expose auth.<domaine> avec SSL Let’s Encrypt.',
+  'settings.authelia.domainLabel': 'Sous-domaine ou domaine Authelia',
+  'settings.authelia.domainHelp':
+    'Sous-domaine (ex. auth) ou domaine complet (ex. auth.exemple.com). Laisser vide pour auth.<domaine>.',
+  'settings.authelia.defaultPolicyLabel': 'Politique par défaut',
+  'settings.authelia.defaultPolicyHelp': 'Niveau d’authentification suggéré pour les hôtes protégés.',
+  'settings.authelia.policy1fa': '1FA (Mot de passe)',
+  'settings.authelia.policy2fa': '2FA (Mot de passe + TOTP/Passkey)',
+  'settings.authelia.baseDomainRequired':
+    'Configurez un domaine de base dans Paramètres → Général avant d’activer le SSO Authelia.',
+  'settings.authelia.statusRunning': 'Authelia actif',
+  'settings.authelia.statusStopped': 'Authelia arrêté',
+  'settings.authelia.protectedCount': '{count} hôte(s) protégé(s)',
+  'settings.authelia.syncBtn': 'Synchroniser / Redémarrer',
+  'settings.authelia.tooltip.sync':
+    'Régénérer configuration.yml, la valider, synchroniser les utilisateurs et redémarrer Authelia',
+  'settings.authelia.synced': 'Configuration et utilisateurs Authelia synchronisés.',
+  'settings.authelia.note':
+    'Les comptes StackyDeck (hashes Argon2 et rôles) sont synchronisés automatiquement vers Authelia. Activez le SSO par hôte dans Nginx Proxy & SSL. StackyDeck (deck.) reste toujours accessible directement pour éviter tout blocage.',
 
   // Stack Backups & Restore
   'stacks.tabs.stacks': 'Stacks',

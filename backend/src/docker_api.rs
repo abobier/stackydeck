@@ -469,6 +469,7 @@ pub fn is_system_container(
     let clean = name.trim_start_matches('/');
     clean == "stackydeck"
         || clean == "stackydeck-updater"
+        || clean == crate::authelia::AUTHELIA_CONTAINER_NAME
         || clean == config.nginx_container
         || clean == config.certbot_container
         || stack == Some("stackydeck")

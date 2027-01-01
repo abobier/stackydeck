@@ -138,6 +138,21 @@ export interface StackDetail {
   total_containers: number;
 }
 
+export type AutheliaPolicy = 'none' | 'one_factor' | 'two_factor';
+export type AutheliaAccess = 'all' | 'admins';
+
+export interface AutheliaStatus {
+  enabled: boolean;
+  domain: string | null;
+  url: string | null;
+  ssl_active: boolean;
+  default_policy: 'one_factor' | 'two_factor';
+  container_running: boolean;
+  container_status: string;
+  protected_hosts_count: number;
+  warning: string | null;
+}
+
 export interface ProxyHost {
   id: number;
   domains: string[];
@@ -152,6 +167,9 @@ export interface ProxyHost {
   enabled: boolean;
   ssl_email: string;
   fail2ban_enabled?: boolean;
+  authelia_policy?: AutheliaPolicy;
+  authelia_access?: AutheliaAccess;
+  authelia_bypass_paths?: string;
   cert_exists: boolean;
   is_protected?: boolean;
   created_at: number;
@@ -194,6 +212,22 @@ export interface UpdateInfo {
   release_name: string | null;
   published_at: string | null;
   checked_at: number;
+  error: string | null;
+}
+
+export interface RollbackCandidate {
+  version: string;
+  tag_name: string;
+  is_prerelease: boolean;
+  release_url: string;
+  published_at: string | null;
+}
+
+export interface RollbackVersionsResponse {
+  current_version: string;
+  current_is_prerelease: boolean;
+  minor_line: string | null;
+  versions: RollbackCandidate[];
   error: string | null;
 }
 
@@ -263,6 +297,13 @@ export interface AppSettings {
   security_f2b_findtime?: string;
   security_f2b_maxretry?: number;
   security_f2b_ignoreip?: string;
+  authelia_enabled?: boolean;
+  authelia_domain?: string;
+  effective_authelia_domain?: string | null;
+  authelia_default_policy?: 'one_factor' | 'two_factor';
+  authelia_ssl_active?: boolean;
+  authelia_url?: string | null;
+  authelia_warning?: string | null;
 }
 
 export interface DomainMigrationCandidate {

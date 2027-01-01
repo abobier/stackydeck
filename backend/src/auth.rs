@@ -427,19 +427,26 @@ pub fn bootstrap_admin_user(state: &AppState) {
     };
 
     let now = Utc::now().timestamp();
-    let Ok(conn) = state.db.lock() else {
-        return;
+    let created = {
+        let Ok(conn) = state.db.lock() else {
+            return;
+        };
+        match conn.execute(
+            "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'superadmin', 1, ?3)",
+            rusqlite::params![username, hash, now],
+        ) {
+            Ok(_) => {
+                tracing::info!("Default administrator account created for {username} (change password after signing in).");
+                true
+            }
+            Err(e) => {
+                tracing::warn!("Failed to create default administrator account: {e}");
+                false
+            }
+        }
     };
-    match conn.execute(
-        "INSERT INTO users (username, password_hash, role, must_change_password, created_at) VALUES (?1, ?2, 'superadmin', 1, ?3)",
-        rusqlite::params![username, hash, now],
-    ) {
-        Ok(_) => {
-            tracing::info!("Default administrator account created for {username} (change password after signing in).");
-        }
-        Err(e) => {
-            tracing::warn!("Failed to create default administrator account: {e}");
-        }
+    if created {
+        let _ = crate::authelia::sync_users_file(state);
     }
 }
 
@@ -787,6 +794,8 @@ pub async fn setup(
         }
     }
 
+    let _ = crate::authelia::sync_users_file(&state);
+
     let token = match create_token(username, &state.config.jwt_secret) {
         Ok(t) => t,
         Err(e) => {
@@ -967,6 +976,8 @@ pub async fn change_password(
         )
             .into_response();
     }
+    drop(conn);
+    let _ = crate::authelia::sync_users_file(&state);
 
     Json(serde_json::json!({ "ok": true })).into_response()
 }
@@ -1099,6 +1110,8 @@ pub async fn create_user(
             .into_response();
     }
     let id = conn.last_insert_rowid();
+    drop(conn);
+    let _ = crate::authelia::sync_users_file(&state);
 
     (
         StatusCode::CREATED,
@@ -1260,6 +1273,8 @@ pub async fn update_user(
         )
             .into_response();
     }
+    drop(conn);
+    let _ = crate::authelia::sync_users_file(&state);
 
     Json(UserInfo {
         id,
@@ -1338,6 +1353,8 @@ pub async fn delete_user(
         )
             .into_response();
     }
+    drop(conn);
+    let _ = crate::authelia::sync_users_file(&state);
 
     Json(serde_json::json!({ "ok": true })).into_response()
 }

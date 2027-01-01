@@ -53,6 +53,9 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             enabled INTEGER NOT NULL DEFAULT 1,
             ssl_email TEXT NOT NULL DEFAULT '',
             fail2ban_enabled INTEGER NOT NULL DEFAULT 0,
+            authelia_policy TEXT NOT NULL DEFAULT 'none',
+            authelia_access TEXT NOT NULL DEFAULT 'all',
+            authelia_bypass_paths TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL
         );
@@ -143,6 +146,18 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
     );
     let _ = conn.execute(
         "ALTER TABLE app_tiles ADD COLUMN admin_only INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE proxy_hosts ADD COLUMN authelia_policy TEXT NOT NULL DEFAULT 'none'",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE proxy_hosts ADD COLUMN authelia_access TEXT NOT NULL DEFAULT 'all'",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE proxy_hosts ADD COLUMN authelia_bypass_paths TEXT NOT NULL DEFAULT ''",
         [],
     );
 

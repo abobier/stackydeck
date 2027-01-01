@@ -2,6 +2,16 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.3]
+- **Opt-in Unified SSO with Authelia (Lot 1 — Forward Auth)**:
+  - Adds optional managed `stackydeck-authelia` container (`authelia/authelia:4.38`, disabled by default) configurable under **Settings → Security** with automatic `auth.<base_domain>` protected proxy host & Let's Encrypt SSL.
+  - Automatically syncs StackyDeck users (Argon2id hashes and `admins`/`users` groups) to `/data/authelia/users_database.yml` (`watch: true`) and validates `configuration.yml` with `authelia validate-config` before starting/recreating Authelia (with `.bak` rollback).
+  - Adds per-host Authelia Forward Auth (`none` / `one_factor` / `two_factor`, access `all` / `admins`, bypass paths) in **Nginx Proxy & SSL** (`auth_request /internal/authelia/authz` + `Remote-User` / `Remote-Groups` / `Remote-Name` / `Remote-Email` headers), while keeping protected hosts (`deck.`, `apps.`, `auth.`) accessible directly to prevent lockout.
+- **Same-minor version rollback (pre-release & stable)**:
+  - Adds `GET /api/system/update/versions` and optional `target_version` support on `POST /api/system/update/apply`, strictly restricted to older published releases on the same `MAJOR.MINOR` line.
+  - Adds a **Rollback** selector in the **Updates** modal to revert to any earlier pre-release or `.0` stable release with confirmation and live progress.
+- Adds unit and integration tests plus translations across all 5 locales (`en`, `fr`, `es`, `it`, `de`).
+
 ## [v0.10.2]
 - **Exclude internal services from Nginx Proxy & SSL assistant**:
   - Adds persisted backend endpoints `GET /api/proxy/ignored-containers`, `POST /api/proxy/ignored-containers`, and `DELETE /api/proxy/ignored-containers/:name` (admin-only, stored in SQLite `settings` under `proxy_ignored_containers`, normalized & deduplicated).

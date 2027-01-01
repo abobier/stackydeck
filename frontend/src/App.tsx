@@ -19,6 +19,7 @@ import {
   Monitor,
   Moon,
   RefreshCw,
+  RotateCcw,
   Settings as SettingsIcon,
   Shield,
   SlidersHorizontal,
@@ -28,7 +29,7 @@ import {
 import { AUTH_REQUIRED_EVENT, apiRequest } from './api';
 import { SUPPORTED_LOCALES, useI18n, type Locale } from './i18n';
 import { useTheme, type ThemeMode } from './theme';
-import type { AuthStatus, UpdateInfo } from './types';
+import type { AuthStatus, RollbackVersionsResponse, UpdateInfo } from './types';
 import Dashboard from './pages/Dashboard';
 import Apps from './pages/Apps';
 import Stacks from './pages/Stacks';
@@ -195,9 +196,39 @@ export default function App() {
     'idle'
   );
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [rollbackData, setRollbackData] = useState<RollbackVersionsResponse | null>(null);
+  const [loadingRollback, setLoadingRollback] = useState(false);
+  const [selectedRollbackVersion, setSelectedRollbackVersion] = useState('');
+  const [activeUpdateTarget, setActiveUpdateTarget] = useState<string | null>(null);
 
   const UPDATE_CMD = 'cd /opt/stackydeck && ./install.sh --update';
   const isUpdating = updatePhase === 'applying' || updatePhase === 'restarting';
+
+  const loadRollbackVersions = async (force = false) => {
+    setLoadingRollback(true);
+    try {
+      const data = await apiRequest<RollbackVersionsResponse>(
+        `/api/system/update/versions${force ? '?force=true' : ''}`,
+        { cache: 'no-store' }
+      );
+      setRollbackData(data);
+      setSelectedRollbackVersion((prev) =>
+        prev && data.versions.some((v) => v.version === prev)
+          ? prev
+          : data.versions[0]?.version ?? ''
+      );
+    } catch {
+      setRollbackData(null);
+    } finally {
+      setLoadingRollback(false);
+    }
+  };
+
+  useEffect(() => {
+    if (auth?.authenticated && auth.role !== 'user' && showUpdateModal) {
+      loadRollbackVersions(false);
+    }
+  }, [auth?.authenticated, auth?.role, showUpdateModal]);
 
   const checkUpdate = async (force = false) => {
     setCheckingUpdate(true);
@@ -247,20 +278,32 @@ export default function App() {
     }
   };
 
-  const handleApplyUpdate = async () => {
-    if (!updateInfo?.latest_version || isUpdating) return;
+  const handleApplyUpdate = async (targetVersion?: string) => {
+    if (isUpdating) return;
+    const isRollback = Boolean(targetVersion);
+    if (!isRollback && !updateInfo?.latest_version) return;
+    const effectiveTarget = targetVersion || updateInfo?.latest_version || '';
     const confirmed = window.confirm(
-      t('shell.update.confirmApply', { version: `v${updateInfo.latest_version}` })
+      isRollback
+        ? t('shell.update.confirmRollback', {
+            from: `v${updateInfo?.current_version ?? auth?.version ?? ''}`,
+            to: `v${effectiveTarget}`,
+          })
+        : t('shell.update.confirmApply', { version: `v${effectiveTarget}` })
     );
     if (!confirmed) return;
 
-    const prevVersion = updateInfo.current_version;
+    const prevVersion = updateInfo?.current_version ?? auth?.version ?? '';
     setShowUpdateModal(true);
     setUpdateError(null);
+    setActiveUpdateTarget(effectiveTarget);
     setUpdatePhase('applying');
 
     try {
-      await apiRequest('/api/system/update/apply', { method: 'POST' });
+      await apiRequest('/api/system/update/apply', {
+        method: 'POST',
+        body: isRollback ? JSON.stringify({ target_version: targetVersion }) : undefined,
+      });
     } catch (err: any) {
       setUpdatePhase('error');
       setUpdateError(err?.message || t('shell.update.applyFailed'));
@@ -1257,34 +1300,38 @@ export default function App() {
                 </div>
               )}
 
+              {isUpdating && (
+                <div className="flex items-center gap-2.5 rounded-lg bg-emerald-500/15 p-3 text-emerald-200 ring-1 ring-emerald-500/30">
+                  <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-emerald-400" />
+                  <span>
+                    {updatePhase === 'applying'
+                      ? activeUpdateTarget
+                        ? t('shell.update.applyingVersion', { version: `v${activeUpdateTarget}` })
+                        : t('shell.update.applying')
+                      : t('shell.update.restarting')}
+                  </span>
+                </div>
+              )}
+
+              {updatePhase === 'error' && updateError && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-300">
+                  {updateError}
+                </div>
+              )}
+
               {updateInfo.update_available && (
                 <div className="space-y-3 rounded-lg border border-sky-500/30 bg-sky-500/10 p-3">
-                  {isUpdating ? (
-                    <div className="flex items-center gap-2.5 rounded-lg bg-emerald-500/15 p-3 text-emerald-200 ring-1 ring-emerald-500/30">
-                      <RefreshCw className="h-4 w-4 shrink-0 animate-spin text-emerald-400" />
-                      <span>
-                        {updatePhase === 'applying'
-                          ? t('shell.update.applying')
-                          : t('shell.update.restarting')}
-                      </span>
-                    </div>
-                  ) : (
+                  {!isUpdating && (
                     <button
                       type="button"
                       title={t('shell.update.applyNow')}
-                      onClick={handleApplyUpdate}
+                      onClick={() => handleApplyUpdate()}
                       className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
                     >
                       <ArrowUpCircle className="h-4 w-4" />
                       {t('shell.update.applyNow')}
                       {updateInfo.latest_version ? ` (v${updateInfo.latest_version})` : ''}
                     </button>
-                  )}
-
-                  {updatePhase === 'error' && updateError && (
-                    <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-300">
-                      {updateError}
-                    </div>
                   )}
 
                   <div className="space-y-1.5 border-t border-sky-500/20 pt-2.5">
@@ -1317,6 +1364,77 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {(loadingRollback ||
+                (rollbackData && (rollbackData.versions.length > 0 || rollbackData.error))) && (
+                <div className="space-y-2.5 rounded-lg border border-amber-500/25 bg-amber-500/5 p-3">
+                  <div className="flex items-center gap-1.5 font-medium text-amber-200">
+                    <RotateCcw className="h-3.5 w-3.5 text-amber-400" />
+                    <span>
+                      {t('shell.update.rollbackTitle', {
+                        line: rollbackData?.minor_line ?? '',
+                      })}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400">{t('shell.update.rollbackDesc')}</p>
+                  {loadingRollback ? (
+                    <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                      <RefreshCw className="h-3 w-3 animate-spin" />
+                      {t('shell.update.rollbackLoading')}
+                    </div>
+                  ) : rollbackData?.error ? (
+                    <div className="text-[11px] text-rose-300">{rollbackData.error}</div>
+                  ) : (
+                    rollbackData && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={selectedRollbackVersion}
+                          disabled={isUpdating}
+                          onChange={(e) => setSelectedRollbackVersion(e.target.value)}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-white focus:border-amber-500 focus:outline-none disabled:opacity-50"
+                        >
+                          {rollbackData.versions.map((v) => (
+                            <option key={v.version} value={v.version}>
+                              v{v.version} —{' '}
+                              {v.is_prerelease
+                                ? t('shell.update.prereleaseBadge')
+                                : t('shell.update.stableBadge')}
+                            </option>
+                          ))}
+                        </select>
+                        {(() => {
+                          const match = rollbackData.versions.find(
+                            (v) => v.version === selectedRollbackVersion
+                          );
+                          return match?.release_url ? (
+                            <a
+                              href={match.release_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={t('tooltip.openRelease')}
+                              className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          ) : null;
+                        })()}
+                        <button
+                          type="button"
+                          disabled={isUpdating || !selectedRollbackVersion}
+                          title={t('shell.update.rollbackTooltip', {
+                            version: selectedRollbackVersion ? `v${selectedRollbackVersion}` : '',
+                          })}
+                          onClick={() => handleApplyUpdate(selectedRollbackVersion)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {t('shell.update.rollbackBtn')}
+                        </button>
+                      </div>
+                    )
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-5 py-3">
@@ -1324,7 +1442,10 @@ export default function App() {
                 type="button"
                 disabled={checkingUpdate || isUpdating}
                 title={t('shell.update.checkNow')}
-                onClick={() => checkUpdate(true)}
+                onClick={() => {
+                  checkUpdate(true);
+                  loadRollbackVersions(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />

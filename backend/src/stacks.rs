@@ -545,6 +545,9 @@ pub async fn create_stack(
                     enabled: Some(true),
                     ssl_email: crate::settings::effective_ssl_email(&state),
                     fail2ban_enabled: None,
+                    authelia_policy: None,
+                    authelia_access: None,
+                    authelia_bypass_paths: None,
                     attach_container: None,
                 };
                 match crate::proxy::create_host_internal(&state, proxy_payload).await {

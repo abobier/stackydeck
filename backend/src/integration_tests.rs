@@ -3288,3 +3288,237 @@ async fn proxy_ignored_containers_rbac_and_lifecycle() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(list_after, json!([]));
 }
+
+#[tokio::test]
+async fn authelia_opt_in_settings_user_sync_and_proxy_forward_auth() {
+    let (app, state, dirs) = test_app("authelia_lot1");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "alice",
+            "password": "AlicePassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "alice", "AlicePassword123").await;
+
+    // Non-admin blocked from Authelia admin endpoints
+    let (st, _, _) = send_req(
+        &app,
+        Method::GET,
+        "/api/authelia/status",
+        Some(&user_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/authelia/sync",
+        Some(&user_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Disabled by default
+    let (st, _, settings) =
+        send_req(&app, Method::GET, "/api/settings", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(settings["authelia_enabled"], json!(false));
+
+    let (st, _, status) =
+        send_req(&app, Method::GET, "/api/authelia/status", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status["enabled"], json!(false));
+
+    // Enabling without base_domain fails with 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "authelia_enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Configure base_domain and enable Authelia SSO
+    let (st, _, settings) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({
+            "base_domain": "example.be",
+            "authelia_enabled": true,
+            "authelia_default_policy": "one_factor"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(settings["authelia_enabled"], json!(true));
+    assert_eq!(
+        settings["effective_authelia_domain"],
+        json!("auth.example.be")
+    );
+
+    // Users database & configuration.yml created with Argon2 hashes and groups
+    let authelia_dir = state.config.data_dir.join("authelia");
+    let users_yaml = fs::read_to_string(authelia_dir.join("users_database.yml")).unwrap();
+    assert!(users_yaml.contains("$argon2"));
+    assert!(users_yaml.contains("- 'admins'"));
+    assert!(users_yaml.contains("'alice':"));
+    assert!(users_yaml.contains("email: 'alice@example.be'"));
+
+    let cfg_yaml = fs::read_to_string(authelia_dir.join("configuration.yml")).unwrap();
+    assert!(cfg_yaml.contains("domain: 'auth.example.be'\n      policy: 'bypass'"));
+
+    // Protected auth.example.be proxy host was registered automatically
+    let (st, _, hosts) =
+        send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(hosts.as_array().unwrap().iter().any(|h| {
+        h["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d == "auth.example.be")
+            && h["is_protected"] == json!(true)
+    }));
+
+    // Create a user proxy host protected by Authelia (2FA, admins only, bypass /api/)
+    let (st, _, created_host) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["notes.example.be"],
+            "scheme": "http",
+            "forward_host": "memos",
+            "forward_port": 5230,
+            "authelia_policy": "two_factor",
+            "authelia_access": "admins",
+            "authelia_bypass_paths": "/api/, /webhooks/"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let notes_id = created_host["id"].as_i64().unwrap();
+    let notes_conf =
+        fs::read_to_string(dirs.nginx_conf_dir.join(format!("stackydeck-host-{notes_id}.conf")))
+            .unwrap();
+    assert!(notes_conf.contains("auth_request /internal/authelia/authz;"));
+
+    let cfg_yaml_after = fs::read_to_string(authelia_dir.join("configuration.yml")).unwrap();
+    assert!(cfg_yaml_after.contains("'^/api/'"));
+    assert!(cfg_yaml_after.contains("subject:\n        - 'group:admins'"));
+    assert!(cfg_yaml_after.contains("policy: 'two_factor'"));
+
+    // Creating a new user hot-syncs users_database.yml
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "bob",
+            "password": "BobPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let users_yaml_after = fs::read_to_string(authelia_dir.join("users_database.yml")).unwrap();
+    assert!(users_yaml_after.contains("'bob':"));
+
+    // Disabling Authelia cleans up auth.example.be and removes auth_request from notes.example.be
+    let (st, _, settings_off) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "authelia_enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(settings_off["authelia_enabled"], json!(false));
+
+    let notes_conf_off =
+        fs::read_to_string(dirs.nginx_conf_dir.join(format!("stackydeck-host-{notes_id}.conf")))
+            .unwrap();
+    assert!(!notes_conf_off.contains("auth_request /internal/authelia/authz;"));
+
+    let (st, _, hosts_off) =
+        send_req(&app, Method::GET, "/api/proxy/hosts", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(hosts_off.as_array().unwrap().iter().all(|h| {
+        !h["domains"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d == "auth.example.be")
+    }));
+}
+
+#[tokio::test]
+async fn system_update_rollback_rbac_and_validation() {
+    let (app, _state, _dirs) = test_app("update_rollback");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer", "ViewerPassword123").await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::GET,
+        "/api/system/update/versions",
+        Some(&user_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/system/update/apply",
+        Some(&user_cookie),
+        Some(json!({ "target_version": "0.10.0" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    for bad in ["bad tag!", "99.99.99", "0.9.0"] {
+        let (st, _, _) = send_req(
+            &app,
+            Method::POST,
+            "/api/system/update/apply",
+            Some(&sa_cookie),
+            Some(json!({ "target_version": bad })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST, "expected 400 for {bad}");
+    }
+}
