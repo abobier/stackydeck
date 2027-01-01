@@ -2,6 +2,39 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.0]
+Summary of all features, improvements, and fixes introduced across pre-releases `v0.9.1` – `v0.9.15`:
+
+### Security Menu & Native Fail2ban / UFW Management
+- **Native Fail2ban integration for proxied containers (`v0.9.1`)**: mounts `/var/log/stackydeck-nginx:/var/log/nginx`, adds `./install.sh --setup-fail2ban` (filter & jail targeting `DOCKER-USER` + `copytruncate` logrotate), adds per-host `fail2ban_enabled` toggles in the Create/Edit modal & auto-proxy wizard, `Fail2ban` badges, and a setup modal with live mount status.
+- **Dedicated Security admin menu (`v0.9.2`)**: adds `util-linux` (`nsenter`) runtime support for live Fail2ban & UFW management (ban/unban/reload/setup-proxy-jail/jail overrides, UFW toggle/defaults/add/delete with `409` protected-port guard/reload), quick-block from blocked IPs, double confirmation on protected ports, `Settings → Security` tab, and Dashboard shortcut.
+
+### Full-Stack Backups & Stack Import/Export
+- **Scheduled full-stack backups in `Settings → Backups` (`v0.9.4`, `v0.9.5`)**: archives all stacks in `STACKS_DIR` into a single `.tar.gz` file under `<backup_dir>/full/` with automatic scheduling (`hourly`, `daily`, `weekly`, `cron`), keep-last-N retention isolated from per-stack exports, constant-memory streaming downloads, and atomic restore with rollback.
+- **Stacks Compose `Import/Export` (`v0.9.5`, `v0.9.6`)**: per-stack `.tar.gz` export, export history, and 2-step constant-memory streaming import (up to 1 GB) with conflict resolution (**rename** or **replace** existing stack + optional `docker compose up -d`).
+
+### Multi-Selection, Inline Bulk Actions & Live Streaming Logs
+- **Multi-selection & bulk actions (`v0.9.6`, `v0.9.7`)**: adds bulk backend endpoints and multi-select UI (desktop tables + mobile cards) with permanent Portainer-style inline header buttons (zero layout shift) across **Containers**, **Stacks Compose**, **Import/Export**, **Settings → Backups**, **Nginx Proxy & SSL** (hosts & redirections), and **Security** (Fail2ban banned IPs & UFW rules).
+- **Stacks Compose "Update all" header button (`v0.9.12`)**: restores a quick **Update all** button between **Refresh** and **New stack** listing all user stacks (excluding protected `stackydeck`) with confirmation and live streaming logs.
+- **Unified auto-refresh & real-time streaming logs (`v0.9.2`, `v0.9.8`)**: brings the configurable auto-refresh toolbar (default 10s, pause/resume, manual refresh, smart scroll) to **Containers** logs (`GET /api/containers/:id/logs`), and adds NDJSON real-time streaming logs for single and bulk Compose stack actions (`POST /api/stacks/:name/action/stream`, `POST /api/stacks/bulk/stream`, `X-Accel-Buffering: no`, ANSI stripping, live auto-scroll & copy-while-running in `ExecutionOutputModal`).
+
+### Apps Launcher: Categories, Sorting & Per-App Access Control
+- **Configurable app categories & grouped sections (`v0.9.11`, `v0.9.13`, `v0.9.14`)**: adds ordered `app_categories` management (add, inline rename with Unicode case-insensitive SQLite sync across `app_tiles`, reorder, remove) in **Settings → Customization**, auto-registers new categories entered when creating/editing an app (`+ New category...`), displays **Uncategorized** apps at the top followed by ordered category sections, and adds search clear + count-badged category filter pills on both Deck Apps and standalone Homepage.
+- **App sorting (`v0.9.11`, `v0.9.13`)**: tracks `created_at` on all app tiles (Compose stacks, proxy hosts, custom tiles) and adds a right-aligned, `localStorage`-persisted sort dropdown (**Default order**, **Name A → Z / Z → A**, **Creation date newest / oldest**).
+- **Per-app admin-only visibility (`v0.9.15`)**: adds `admin_only` flag on `app_tiles` (default `false`, visible to everyone), enforced server-side on `GET /api/apps` and `GET /api/homepage/apps`, with a modal toggle and amber **Admin** badge for administrators.
+
+### Navigation, Sticky Headers, Docked Footer & Settings Organization
+- **Docked bottom action bar (`v0.9.8`, `v0.9.9`)**: fixes `StickyActionFooter` flush against the left sidebar and window bottom on desktop/tablet (and above mobile bottom nav on smartphones) in **Settings** and **Settings → Backups** (removed from **Stacks Compose**).
+- **Flush sticky page headers (`v0.9.10`, `v0.9.11`)**: pins page headers, descriptions, actions, and tabs cleanly to the top of `<main>` (`md:top-0`, zero gap, no overlap with update/password banners) across **Dashboard** (including the server info strip), **Apps** (with filters), **Containers**, **Stacks Compose**, **Nginx Proxy & SSL**, **Security**, and **Settings**, while scrolling naturally on smartphones.
+- **Configurable default landing page & logo reset/refresh (`v0.9.10`)**: adds `default_page` setting (`dashboard`, `apps`, `containers`, `stacks`, `proxy`, `security`, `settings`; clamped for non-admins); clicking the top-left **StackyDeck** logo returns to the default page, scrolls to the top, and forces a fresh data reload.
+- **Settings `General` / `Customization` tab split (`v0.9.12`)**: separates core server settings (**General**) from **Interface & Sign-in**, **Application Categories**, **Standalone Homepage**, and **404 Redirection** (**Customization**).
+
+### User Accounts & Super-Admin Email Enforcement
+- **Plain usernames allowed for admin/user accounts (`v0.9.15`)**: allows simple usernames without email (3–128 chars, no spaces/control chars) when creating `admin` or `user` accounts, while strictly requiring a valid email address for the initial `superadmin` setup (used for Let's Encrypt SSL certificates), with updated labels and hints on Setup and **Settings → Users**.
+
+### Translations & Quality
+- **5-language parity & test coverage**: expands translations to **`1170 / 1170` keys** across `en`, `fr`, `es`, `it`, and `de` with 100% tooltip coverage, adds Rust unit/integration tests and Vitest tests, and resolves test/build fixes from `v0.9.3` and `v0.9.14`.
+
 ## [v0.9.15]
 - **Per-app admin-only access control (`admin_only`)**:
   - Adds `admin_only` column to `app_tiles` with idempotent migration (`backend/src/db.rs`; defaults to `0` so all apps remain visible to both admins and regular users by default).
