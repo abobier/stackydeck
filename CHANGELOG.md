@@ -2,6 +2,9 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.14]
+- **Fix borrow lifetime in `apply_app_category_renames`** (`backend/src/settings.rs`): binds the collected `Vec` before dropping `stmt` (fixes `E0597` from `v0.9.13` CI build). Includes all `v0.9.13` changes (right-aligned Apps sort selector, **Uncategorized** / **Sans catégorie** label, and inline category renaming in Settings).
+
 ## [v0.9.13]
 - **Apps sort selector aligned to the right**:
   - Moves the sort dropdown in the **Apps** filter toolbar (`frontend/src/pages/Apps.tsx`) to the far right (`sm:ml-auto`).

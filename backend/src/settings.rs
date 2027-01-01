@@ -365,10 +365,12 @@ pub fn apply_app_category_renames(
         let mut stmt = conn
             .prepare("SELECT tile_key, category FROM app_tiles WHERE category != ''")
             .map_err(|e| e.to_string())?;
-        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        let collected = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
-            .collect()
+            .collect();
+        collected
     };
     let mut updated = 0usize;
     for (tile_key, current_cat) in rows {
