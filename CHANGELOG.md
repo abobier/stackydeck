@@ -2,6 +2,9 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.6]
+- Fixes Authelia settings integration test assertion (`test_app` already derives `base_domain` from `admin_domain`) — supersedes failed build `v0.10.5`.
+
 ## [v0.10.5]
 - Makes `no_store_json` generic over `Serialize` in `update.rs` — supersedes failed build `v0.10.4`.
 

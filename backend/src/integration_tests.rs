@@ -3340,13 +3340,23 @@ async fn authelia_opt_in_settings_user_sync_and_proxy_forward_auth() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(status["enabled"], json!(false));
 
-    // Enabling without base_domain fails with 400
+    // Invalid Authelia domain and policy fail with 400
     let (st, _, _) = send_req(
         &app,
         Method::PUT,
         "/api/settings",
         Some(&sa_cookie),
-        Some(json!({ "authelia_enabled": true })),
+        Some(json!({ "authelia_domain": "bad domain!" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "authelia_default_policy": "three_factor" })),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
