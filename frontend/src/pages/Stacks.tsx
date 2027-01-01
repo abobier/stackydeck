@@ -20,8 +20,9 @@ import {
   ArrowLeftRight,
   Archive,
 } from 'lucide-react';
-import { apiRequest } from '../api';
+import { apiRequest, streamNdjsonRequest } from '../api';
 import StackTransferPanel from '../components/StackTransferPanel';
+import StickyActionFooter from '../components/StickyActionFooter';
 import ExecutionOutputModal, {
   type ExecutionOutputState,
 } from '../components/ExecutionOutputModal';
@@ -49,7 +50,6 @@ import {
 import { useI18n } from '../i18n';
 import type {
   AppSettings,
-  BulkStackActionResponse,
   ExportBatchResponse,
   StackDetail,
   StackSummary,
@@ -66,6 +66,27 @@ interface ExecModalState {
   command: string;
   status: 'running' | 'ok' | 'err';
   output: string;
+}
+
+type StackStreamEvent =
+  | { type: 'meta'; command: string }
+  | { type: 'log'; line: string }
+  | {
+      type: 'done';
+      ok: boolean;
+      command?: string;
+      error?: string | null;
+      succeeded?: string[];
+      errors?: string[];
+    };
+
+const MAX_STREAM_OUTPUT_CHARS = 120_000;
+
+function appendStreamLine(prev: string, line: string): string {
+  const next = prev ? `${prev}\n${line}` : line;
+  return next.length > MAX_STREAM_OUTPUT_CHARS
+    ? next.slice(-MAX_STREAM_OUTPUT_CHARS)
+    : next;
 }
 
 export default function Stacks({ baseDomain }: { baseDomain?: string }) {
@@ -320,6 +341,10 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
       output: '',
     });
 
+    let finalOk = false;
+    let finalCommand = commandPreview;
+    let sawDone = false;
+
     try {
       if (action === 'up' || action === 'update') {
         await apiRequest(`/api/stacks/${encodeURIComponent(targetName)}`, {
@@ -327,33 +352,71 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           body: JSON.stringify({ compose_yaml: composeYaml, env_content: envContent }),
         });
       }
-      const res = await apiRequest<{ ok: boolean; command?: string; output: string }>(
-        `/api/stacks/${encodeURIComponent(targetName)}/action`,
+      await streamNdjsonRequest<StackStreamEvent>(
+        `/api/stacks/${encodeURIComponent(targetName)}/action/stream`,
         {
           method: 'POST',
           body: JSON.stringify({ action, options: effectiveOptions }),
+        },
+        (ev) => {
+          if (ev.type === 'meta' && ev.command) {
+            finalCommand = ev.command;
+            setExecModal((prev) => (prev ? { ...prev, command: ev.command } : prev));
+          } else if (ev.type === 'log') {
+            setExecModal((prev) =>
+              prev ? { ...prev, output: appendStreamLine(prev.output, ev.line) } : prev
+            );
+          } else if (ev.type === 'done') {
+            sawDone = true;
+            finalOk = ev.ok;
+            if (ev.command) finalCommand = ev.command;
+            setExecModal((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    command: finalCommand,
+                    status: ev.ok ? 'ok' : 'err',
+                    output:
+                      !ev.ok && ev.error && !prev.output.includes(ev.error)
+                        ? appendStreamLine(prev.output, `ERROR: ${ev.error}`)
+                        : prev.output,
+                  }
+                : prev
+            );
+          }
         }
       );
-      setExecModal({
-        stackName: targetName,
-        action,
-        command: res.command || commandPreview,
-        status: 'ok',
-        output: res.output || '',
-      });
+      if (!sawDone) {
+        setExecModal((prev) =>
+          prev ? { ...prev, command: finalCommand, status: 'ok' } : prev
+        );
+      }
       await loadStacks();
       if (action === 'up' || action === 'update') {
         await loadDetail(targetName);
       }
     } catch (e: any) {
-      setExecModal({
-        stackName: targetName,
-        action,
-        command: commandPreview,
-        status: 'err',
-        output: e?.message || String(e),
-      });
+      const msg = e?.message || String(e);
+      setExecModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              command: finalCommand,
+              status: 'err',
+              output: prev.output ? appendStreamLine(prev.output, `ERROR: ${msg}`) : msg,
+            }
+          : {
+              stackName: targetName,
+              action,
+              command: finalCommand,
+              status: 'err',
+              output: msg,
+            }
+      );
     } finally {
+      if (sawDone && !finalOk) {
+        await loadStacks().catch(() => {});
+      }
       setBusy(false);
     }
   };
@@ -442,17 +505,44 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
       output: '',
       runningHint: t('stacks.bulk.runningHint'),
     });
+    let finalCommand = commandPreview;
+    let sawDone = false;
+
     try {
-      const res = await apiRequest<BulkStackActionResponse>('/api/stacks/bulk', {
-        method: 'POST',
-        body: JSON.stringify({ names, action }),
-      });
-      setBulkExecModal({
-        title,
-        command: res.command || commandPreview,
-        status: res.ok ? 'ok' : 'err',
-        output: res.output || '',
-      });
+      await streamNdjsonRequest<StackStreamEvent>(
+        '/api/stacks/bulk/stream',
+        {
+          method: 'POST',
+          body: JSON.stringify({ names, action }),
+        },
+        (ev) => {
+          if (ev.type === 'meta' && ev.command) {
+            finalCommand = ev.command;
+            setBulkExecModal((prev) => (prev ? { ...prev, command: ev.command } : prev));
+          } else if (ev.type === 'log') {
+            setBulkExecModal((prev) =>
+              prev ? { ...prev, output: appendStreamLine(prev.output, ev.line) } : prev
+            );
+          } else if (ev.type === 'done') {
+            sawDone = true;
+            if (ev.command) finalCommand = ev.command;
+            setBulkExecModal((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    command: finalCommand,
+                    status: ev.ok ? 'ok' : 'err',
+                  }
+                : prev
+            );
+          }
+        }
+      );
+      if (!sawDone) {
+        setBulkExecModal((prev) =>
+          prev ? { ...prev, command: finalCommand, status: 'ok' } : prev
+        );
+      }
       if (action === 'delete') {
         setSelectedStackNames(new Set());
         if (selectedName && names.includes(selectedName)) {
@@ -462,12 +552,22 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
       }
       await loadStacks();
     } catch (e: any) {
-      setBulkExecModal({
-        title,
-        command: commandPreview,
-        status: 'err',
-        output: e?.message || String(e),
-      });
+      const msg = e?.message || String(e);
+      setBulkExecModal((prev) =>
+        prev
+          ? {
+              ...prev,
+              command: finalCommand,
+              status: 'err',
+              output: prev.output ? appendStreamLine(prev.output, `ERROR: ${msg}`) : msg,
+            }
+          : {
+              title,
+              command: finalCommand,
+              status: 'err',
+              output: msg,
+            }
+      );
     } finally {
       setBusy(false);
     }
@@ -1067,6 +1167,57 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 );
               })()}
             </div>
+            {(activeTab === 'compose' || activeTab === 'env') && (
+              <StickyActionFooter
+                className="rounded-t-none border-x-0 border-b-0"
+                left={
+                  <span className="font-mono text-slate-400">
+                    {detail.name} / {activeTab === 'compose' ? detail.compose_file : '.env'}
+                  </span>
+                }
+              >
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.save')}
+                  onClick={handleSave}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {t('stacks.action.save')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.up')}
+                  onClick={() => handleAction('up', DEFAULT_UP_OPTIONS)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {t('stacks.action.up')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.restart')}
+                  onClick={() => handleAction('restart')}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  {t('stacks.action.restart')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.update')}
+                  onClick={() => handleAction('update')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {t('stacks.action.update')}
+                </button>
+              </StickyActionFooter>
+            )}
           </div>
         ) : (loadingStacks && stacks.length === 0) || (loadingDetail && !detail) ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/70">

@@ -140,12 +140,20 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/stacks/parse-wizard", post(stacks::parse_wizard_endpoint))
         .route("/api/stacks/bulk", post(stacks::bulk_stack_action))
         .route(
+            "/api/stacks/bulk/stream",
+            post(stacks::bulk_stack_action_stream),
+        )
+        .route(
             "/api/stacks/:name",
             get(stacks::get_stack)
                 .put(stacks::save_stack)
                 .delete(stacks::delete_stack),
         )
         .route("/api/stacks/:name/action", post(stacks::stack_action))
+        .route(
+            "/api/stacks/:name/action/stream",
+            post(stacks::stack_action_stream),
+        )
         .route("/api/stacks/:name/logs", get(stacks::get_stack_logs))
         .route("/api/ws/stacks/:name/logs", get(stacks::ws_stack_logs))
         // Stack Backups, Export & Import

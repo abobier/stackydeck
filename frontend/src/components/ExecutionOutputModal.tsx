@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, CheckCircle2, Copy, ExternalLink, Loader2, X, XCircle } from 'lucide-react';
 import { useI18n } from '../i18n';
 
@@ -24,6 +24,14 @@ export default function ExecutionOutputModal({
 }) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const outputRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+
+  useEffect(() => {
+    if (stickToBottomRef.current && outputRef.current) {
+      outputRef.current.scrollTop = outputRef.current.scrollHeight;
+    }
+  }, [state.output, state.status]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -101,10 +109,30 @@ export default function ExecutionOutputModal({
             $ {state.command}
           </div>
 
-          <div className="max-h-[50dvh] min-h-[140px] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-200">
-            {state.status === 'running'
-              ? state.runningHint || t('stacks.execModal.runningHint')
-              : state.output || t('stacks.execModal.noOutput')}
+          <div
+            ref={outputRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            }}
+            className="max-h-[50dvh] min-h-[140px] overflow-auto rounded-lg border border-slate-800 bg-black p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap text-slate-200"
+          >
+            {state.status === 'running' ? (
+              state.output ? (
+                <>
+                  {state.output}
+                  <div className="mt-2 animate-pulse text-sky-400">
+                    {state.runningHint || t('stacks.execModal.runningHint')}
+                  </div>
+                </>
+              ) : (
+                <span className="animate-pulse text-sky-400">
+                  {state.runningHint || t('stacks.execModal.runningHint')}
+                </span>
+              )
+            ) : (
+              state.output || t('stacks.execModal.noOutput')
+            )}
           </div>
         </div>
 
@@ -119,7 +147,7 @@ export default function ExecutionOutputModal({
               {state.actionLink.label}
             </a>
           )}
-          {state.status !== 'running' && (
+          {(state.status !== 'running' || state.output.length > 0) && (
             <button
               type="button"
               title={t('stacks.execModal.tooltip.copy')}

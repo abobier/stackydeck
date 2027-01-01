@@ -32,6 +32,88 @@ export async function apiRequest<T>(
   return data as T;
 }
 
+export function parseNdjsonLines<T>(
+  buffer: string,
+  flush = false
+): { events: T[]; rest: string } {
+  const events: T[] = [];
+  const parts = buffer.split('\n');
+  const rest = flush ? '' : (parts.pop() ?? '');
+
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    try {
+      events.push(JSON.parse(trimmed) as T);
+    } catch {
+      // ignore malformed trailing fragments
+    }
+  }
+  return { events, rest };
+}
+
+export async function streamNdjsonRequest<T>(
+  path: string,
+  options: RequestInit | undefined,
+  onEvent: (event: T) => void
+): Promise<void> {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers ?? {}),
+    },
+    ...options,
+  });
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const isAuthEndpoint =
+      path.startsWith('/api/auth/login') || path.startsWith('/api/auth/setup');
+    if (
+      !isAuthEndpoint &&
+      (res.status === 401 ||
+        data?.error === 'Authentication required.' ||
+        data?.error === 'Not authenticated.')
+    ) {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+    }
+    throw new Error(data.error || `HTTP error ${res.status}`);
+  }
+
+  if (!res.body) {
+    const text = await res.text();
+    const { events } = parseNdjsonLines<T>(text, true);
+    for (const ev of events) {
+      onEvent(ev);
+    }
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const { events, rest } = parseNdjsonLines<T>(buffer, false);
+      buffer = rest;
+      for (const ev of events) {
+        onEvent(ev);
+      }
+    }
+    buffer += decoder.decode();
+    const { events } = parseNdjsonLines<T>(buffer, true);
+    for (const ev of events) {
+      onEvent(ev);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export function wsUrl(path: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}${path}`;

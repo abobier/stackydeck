@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatBps, formatBytes, formatUptime } from './api';
+import { formatBps, formatBytes, formatUptime, parseNdjsonLines } from './api';
 
 describe('formatting helpers', () => {
   it('formats bytes in English and French locales', () => {
@@ -27,5 +27,24 @@ describe('formatting helpers', () => {
     expect(formatUptime(90060, 'es')).toBe('1d 1h 1m');
     expect(formatUptime(90060, 'it')).toBe('1g 1h 1m');
     expect(formatUptime(90060, 'de')).toBe('1T 1h 1m');
+  });
+
+  it('parses NDJSON stream chunks with partial lines and flush', () => {
+    const first = parseNdjsonLines<{ type: string; line?: string }>(
+      '{"type":"meta"}\n\n{"type":"log","line":"he'
+    );
+    expect(first.events).toEqual([{ type: 'meta' }]);
+    expect(first.rest).toBe('{"type":"log","line":"he');
+
+    const second = parseNdjsonLines<{ type: string; line?: string }>(
+      `${first.rest}llo"}\n{"type":"done"}`,
+      false
+    );
+    expect(second.events).toEqual([{ type: 'log', line: 'hello' }]);
+    expect(second.rest).toBe('{"type":"done"}');
+
+    const flushed = parseNdjsonLines<{ type: string; line?: string }>(second.rest, true);
+    expect(flushed.events).toEqual([{ type: 'done' }]);
+    expect(flushed.rest).toBe('');
   });
 });

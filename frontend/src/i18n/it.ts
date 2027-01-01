@@ -1304,4 +1304,5 @@ export const it: Record<TranslationKey, string> = {
   'security.fw.bulk.deleteProtectedWarn': 'Attenzione: almeno una regola selezionata riguarda una porta protetta (SSH, HTTP, HTTPS). Rimuoverla può bloccare l’accesso.',
   'security.fw.bulk.deleteConfirm': 'Elimina ({count})',
   'security.fw.bulk.deletedOk': '{count} regola/e firewall eliminata/e.',
+  'settings.stickyHint': 'Ricorda di salvare per applicare le modifiche.',
 };

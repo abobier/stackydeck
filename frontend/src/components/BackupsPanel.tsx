@@ -18,6 +18,7 @@ import {
   SelectAllCheckbox,
   bulkBtnClass,
 } from './BulkActionBar';
+import StickyActionFooter from './StickyActionFooter';
 import LoadingSpinner from './LoadingSpinner';
 import { getDateLocale, useI18n } from '../i18n';
 import type {
@@ -472,17 +473,41 @@ export default function BackupsPanel() {
           <p className="mt-1 text-[11px] text-slate-400">{t('backups.directoryHelp')}</p>
         </div>
 
-        <div className="flex justify-end">
+        <StickyActionFooter
+          className="rounded-lg border-slate-800 bg-slate-950/90"
+          left={
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  schedEnabled
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-slate-800 text-slate-400'
+                }`}
+              >
+                {schedEnabled ? t('backups.enabled') : t('backups.disabled')}
+              </span>
+              {feedback && (
+                <span
+                  className={
+                    feedback.type === 'ok' ? 'text-emerald-300' : 'text-rose-300'
+                  }
+                >
+                  {feedback.text}
+                </span>
+              )}
+            </div>
+          }
+        >
           <button
             type="submit"
             disabled={busy}
             title={t('backups.tooltip.saveSchedule')}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50 sm:w-auto"
           >
             <Save className="h-3.5 w-3.5" />
             {t('backups.saveScheduleBtn')}
           </button>
-        </div>
+        </StickyActionFooter>
       </form>
 
       {/* Full backup history */}

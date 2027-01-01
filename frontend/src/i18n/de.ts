@@ -1304,4 +1304,5 @@ export const de: Record<TranslationKey, string> = {
   'security.fw.bulk.deleteProtectedWarn': 'Achtung: Mindestens eine ausgewählte Regel betrifft einen geschützten Port (z. B. SSH, HTTP, HTTPS). Das Löschen kann den Zugriff sperren.',
   'security.fw.bulk.deleteConfirm': 'Löschen ({count})',
   'security.fw.bulk.deletedOk': '{count} Firewall-Regel(n) gelöscht.',
+  'settings.stickyHint': 'Vergessen Sie nicht zu speichern, um Änderungen zu übernehmen.',
 };

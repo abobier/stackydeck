@@ -1,15 +1,17 @@
 use crate::docker_run_parser::convert_docker_run;
 use crate::state::AppState;
 use axum::{
+    body::{Body, Bytes},
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Path, Query, State,
     },
-    http::StatusCode,
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use bollard::container::ListContainersOptions;
+use futures_util::stream;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -17,8 +19,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::OnceLock;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, BufReader};
 use tokio::process::Command;
+use tokio::sync::mpsc;
 
 #[derive(Serialize)]
 pub struct StackSummary {
@@ -1448,6 +1451,435 @@ pub async fn parse_wizard_endpoint(Json(payload): Json<ParseWizardPayload>) -> R
     }
 }
 
+fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn drain_stream_lines(buf: &mut Vec<u8>, flush_all: bool) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    let len = buf.len();
+    while i < len {
+        match buf[i] {
+            b'\n' => {
+                let raw = String::from_utf8_lossy(&buf[start..i]);
+                let clean = strip_ansi_codes(&raw);
+                if !clean.is_empty() || start < i {
+                    lines.push(clean);
+                }
+                i += 1;
+                start = i;
+            }
+            b'\r' => {
+                if i + 1 == len && !flush_all {
+                    break;
+                }
+                let raw = String::from_utf8_lossy(&buf[start..i]);
+                let clean = strip_ansi_codes(&raw);
+                if !clean.trim().is_empty() {
+                    lines.push(clean);
+                }
+                if i + 1 < len && buf[i + 1] == b'\n' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    if flush_all && start < len {
+        let raw = String::from_utf8_lossy(&buf[start..len]);
+        let clean = strip_ansi_codes(&raw);
+        if !clean.trim().is_empty() {
+            lines.push(clean);
+        }
+        start = len;
+    }
+    if start > 0 {
+        buf.drain(0..start);
+    }
+    lines
+}
+
+fn send_ndjson_event(
+    tx: &mpsc::UnboundedSender<Result<Bytes, std::io::Error>>,
+    val: &serde_json::Value,
+) {
+    if let Ok(mut encoded) = serde_json::to_vec(val) {
+        encoded.push(b'\n');
+        let _ = tx.send(Ok(Bytes::from(encoded)));
+    }
+}
+
+async fn pump_compose_stream<R: AsyncRead + Unpin + Send + 'static>(
+    mut reader: R,
+    tx: mpsc::UnboundedSender<Result<Bytes, std::io::Error>>,
+) {
+    let mut chunk = [0u8; 4096];
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) => {
+                for line in drain_stream_lines(&mut pending, true) {
+                    send_ndjson_event(&tx, &serde_json::json!({ "type": "log", "line": line }));
+                }
+                break;
+            }
+            Ok(n) => {
+                pending.extend_from_slice(&chunk[..n]);
+                for line in drain_stream_lines(&mut pending, false) {
+                    send_ndjson_event(&tx, &serde_json::json!({ "type": "log", "line": line }));
+                }
+            }
+            Err(_) => break,
+        }
+    }
+}
+
+async fn run_compose_cmd_streaming(
+    state: &AppState,
+    dir: &PathBuf,
+    project: &str,
+    args: &[&str],
+    tx: &mpsc::UnboundedSender<Result<Bytes, std::io::Error>>,
+) -> Result<(), String> {
+    let global_env = crate::settings::write_effective_global_env_file(state).ok();
+    let stack_env = dir.join(".env");
+    let mut cmd = Command::new("docker-compose");
+    if let Some(ref global_path) = global_env {
+        cmd.arg("--env-file").arg(global_path);
+        if stack_env.is_file() {
+            cmd.arg("--env-file").arg(&stack_env);
+        }
+    }
+    cmd.arg("-p")
+        .arg(project)
+        .args(args)
+        .current_dir(dir)
+        .env("NO_COLOR", "1")
+        .env("COMPOSE_ANSI", "never")
+        .env("COMPOSE_PROGRESS", "plain")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to execute docker compose: {e}"))?;
+
+    let stdout_task = child
+        .stdout
+        .take()
+        .map(|s| tokio::spawn(pump_compose_stream(s, tx.clone())));
+    let stderr_task = child
+        .stderr
+        .take()
+        .map(|s| tokio::spawn(pump_compose_stream(s, tx.clone())));
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|e| format!("Failed to wait for docker compose: {e}"))?;
+
+    if let Some(t) = stdout_task {
+        let _ = t.await;
+    }
+    if let Some(t) = stderr_task {
+        let _ = t.await;
+    }
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "docker compose failed (exit code {:?})",
+            status.code()
+        ))
+    }
+}
+
+fn ndjson_stream_response(rx: mpsc::UnboundedReceiver<Result<Bytes, std::io::Error>>) -> Response {
+    let body_stream = stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    });
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/x-ndjson; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-cache, no-transform")
+        .header("X-Accel-Buffering", "no")
+        .body(Body::from_stream(body_stream))
+        .unwrap_or_else(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        })
+}
+
+pub async fn stack_action_stream(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(payload): Json<StackActionPayload>,
+) -> Response {
+    if let Err(resp) = validate_stack_name(&name) {
+        return resp;
+    }
+    if let Err(resp) = check_not_system_stack(&name) {
+        return resp;
+    }
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
+    if !dir.is_dir() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "Stack not found." })),
+        )
+            .into_response();
+    }
+
+    let steps = match build_compose_args(payload.action.as_str(), &payload.options) {
+        Ok(s) => s,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response();
+        }
+    };
+    let command_display = format_compose_commands(&steps);
+    let (tx, rx) = mpsc::unbounded_channel();
+    send_ndjson_event(
+        &tx,
+        &serde_json::json!({ "type": "meta", "command": command_display }),
+    );
+
+    tokio::spawn(async move {
+        for step in &steps {
+            if steps.len() > 1 {
+                send_ndjson_event(
+                    &tx,
+                    &serde_json::json!({
+                        "type": "log",
+                        "line": format!(">>> docker compose {}", step.join(" "))
+                    }),
+                );
+            }
+            let arg_refs: Vec<&str> = step.iter().map(String::as_str).collect();
+            if let Err(err) = run_compose_cmd_streaming(&state, &dir, &name, &arg_refs, &tx).await {
+                send_ndjson_event(
+                    &tx,
+                    &serde_json::json!({ "type": "log", "line": format!("ERROR: {err}") }),
+                );
+                send_ndjson_event(
+                    &tx,
+                    &serde_json::json!({
+                        "type": "done",
+                        "ok": false,
+                        "command": command_display,
+                        "error": err,
+                    }),
+                );
+                return;
+            }
+        }
+        send_ndjson_event(
+            &tx,
+            &serde_json::json!({
+                "type": "done",
+                "ok": true,
+                "command": command_display,
+            }),
+        );
+    });
+
+    ndjson_stream_response(rx)
+}
+
+pub async fn bulk_stack_action_stream(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkStackActionPayload>,
+) -> Response {
+    let action = payload.action.trim().to_ascii_lowercase();
+    if !matches!(
+        action.as_str(),
+        "up" | "down" | "restart" | "update" | "delete"
+    ) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Invalid bulk stack action '{action}'. Expected up, down, restart, update, or delete.")
+            })),
+        )
+            .into_response();
+    }
+
+    let names = match normalize_bulk_stack_names(&payload.names) {
+        Ok(v) => v,
+        Err(msg) => {
+            let status = if msg.contains("protected StackyDeck system stack") {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return (status, Json(serde_json::json!({ "error": msg }))).into_response();
+        }
+    };
+
+    let command = if action == "delete" {
+        format!(
+            "docker compose down --remove-orphans && rm -rf <{} stack(s)>",
+            names.len()
+        )
+    } else {
+        format!("docker compose {action} <{} stack(s)>", names.len())
+    };
+
+    let (tx, rx) = mpsc::unbounded_channel();
+    send_ndjson_event(
+        &tx,
+        &serde_json::json!({ "type": "meta", "command": command }),
+    );
+
+    tokio::spawn(async move {
+        let stacks_root = crate::settings::effective_stacks_dir(&state);
+        let mut succeeded: Vec<String> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+
+        for name in &names {
+            let dir = stacks_root.join(name);
+            if !dir.is_dir() {
+                let msg = format!("[stack:{name}] Stack directory not found.");
+                send_ndjson_event(
+                    &tx,
+                    &serde_json::json!({ "type": "log", "line": format!("ERROR: {msg}") }),
+                );
+                errors.push(msg);
+                continue;
+            }
+            send_ndjson_event(
+                &tx,
+                &serde_json::json!({ "type": "log", "line": format!("=== Stack: {name} ===") }),
+            );
+            if action == "delete" {
+                let _ = run_compose_cmd_streaming(
+                    &state,
+                    &dir,
+                    name,
+                    &["down", "--remove-orphans"],
+                    &tx,
+                )
+                .await;
+                match fs::remove_dir_all(&dir) {
+                    Ok(_) => {
+                        send_ndjson_event(
+                            &tx,
+                            &serde_json::json!({ "type": "log", "line": format!("[stack:{name}] Deleted.") }),
+                        );
+                        succeeded.push(name.clone());
+                    }
+                    Err(e) => {
+                        let msg = format!("[stack:{name}] Failed to remove directory: {e}");
+                        send_ndjson_event(
+                            &tx,
+                            &serde_json::json!({ "type": "log", "line": format!("ERROR: {msg}") }),
+                        );
+                        errors.push(msg);
+                    }
+                }
+                continue;
+            }
+
+            let steps = match build_compose_args(&action, &StackActionOptions::default()) {
+                Ok(s) => s,
+                Err(err) => {
+                    let msg = format!("[stack:{name}] {err}");
+                    send_ndjson_event(
+                        &tx,
+                        &serde_json::json!({ "type": "log", "line": format!("ERROR: {msg}") }),
+                    );
+                    errors.push(msg);
+                    continue;
+                }
+            };
+            let mut stack_ok = true;
+            for step in &steps {
+                if steps.len() > 1 {
+                    send_ndjson_event(
+                        &tx,
+                        &serde_json::json!({
+                            "type": "log",
+                            "line": format!(">>> docker compose {}", step.join(" "))
+                        }),
+                    );
+                }
+                let arg_refs: Vec<&str> = step.iter().map(String::as_str).collect();
+                if let Err(err) =
+                    run_compose_cmd_streaming(&state, &dir, name, &arg_refs, &tx).await
+                {
+                    let msg = format!("[stack:{name}] {err}");
+                    send_ndjson_event(
+                        &tx,
+                        &serde_json::json!({ "type": "log", "line": format!("ERROR: {msg}") }),
+                    );
+                    errors.push(msg);
+                    stack_ok = false;
+                    break;
+                }
+            }
+            if stack_ok {
+                send_ndjson_event(
+                    &tx,
+                    &serde_json::json!({
+                        "type": "log",
+                        "line": format!("[stack:{name}] Action '{action}' completed.")
+                    }),
+                );
+                succeeded.push(name.clone());
+            }
+        }
+
+        send_ndjson_event(&tx, &serde_json::json!({ "type": "log", "line": "" }));
+        send_ndjson_event(
+            &tx,
+            &serde_json::json!({
+                "type": "log",
+                "line": format!("Summary: Succeeded: {} | Errors: {}", succeeded.len(), errors.len())
+            }),
+        );
+        send_ndjson_event(
+            &tx,
+            &serde_json::json!({
+                "type": "done",
+                "ok": errors.is_empty(),
+                "command": command,
+                "succeeded": succeeded,
+                "errors": errors,
+            }),
+        );
+    });
+
+    ndjson_stream_response(rx)
+}
+
 pub(crate) async fn run_compose_cmd(
     state: &AppState,
     dir: &PathBuf,
@@ -1878,5 +2310,28 @@ networks:
         );
 
         assert!(build_compose_args("unknown", &StackActionOptions::default()).is_err());
+    }
+
+    #[test]
+    fn strips_ansi_and_drains_stream_lines() {
+        assert_eq!(
+            strip_ansi_codes("\x1b[32mStarted\x1b[0m container \x1b[1;34mweb\x1b[0m"),
+            "Started container web"
+        );
+
+        let mut buf = b"line 1\r\n\x1b[36mline 2\x1b[0m\rline 3\r".to_vec();
+        let first = drain_stream_lines(&mut buf, false);
+        assert_eq!(first, vec!["line 1", "line 2"]);
+        // Trailing "line 3\r" stays buffered until next byte or flush
+        assert_eq!(buf, b"line 3\r");
+
+        buf.extend_from_slice(b"\nline 4 partial");
+        let second = drain_stream_lines(&mut buf, false);
+        assert_eq!(second, vec!["line 3"]);
+        assert_eq!(buf, b"line 4 partial");
+
+        let flushed = drain_stream_lines(&mut buf, true);
+        assert_eq!(flushed, vec!["line 4 partial"]);
+        assert!(buf.is_empty());
     }
 }

@@ -1304,4 +1304,5 @@ export const es: Record<TranslationKey, string> = {
   'security.fw.bulk.deleteProtectedWarn': 'Atención: alguna regla seleccionada afecta un puerto protegido (SSH, HTTP, HTTPS). Eliminarla puede dejarte sin acceso.',
   'security.fw.bulk.deleteConfirm': 'Eliminar ({count})',
   'security.fw.bulk.deletedOk': '{count} regla(s) de firewall eliminada(s).',
+  'settings.stickyHint': 'Recuerde guardar para aplicar los cambios.',
 };

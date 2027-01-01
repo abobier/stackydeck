@@ -1300,6 +1300,7 @@ export const en = {
   'security.fw.bulk.deleteProtectedWarn': 'Warning: one or more selected rules touch a protected port (e.g. SSH, HTTP, HTTPS). Removing them may lock you out.',
   'security.fw.bulk.deleteConfirm': 'Delete ({count})',
   'security.fw.bulk.deletedOk': '{count} firewall rule(s) deleted.',
+  'settings.stickyHint': 'Remember to save to apply your changes.',
 } as const;
 
 export type TranslationKey = keyof typeof en;

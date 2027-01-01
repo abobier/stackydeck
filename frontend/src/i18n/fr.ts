@@ -1320,4 +1320,5 @@ export const fr: Record<TranslationKey, string> = {
   'security.fw.bulk.deleteProtectedWarn': 'Attention : au moins une règle sélectionnée concerne un port protégé (ex. SSH, HTTP, HTTPS). Sa suppression peut couper l’accès.',
   'security.fw.bulk.deleteConfirm': 'Supprimer ({count})',
   'security.fw.bulk.deletedOk': '{count} règle(s) pare-feu supprimée(s).',
+  'settings.stickyHint': 'N’oubliez pas d’enregistrer pour appliquer vos modifications.',
 };

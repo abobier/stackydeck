@@ -2650,3 +2650,124 @@ async fn bulk_actions_endpoints_enforce_validation_rbac_and_protection() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn stack_action_stream_endpoints_validate_and_emit_ndjson() {
+    let (app, _state, dirs) = test_app("stack_stream");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer-stream@example.be",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer-stream@example.be", "ViewerPassword123").await;
+
+    // RBAC 403 for non-admin
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/demo/action/stream",
+        Some(&user_cookie),
+        Some(json!({ "action": "restart" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/bulk/stream",
+        Some(&user_cookie),
+        Some(json!({ "names": ["demo"], "action": "restart" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Pre-stream validations
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/stackydeck/action/stream",
+        Some(&sa_cookie),
+        Some(json!({ "action": "restart" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/nonexistent/action/stream",
+        Some(&sa_cookie),
+        Some(json!({ "action": "restart" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/bulk/stream",
+        Some(&sa_cookie),
+        Some(json!({ "names": ["demo"], "action": "invalid" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Create temp stack and stream bulk delete NDJSON events
+    let tmp_dir = dirs.stacks_dir.join("stream-demo");
+    fs::create_dir_all(&tmp_dir).unwrap();
+    fs::write(
+        tmp_dir.join("compose.yaml"),
+        "services:\n  web:\n    image: nginx:alpine\n",
+    )
+    .unwrap();
+
+    let req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/stacks/bulk/stream")
+        .header(header::COOKIE, &sa_cookie)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&json!({ "names": ["stream-demo"], "action": "delete" })).unwrap(),
+        ))
+        .unwrap();
+    let resp = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(ct.contains("application/x-ndjson"), "unexpected content-type: {ct}");
+    assert_eq!(
+        resp.headers()
+            .get("x-accel-buffering")
+            .and_then(|v| v.to_str().ok()),
+        Some("no")
+    );
+
+    let body_bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let body_text = String::from_utf8_lossy(&body_bytes);
+    let events: Vec<Value> = body_text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid ndjson line"))
+        .collect();
+    assert!(events.iter().any(|e| e["type"] == "meta"));
+    assert!(events.iter().any(|e| e["type"] == "log"));
+    let done = events
+        .iter()
+        .find(|e| e["type"] == "done")
+        .expect("done event present");
+    assert_eq!(done["ok"], true);
+    assert!(!tmp_dir.exists());
+}

@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.8]
+- **Sticky bottom action footers on long menus/forms**:
+  - Adds a theme-aware `StickyActionFooter` component (`frontend/src/components/StickyActionFooter.tsx`) positioned above mobile navigation (`bottom-16 md:bottom-0`).
+  - Pins save/deploy actions in **Settings** (`General`, `Storage & .env`, `Security` tabs with inline feedback), **Settings → Backups** schedule form, and the **Stacks Compose** YAML/`.env` editor (**Save**, **Up**, **Restart**, **Update**).
+- **Real-time streaming logs for Compose stack actions**:
+  - Adds NDJSON streaming endpoints `POST /api/stacks/:name/action/stream` and `POST /api/stacks/bulk/stream` (`backend/src/stacks.rs`, `backend/src/main.rs`) with `X-Accel-Buffering: no`, `NO_COLOR=1`, `COMPOSE_PROGRESS=plain`, ANSI stripping, `\r`/`\n` line buffering, and unit + integration tests (`backend/src/integration_tests.rs`).
+  - Adds `parseNdjsonLines` / `streamNdjsonRequest` (`frontend/src/api.ts`, `frontend/src/api.test.ts`), updates `ExecutionOutputModal.tsx` to render live output with smart auto-scroll and copy-while-running, and wires both single and bulk stack actions in `frontend/src/pages/Stacks.tsx` to stream logs in real time.
+
 ## [v0.9.7]
 - **Permanent inline bulk action buttons (no layout shift)**:
   - Replaces the dynamically appearing/disappearing bulk action banner with permanent Portainer-style inline buttons directly inside each existing section/card header (`frontend/src/components/BulkActionBar.tsx`, `frontend/src/pages/{Containers,Stacks,Proxy,Security}.tsx`, `frontend/src/components/{StackTransferPanel,BackupsPanel}.tsx`).

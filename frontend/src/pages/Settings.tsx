@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import BackupsPanel from '../components/BackupsPanel';
+import StickyActionFooter from '../components/StickyActionFooter';
 import DomainMigrationModal from '../components/DomainMigrationModal';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -2018,17 +2019,31 @@ export default function Settings({
           )}
         </div>
 
-        <div className="flex justify-end">
+        <StickyActionFooter
+          left={
+            feedback ? (
+              <span
+                className={
+                  feedback.type === 'ok' ? 'font-medium text-emerald-300' : 'font-medium text-rose-300'
+                }
+              >
+                {feedback.text}
+              </span>
+            ) : (
+              <span className="text-slate-400">{t('settings.stickyHint')}</span>
+            )
+          }
+        >
           <button
             type="submit"
             disabled={busy || !settings}
             title={t('common.save')}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50 sm:w-auto"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-50 sm:w-auto"
           >
             <Save className="h-4 w-4" />
             {busy ? t('settings.saving') : t('common.save')}
           </button>
-        </div>
+        </StickyActionFooter>
       </form>
       )
       )}
