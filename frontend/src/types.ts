@@ -513,7 +513,20 @@ export interface BackupsOverviewResponse {
   running: boolean;
   effective_backup_dir: string;
   total_size_bytes: number;
+  full_total_size_bytes: number;
+  exports_total_size_bytes: number;
   next_run_at: number | null;
   schedule: BackupScheduleConfig;
   records: BackupRecord[];
+  full_records: BackupRecord[];
+  export_records: BackupRecord[];
+}
+
+export interface ImportInspectResponse {
+  token: string;
+  detected_stack: string;
+  exists: boolean;
+  file_count: number;
+  size_bytes: number;
+  has_compose_file: boolean;
 }

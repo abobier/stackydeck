@@ -10,20 +10,23 @@ use axum::{
     Json,
 };
 use chrono::{Datelike, DateTime, Local, TimeZone, Timelike, Utc};
-use futures_util::stream;
+use futures_util::{stream, StreamExt};
 use regex::Regex;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Component, Path as FsPath, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::Mutex;
 
+pub const FULL_BACKUP_STACK_NAME: &str = "__all__";
+const MAX_IMPORT_BYTES: u64 = 1024 * 1024 * 1024; // 1 GB
+const IMPORT_STAGE_MAX_AGE_SECS: u64 = 1800; // 30 minutes
 const DEFAULT_SCHEDULE_MODE: &str = "daily";
 const DEFAULT_SCHEDULE_HOUR: u8 = 3;
 const DEFAULT_SCHEDULE_MINUTE: u8 = 0;
@@ -32,6 +35,7 @@ const DEFAULT_SCHEDULE_CRON: &str = "0 3 * * *";
 const DEFAULT_RETENTION_COUNT: u32 = 7;
 
 static BACKUP_RUNNING: AtomicBool = AtomicBool::new(false);
+static STAGE_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn backup_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
@@ -43,9 +47,21 @@ fn stack_name_re() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$").unwrap())
 }
 
+fn hex_token_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[0-9a-f]{8,64}$").unwrap())
+}
+
 fn is_valid_stack_name(name: &str) -> bool {
     let low = name.to_ascii_lowercase();
     stack_name_re().is_match(name) && low != "stackydeck" && low != "vpsdeck"
+}
+
+fn is_compose_filename(filename: &str) -> bool {
+    matches!(
+        filename.to_ascii_lowercase().as_str(),
+        "compose.yaml" | "compose.yml" | "docker-compose.yaml" | "docker-compose.yml"
+    )
 }
 
 fn read_setting_raw(db: &DbPool, key: &str) -> Option<String> {
@@ -66,7 +82,10 @@ fn normalize_backup_dir_input(raw: &str) -> Result<String, String> {
         return Ok(String::new());
     }
     if trimmed.len() > 255 || trimmed.chars().any(|c| c == '\0' || c.is_control()) {
-        return Err("Backup directory must be at most 255 characters without control characters.".to_string());
+        return Err(
+            "Backup directory must be at most 255 characters without control characters."
+                .to_string(),
+        );
     }
     if !trimmed.starts_with('/') {
         return Err("Backup directory must be an absolute path starting with '/'.".to_string());
@@ -99,7 +118,12 @@ pub struct CronSpec {
     dow_wild: bool,
 }
 
-fn parse_cron_field(field: &str, min: usize, max: usize, is_dow: bool) -> Result<(Vec<bool>, bool), String> {
+fn parse_cron_field(
+    field: &str,
+    min: usize,
+    max: usize,
+    is_dow: bool,
+) -> Result<(Vec<bool>, bool), String> {
     let trimmed = field.trim();
     if trimmed.is_empty() {
         return Err("Empty cron field.".to_string());
@@ -142,7 +166,9 @@ fn parse_cron_field(field: &str, min: usize, max: usize, is_dow: bool) -> Result
                 }
             }
             if s < min || e > max || s > e {
-                return Err(format!("Cron range '{range_part}' out of bounds ({min}..={max})."));
+                return Err(format!(
+                    "Cron range '{range_part}' out of bounds ({min}..={max})."
+                ));
             }
             (s, e)
         } else {
@@ -176,7 +202,9 @@ impl CronSpec {
     pub fn parse(expr: &str) -> Result<Self, String> {
         let fields: Vec<&str> = expr.split_whitespace().collect();
         if fields.len() != 5 {
-            return Err("Cron expression must have exactly 5 fields (min hour dom month dow).".to_string());
+            return Err(
+                "Cron expression must have exactly 5 fields (min hour dom month dow).".to_string(),
+            );
         }
         let (minutes, _) = parse_cron_field(fields[0], 0, 59, false)?;
         let (hours, _) = parse_cron_field(fields[1], 0, 23, false)?;
@@ -226,7 +254,7 @@ impl CronSpec {
     pub fn next_run_after(&self, from: DateTime<Local>) -> Option<i64> {
         let start_ts = from.timestamp();
         let next_min_ts = start_ts - start_ts.rem_euclid(60) + 60;
-        let max_iters = 35 * 24 * 60; // scan up to 35 days ahead
+        let max_iters = 35 * 24 * 60;
         for i in 0..max_iters {
             let candidate_ts = next_min_ts + i * 60;
             if let Some(dt) = Local.timestamp_opt(candidate_ts, 0).single() {
@@ -275,9 +303,13 @@ pub struct BackupsOverviewResponse {
     pub running: bool,
     pub effective_backup_dir: String,
     pub total_size_bytes: u64,
+    pub full_total_size_bytes: u64,
+    pub exports_total_size_bytes: u64,
     pub next_run_at: Option<i64>,
     pub schedule: BackupScheduleConfig,
     pub records: Vec<BackupRecord>,
+    pub full_records: Vec<BackupRecord>,
+    pub export_records: Vec<BackupRecord>,
 }
 
 pub fn effective_backup_dir(state: &AppState) -> PathBuf {
@@ -321,15 +353,6 @@ pub fn load_schedule_config(state: &AppState) -> BackupScheduleConfig {
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|r| (1..=365).contains(r))
         .unwrap_or(DEFAULT_RETENTION_COUNT);
-    let selected_stacks: Vec<String> = read_setting_raw(&state.db, "backup_selected_stacks")
-        .map(|csv| {
-            csv.split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty() && is_valid_stack_name(s))
-                .map(ToString::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
     let backup_dir = read_setting_raw(&state.db, "backup_dir").unwrap_or_default();
     let effective_dir = effective_backup_dir(state).to_string_lossy().to_string();
 
@@ -341,7 +364,7 @@ pub fn load_schedule_config(state: &AppState) -> BackupScheduleConfig {
         weekday,
         cron_expression,
         retention_count,
-        selected_stacks,
+        selected_stacks: Vec::new(),
         backup_dir,
         effective_backup_dir: effective_dir,
     }
@@ -397,6 +420,7 @@ fn load_record_by_id(state: &AppState, id: i64) -> Result<Option<BackupRecord>, 
     .map_err(|e| e.to_string())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn insert_record(
     state: &AppState,
     stack_name: &str,
@@ -438,7 +462,7 @@ fn insert_record(
     })
 }
 
-fn enforce_retention(state: &AppState, stack_name: &str, keep: u32) {
+fn enforce_full_retention(state: &AppState, keep: u32) {
     let keep_count = keep.max(1) as usize;
     let to_delete: Vec<(i64, String)> = {
         let Ok(conn) = state.db.lock() else {
@@ -452,7 +476,7 @@ fn enforce_retention(state: &AppState, stack_name: &str, keep: u32) {
             return;
         };
         let rows: Vec<(i64, String)> = stmt
-            .query_map([stack_name], |r| Ok((r.get(0)?, r.get(1)?)))
+            .query_map([FULL_BACKUP_STACK_NAME], |r| Ok((r.get(0)?, r.get(1)?)))
             .map(|it| it.filter_map(Result::ok).collect())
             .unwrap_or_default();
         rows.into_iter().skip(keep_count).collect()
@@ -467,10 +491,10 @@ fn enforce_retention(state: &AppState, stack_name: &str, keep: u32) {
 }
 
 // ============================================================================
-// Tar Archive Safety Validation
+// Tar Archive Safety Validators
 // ============================================================================
 
-pub fn validate_tar_entry_path(entry: &str, expected_stack: &str) -> Result<(), String> {
+fn normalize_tar_entry(entry: &str) -> Result<String, String> {
     let trimmed = entry.trim().replace('\\', "/");
     if trimmed.is_empty() {
         return Err("Empty archive entry path.".to_string());
@@ -490,6 +514,11 @@ pub fn validate_tar_entry_path(entry: &str, expected_stack: &str) -> Result<(), 
             return Err(format!("Path traversal rejected in archive: '{trimmed}'."));
         }
     }
+    Ok(stripped.to_string())
+}
+
+pub fn validate_tar_entry_path(entry: &str, expected_stack: &str) -> Result<(), String> {
+    let stripped = normalize_tar_entry(entry)?;
     if stripped == expected_stack {
         return Ok(());
     }
@@ -498,64 +527,94 @@ pub fn validate_tar_entry_path(entry: &str, expected_stack: &str) -> Result<(), 
         return Ok(());
     }
     Err(format!(
-        "Archive entry '{trimmed}' is outside expected stack folder '{expected_stack}/'."
+        "Archive entry '{stripped}' is outside expected stack folder '{expected_stack}/'."
     ))
 }
 
+pub fn validate_full_tar_entry_path(entry: &str) -> Result<String, String> {
+    let stripped = normalize_tar_entry(entry)?;
+    let top = stripped.split('/').next().unwrap_or("");
+    if !is_valid_stack_name(top) {
+        return Err(format!(
+            "Invalid or protected stack folder '{top}' in full backup archive."
+        ));
+    }
+    Ok(top.to_string())
+}
+
+pub fn detect_single_stack_from_tar_entries(entries_text: &str) -> Result<(String, usize, bool), String> {
+    let mut detected_stack: Option<String> = None;
+    let mut file_count = 0usize;
+    let mut has_compose_file = false;
+
+    for raw in entries_text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let is_dir = trimmed.ends_with('/');
+        let normalized = normalize_tar_entry(trimmed)?;
+        let mut parts = normalized.splitn(2, '/');
+        let top = parts.next().unwrap_or("");
+        if !is_valid_stack_name(top) {
+            return Err(format!(
+                "Archive contains invalid or protected top-level folder '{top}'."
+            ));
+        }
+        if let Some(ref existing) = detected_stack {
+            if existing != top {
+                return Err(format!(
+                    "Import archive must contain a single stack folder (found '{existing}' and '{top}')."
+                ));
+            }
+        } else {
+            detected_stack = Some(top.to_string());
+        }
+        if !is_dir {
+            file_count += 1;
+        }
+        if let Some(rel) = parts.next() {
+            if !rel.contains('/') && is_compose_filename(rel) {
+                has_compose_file = true;
+            }
+        }
+    }
+
+    let Some(stack_name) = detected_stack else {
+        return Err("Archive is empty.".to_string());
+    };
+    Ok((stack_name, file_count, has_compose_file))
+}
+
 // ============================================================================
-// Core Backup Creation
+// Core Backup & Export Creation
 // ============================================================================
 
-fn unique_backup_filename(stack_name: &str, backup_stack_dir: &FsPath) -> String {
+fn unique_archive_filename(prefix: &str, dir: &FsPath) -> String {
     let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let base = format!("{stack_name}-{stamp}.tar.gz");
-    if !backup_stack_dir.join(&base).exists() {
+    let base = format!("{prefix}-{stamp}.tar.gz");
+    if !dir.join(&base).exists() {
         return base;
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
-    format!("{stack_name}-{stamp}-{nanos}.tar.gz")
+    format!("{prefix}-{stamp}-{nanos}.tar.gz")
 }
 
-pub async fn create_stack_backup(
-    state: &AppState,
-    stack_name: &str,
-    trigger_type: &str,
-) -> Result<BackupRecord, String> {
-    if !is_valid_stack_name(stack_name) {
-        return Err(format!("Invalid stack name: '{stack_name}'."));
+async fn run_tar_create(
+    stacks_root: &FsPath,
+    tmp_path: &FsPath,
+    targets: &[String],
+) -> Result<(), String> {
+    let mut cmd = Command::new("tar");
+    cmd.arg("-czf").arg(tmp_path).arg("-C").arg(stacks_root);
+    for target in targets {
+        cmd.arg(target);
     }
-    let stacks_root = settings::effective_stacks_dir(state);
-    let source_dir = stacks_root.join(stack_name);
-    if !source_dir.is_dir() {
-        return Err(format!("Stack '{stack_name}' directory not found."));
-    }
-
-    let backup_root = effective_backup_dir(state);
-    let backup_stack_dir = backup_root.join(stack_name);
-    if let Err(e) = fs::create_dir_all(&backup_stack_dir) {
-        let msg = format!("Failed to create backup directory '{}': {e}", backup_stack_dir.display());
-        let err_file = unique_backup_filename(stack_name, &backup_stack_dir);
-        let _ = insert_record(state, stack_name, &err_file, "", 0, trigger_type, "error", &msg);
-        return Err(msg);
-    }
-
-    let filename = unique_backup_filename(stack_name, &backup_stack_dir);
-    let final_path = backup_stack_dir.join(&filename);
-    let tmp_path = backup_stack_dir.join(format!("{filename}.tmp"));
-
-    let output = Command::new("tar")
-        .arg("-czf")
-        .arg(&tmp_path)
-        .arg("-C")
-        .arg(&stacks_root)
-        .arg(stack_name)
-        .output()
-        .await;
-
-    let tar_res = match output {
+    let output = cmd.output().await;
+    match output {
         Ok(out) if out.status.success() => Ok(()),
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -568,13 +627,48 @@ pub async fn create_stack_backup(
             })
         }
         Err(e) => Err(format!("Failed to execute tar: {e}")),
-    };
+    }
+}
 
-    if let Err(err) = tar_res {
+pub async fn create_full_backup(
+    state: &AppState,
+    trigger_type: &str,
+) -> Result<BackupRecord, String> {
+    let stack_names = stacks::list_stack_names(state);
+    if stack_names.is_empty() {
+        return Err("No stacks found in STACKS_DIR to back up.".to_string());
+    }
+
+    let stacks_root = settings::effective_stacks_dir(state);
+    let target_dir = effective_backup_dir(state).join("full");
+    if let Err(e) = fs::create_dir_all(&target_dir) {
+        let msg = format!(
+            "Failed to create backup directory '{}': {e}",
+            target_dir.display()
+        );
+        let err_file = unique_archive_filename("stacks-full", &target_dir);
+        let _ = insert_record(
+            state,
+            FULL_BACKUP_STACK_NAME,
+            &err_file,
+            "",
+            0,
+            trigger_type,
+            "error",
+            &msg,
+        );
+        return Err(msg);
+    }
+
+    let filename = unique_archive_filename("stacks-full", &target_dir);
+    let final_path = target_dir.join(&filename);
+    let tmp_path = target_dir.join(format!("{filename}.tmp"));
+
+    if let Err(err) = run_tar_create(&stacks_root, &tmp_path, &stack_names).await {
         let _ = fs::remove_file(&tmp_path);
         let _ = insert_record(
             state,
-            stack_name,
+            FULL_BACKUP_STACK_NAME,
             &filename,
             &final_path.to_string_lossy(),
             0,
@@ -588,14 +682,23 @@ pub async fn create_stack_backup(
     if let Err(e) = fs::rename(&tmp_path, &final_path) {
         let _ = fs::remove_file(&tmp_path);
         let msg = format!("Failed to finalize backup archive: {e}");
-        let _ = insert_record(state, stack_name, &filename, "", 0, trigger_type, "error", &msg);
+        let _ = insert_record(
+            state,
+            FULL_BACKUP_STACK_NAME,
+            &filename,
+            "",
+            0,
+            trigger_type,
+            "error",
+            &msg,
+        );
         return Err(msg);
     }
 
     let size_bytes = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
     let record = insert_record(
         state,
-        stack_name,
+        FULL_BACKUP_STACK_NAME,
         &filename,
         &final_path.to_string_lossy(),
         size_bytes,
@@ -605,12 +708,76 @@ pub async fn create_stack_backup(
     )?;
 
     let cfg = load_schedule_config(state);
-    enforce_retention(state, stack_name, cfg.retention_count);
+    enforce_full_retention(state, cfg.retention_count);
     Ok(record)
 }
 
+pub async fn create_stack_export(
+    state: &AppState,
+    stack_name: &str,
+) -> Result<BackupRecord, String> {
+    if !is_valid_stack_name(stack_name) {
+        return Err(format!("Invalid stack name: '{stack_name}'."));
+    }
+    let stacks_root = settings::effective_stacks_dir(state);
+    let source_dir = stacks_root.join(stack_name);
+    if !source_dir.is_dir() {
+        return Err(format!("Stack '{stack_name}' directory not found."));
+    }
+
+    let target_dir = effective_backup_dir(state).join("exports").join(stack_name);
+    if let Err(e) = fs::create_dir_all(&target_dir) {
+        let msg = format!(
+            "Failed to create export directory '{}': {e}",
+            target_dir.display()
+        );
+        let err_file = unique_archive_filename(stack_name, &target_dir);
+        let _ = insert_record(state, stack_name, &err_file, "", 0, "export", "error", &msg);
+        return Err(msg);
+    }
+
+    let filename = unique_archive_filename(stack_name, &target_dir);
+    let final_path = target_dir.join(&filename);
+    let tmp_path = target_dir.join(format!("{filename}.tmp"));
+
+    let single = vec![stack_name.to_string()];
+    if let Err(err) = run_tar_create(&stacks_root, &tmp_path, &single).await {
+        let _ = fs::remove_file(&tmp_path);
+        let _ = insert_record(
+            state,
+            stack_name,
+            &filename,
+            &final_path.to_string_lossy(),
+            0,
+            "export",
+            "error",
+            &err,
+        );
+        return Err(err);
+    }
+
+    if let Err(e) = fs::rename(&tmp_path, &final_path) {
+        let _ = fs::remove_file(&tmp_path);
+        let msg = format!("Failed to finalize export archive: {e}");
+        let _ = insert_record(state, stack_name, &filename, "", 0, "export", "error", &msg);
+        return Err(msg);
+    }
+
+    let size_bytes = fs::metadata(&final_path).map(|m| m.len()).unwrap_or(0);
+    insert_record(
+        state,
+        stack_name,
+        &filename,
+        &final_path.to_string_lossy(),
+        size_bytes,
+        "export",
+        "ok",
+        "",
+    )
+}
+
 // ============================================================================
-// Background Scheduler
+// Background Scheduler (always creates a single full backup .tar.gz)
 // ============================================================================
 
 pub fn spawn_scheduler(state: AppState) {
@@ -632,34 +799,86 @@ pub fn spawn_scheduler(state: AppState) {
             }
             last_minute_key = minute_key;
 
-            let target_stacks = if cfg.selected_stacks.is_empty() {
-                stacks::list_stack_names(&state)
-            } else {
-                cfg.selected_stacks.clone()
-            };
-            if target_stacks.is_empty() {
-                continue;
-            }
-
             let _guard = backup_lock().lock().await;
             BACKUP_RUNNING.store(true, Ordering::SeqCst);
-            for name in target_stacks {
-                match create_stack_backup(&state, &name, "scheduled").await {
-                    Ok(rec) => {
-                        tracing::info!(
-                            "Scheduled backup completed for stack '{}' ({} bytes)",
-                            name,
-                            rec.size_bytes
-                        );
-                    }
-                    Err(e) => {
-                        tracing::warn!("Scheduled backup failed for stack '{}': {}", name, e);
-                    }
+            match create_full_backup(&state, "scheduled").await {
+                Ok(rec) => {
+                    tracing::info!(
+                        "Scheduled full stack backup completed: {} ({} bytes)",
+                        rec.filename,
+                        rec.size_bytes
+                    );
+                }
+                Err(e) => {
+                    tracing::warn!("Scheduled full stack backup failed: {}", e);
                 }
             }
             BACKUP_RUNNING.store(false, Ordering::SeqCst);
         }
     });
+}
+
+// ============================================================================
+// Staging Helpers for Streaming Import
+// ============================================================================
+
+fn new_stage_token() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = STAGE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:x}{seq:04x}")
+}
+
+fn stage_path_for_token(stacks_root: &FsPath, token: &str) -> Result<PathBuf, String> {
+    if !hex_token_re().is_match(token) {
+        return Err("Invalid import stage token.".to_string());
+    }
+    Ok(stacks_root.join(format!(".import-stage-{token}.tar.gz")))
+}
+
+fn cleanup_stale_import_stages(stacks_root: &FsPath) {
+    let Ok(entries) = fs::read_dir(stacks_root) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with(".import-stage-") || !name_str.ends_with(".tar.gz") {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(age) = now.duration_since(modified) {
+                    if age.as_secs() > IMPORT_STAGE_MAX_AGE_SECS {
+                        let _ = fs::remove_file(entry.path());
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn list_tar_entries(archive_path: &FsPath) -> Result<String, String> {
+    let output = Command::new("tar")
+        .arg("-tzf")
+        .arg(archive_path)
+        .output()
+        .await
+        .map_err(|e| format!("Failed to execute tar: {e}"))?;
+    if !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "Invalid or corrupted .tar.gz archive.".to_string()
+        } else {
+            format!("Invalid archive: {err}")
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 // ============================================================================
@@ -683,22 +902,74 @@ pub async fn list_backups(State(state): State<AppState>) -> Response {
         Ok(r) => r,
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let total_size_bytes: u64 = records
-        .iter()
-        .filter(|r| r.status == "ok")
-        .map(|r| r.size_bytes)
-        .sum();
+    let mut full_records = Vec::new();
+    let mut export_records = Vec::new();
+    let mut full_total_size_bytes = 0u64;
+    let mut exports_total_size_bytes = 0u64;
+    for r in &records {
+        if r.stack_name == FULL_BACKUP_STACK_NAME {
+            if r.status == "ok" {
+                full_total_size_bytes = full_total_size_bytes.saturating_add(r.size_bytes);
+            }
+            full_records.push(r.clone());
+        } else {
+            if r.status == "ok" {
+                exports_total_size_bytes = exports_total_size_bytes.saturating_add(r.size_bytes);
+            }
+            export_records.push(r.clone());
+        }
+    }
+    let total_size_bytes = full_total_size_bytes.saturating_add(exports_total_size_bytes);
     let effective_backup_dir = schedule.effective_backup_dir.clone();
 
     Json(BackupsOverviewResponse {
         running: BACKUP_RUNNING.load(Ordering::SeqCst),
         effective_backup_dir,
         total_size_bytes,
+        full_total_size_bytes,
+        exports_total_size_bytes,
         next_run_at,
         schedule,
         records,
+        full_records,
+        export_records,
     })
     .into_response()
+}
+
+pub async fn run_full_backup(State(state): State<AppState>) -> Response {
+    let _guard = backup_lock().lock().await;
+    BACKUP_RUNNING.store(true, Ordering::SeqCst);
+    let res = create_full_backup(&state, "manual").await;
+    BACKUP_RUNNING.store(false, Ordering::SeqCst);
+    match res {
+        Ok(rec) => Json(serde_json::json!({ "ok": true, "record": rec, "created": [rec] }))
+            .into_response(),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ExportStackPayload {
+    pub stack: String,
+}
+
+pub async fn export_stack(
+    State(state): State<AppState>,
+    Json(payload): Json<ExportStackPayload>,
+) -> Response {
+    let stack = payload.stack.trim().to_string();
+    if !is_valid_stack_name(&stack) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid stack name.");
+    }
+    let _guard = backup_lock().lock().await;
+    BACKUP_RUNNING.store(true, Ordering::SeqCst);
+    let res = create_stack_export(&state, &stack).await;
+    BACKUP_RUNNING.store(false, Ordering::SeqCst);
+    match res {
+        Ok(rec) => Json(serde_json::json!({ "ok": true, "record": rec })).into_response(),
+        Err(e) => api_error(StatusCode::BAD_REQUEST, e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -710,46 +981,16 @@ pub async fn run_backup(
     State(state): State<AppState>,
     Json(payload): Json<RunBackupPayload>,
 ) -> Response {
-    let _guard = backup_lock().lock().await;
-    BACKUP_RUNNING.store(true, Ordering::SeqCst);
-
-    let targets: Vec<String> = match payload.stack.as_deref().map(str::trim).filter(|s| !s.is_empty())
-    {
-        Some(single) => {
-            if !is_valid_stack_name(single) {
-                BACKUP_RUNNING.store(false, Ordering::SeqCst);
-                return api_error(StatusCode::BAD_REQUEST, "Invalid stack name.");
-            }
-            vec![single.to_string()]
-        }
-        None => stacks::list_stack_names(&state),
-    };
-
-    if targets.is_empty() {
-        BACKUP_RUNNING.store(false, Ordering::SeqCst);
-        return api_error(StatusCode::BAD_REQUEST, "No stacks found to back up.");
+    if let Some(single) = payload.stack.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return export_stack(
+            State(state),
+            Json(ExportStackPayload {
+                stack: single.to_string(),
+            }),
+        )
+        .await;
     }
-
-    let mut created = Vec::new();
-    let mut errors = Vec::new();
-    for name in targets {
-        match create_stack_backup(&state, &name, "manual").await {
-            Ok(rec) => created.push(rec),
-            Err(e) => errors.push(format!("{name}: {e}")),
-        }
-    }
-    BACKUP_RUNNING.store(false, Ordering::SeqCst);
-
-    if created.is_empty() && !errors.is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, errors.join("\n"));
-    }
-
-    Json(serde_json::json!({
-        "ok": errors.is_empty(),
-        "created": created,
-        "errors": errors,
-    }))
-    .into_response()
+    run_full_backup(State(state)).await
 }
 
 #[derive(Deserialize)]
@@ -762,8 +1003,6 @@ pub struct UpdateSchedulePayload {
     #[serde(default)]
     pub cron_expression: String,
     pub retention_count: u32,
-    #[serde(default)]
-    pub selected_stacks: Vec<String>,
     #[serde(default)]
     pub backup_dir: String,
 }
@@ -795,11 +1034,7 @@ pub async fn update_schedule(
         );
     }
     let cron_trimmed = payload.cron_expression.trim().to_string();
-    if mode == "cron" {
-        if let Err(e) = CronSpec::parse(&cron_trimmed) {
-            return api_error(StatusCode::BAD_REQUEST, e);
-        }
-    } else if !cron_trimmed.is_empty() {
+    if mode == "cron" || !cron_trimmed.is_empty() {
         if let Err(e) = CronSpec::parse(&cron_trimmed) {
             return api_error(StatusCode::BAD_REQUEST, e);
         }
@@ -808,19 +1043,6 @@ pub async fn update_schedule(
         Ok(d) => d,
         Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
     };
-
-    let mut clean_stacks = BTreeSet::new();
-    for s in &payload.selected_stacks {
-        let t = s.trim();
-        if t.is_empty() {
-            continue;
-        }
-        if !is_valid_stack_name(t) {
-            return api_error(StatusCode::BAD_REQUEST, format!("Invalid stack name '{t}'."));
-        }
-        clean_stacks.insert(t.to_string());
-    }
-    let stacks_csv = clean_stacks.into_iter().collect::<Vec<_>>().join(",");
 
     let pairs = [
         (
@@ -840,7 +1062,7 @@ pub async fn update_schedule(
             },
         ),
         ("backup_retention_count", payload.retention_count.to_string()),
-        ("backup_selected_stacks", stacks_csv),
+        ("backup_selected_stacks", String::new()),
         ("backup_dir", normalized_dir),
     ];
     for (k, v) in pairs {
@@ -922,7 +1144,9 @@ pub async fn restore_backup(
     Path(id): Path<i64>,
     body: Option<Json<RestoreBackupPayload>>,
 ) -> Response {
-    let redeploy = body.map(|Json(p)| p.redeploy.unwrap_or(false)).unwrap_or(false);
+    let redeploy = body
+        .map(|Json(p)| p.redeploy.unwrap_or(false))
+        .unwrap_or(false);
     let _guard = backup_lock().lock().await;
     BACKUP_RUNNING.store(true, Ordering::SeqCst);
 
@@ -937,7 +1161,7 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
         Ok(None) => return api_error(StatusCode::NOT_FOUND, "Backup record not found."),
         Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    if rec.status != "ok" || !is_valid_stack_name(&rec.stack_name) {
+    if rec.status != "ok" {
         return api_error(StatusCode::BAD_REQUEST, "Backup cannot be restored.");
     }
     let archive_path = PathBuf::from(&rec.file_path);
@@ -945,16 +1169,147 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
         return api_error(StatusCode::NOT_FOUND, "Backup archive file missing on disk.");
     }
 
-    // 1. Validate every entry path inside the tar archive before extracting
-    let list_out = match Command::new("tar").arg("-tzf").arg(&archive_path).output().await {
-        Ok(o) if o.status.success() => o,
-        Ok(o) => {
-            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            return api_error(StatusCode::BAD_REQUEST, format!("Invalid archive: {err}"));
-        }
-        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("tar failed: {e}")),
+    let entries_text = match list_tar_entries(&archive_path).await {
+        Ok(s) => s,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
     };
-    let entries_text = String::from_utf8_lossy(&list_out.stdout);
+
+    let stacks_root = settings::effective_stacks_dir(state);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = stacks_root.join(format!(".restore-tmp-{nanos}"));
+    let old_root = stacks_root.join(format!(".restore-old-{nanos}"));
+
+    if rec.stack_name == FULL_BACKUP_STACK_NAME {
+        let mut restored_stacks = BTreeSet::new();
+        for line in entries_text.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match validate_full_tar_entry_path(line) {
+                Ok(top) => {
+                    restored_stacks.insert(top);
+                }
+                Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+            }
+        }
+        if restored_stacks.is_empty() {
+            return api_error(StatusCode::BAD_REQUEST, "Archive is empty.");
+        }
+
+        if let Err(e) = fs::create_dir_all(&tmp_dir) {
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+        if let Err(e) = fs::create_dir_all(&old_root) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+
+        let extract_out = Command::new("tar")
+            .arg("-xzf")
+            .arg(&archive_path)
+            .arg("-C")
+            .arg(&tmp_dir)
+            .output()
+            .await;
+        match extract_out {
+            Ok(o) if o.status.success() => {}
+            Ok(o) => {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                let _ = fs::remove_dir_all(&old_root);
+                let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    format!("Failed to extract full archive: {err}"),
+                );
+            }
+            Err(e) => {
+                let _ = fs::remove_dir_all(&tmp_dir);
+                let _ = fs::remove_dir_all(&old_root);
+                return api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("tar failed: {e}"));
+            }
+        }
+
+        let mut moved: Vec<(String, bool)> = Vec::new();
+        for name in &restored_stacks {
+            let src = tmp_dir.join(name);
+            if !src.is_dir() {
+                continue;
+            }
+            let dst = stacks_root.join(name);
+            let old_dst = old_root.join(name);
+            let had_old = dst.exists();
+            if had_old {
+                if let Err(e) = fs::rename(&dst, &old_dst) {
+                    // Rollback previously swapped stacks
+                    for (prev_name, prev_had_old) in moved.into_iter().rev() {
+                        let _ = fs::remove_dir_all(stacks_root.join(&prev_name));
+                        if prev_had_old {
+                            let _ = fs::rename(old_root.join(&prev_name), stacks_root.join(&prev_name));
+                        }
+                    }
+                    let _ = fs::remove_dir_all(&tmp_dir);
+                    let _ = fs::remove_dir_all(&old_root);
+                    return api_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!("Failed to swap stack '{name}': {e}"),
+                    );
+                }
+            }
+            if let Err(e) = fs::rename(&src, &dst) {
+                if had_old {
+                    let _ = fs::rename(&old_dst, &dst);
+                }
+                for (prev_name, prev_had_old) in moved.into_iter().rev() {
+                    let _ = fs::remove_dir_all(stacks_root.join(&prev_name));
+                    if prev_had_old {
+                        let _ = fs::rename(old_root.join(&prev_name), stacks_root.join(&prev_name));
+                    }
+                }
+                let _ = fs::remove_dir_all(&tmp_dir);
+                let _ = fs::remove_dir_all(&old_root);
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Failed to place restored stack '{name}': {e}"),
+                );
+            }
+            moved.push((name.clone(), had_old));
+        }
+
+        let _ = fs::remove_dir_all(&old_root);
+        let _ = fs::remove_dir_all(&tmp_dir);
+
+        let restored_names: Vec<String> = moved.into_iter().map(|(n, _)| n).collect();
+        let mut redeploy_warnings = Vec::new();
+        if redeploy {
+            for name in &restored_names {
+                if let Err(err) = stacks::redeploy_stack_dir(state, name).await {
+                    redeploy_warnings.push(format!("{name}: {err}"));
+                }
+            }
+        }
+
+        return Json(serde_json::json!({
+            "ok": true,
+            "stack_name": FULL_BACKUP_STACK_NAME,
+            "restored_stacks": restored_names,
+            "filename": rec.filename,
+            "redeployed": redeploy && redeploy_warnings.is_empty(),
+            "redeploy_warning": if redeploy_warnings.is_empty() {
+                None
+            } else {
+                Some(redeploy_warnings.join("\n"))
+            },
+        }))
+        .into_response();
+    }
+
+    // Single-stack export restore
+    if !is_valid_stack_name(&rec.stack_name) {
+        return api_error(StatusCode::BAD_REQUEST, "Invalid stack name.");
+    }
     let mut entry_count = 0usize;
     for line in entries_text.lines() {
         if line.trim().is_empty() {
@@ -969,23 +1324,9 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
         return api_error(StatusCode::BAD_REQUEST, "Archive is empty.");
     }
 
-    // 2. Extract into temporary directory beside the stack folder
-    let stacks_root = settings::effective_stacks_dir(state);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_dir = stacks_root.join(format!(".restore-tmp-{nanos}"));
-    let old_dir = stacks_root.join(format!(".restore-old-{nanos}"));
-    let target_dir = stacks_root.join(&rec.stack_name);
-
     if let Err(e) = fs::create_dir_all(&tmp_dir) {
-        return api_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Failed to create temporary restore directory: {e}"),
-        );
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     }
-
     let extract_out = Command::new("tar")
         .arg("-xzf")
         .arg(&archive_path)
@@ -998,7 +1339,10 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
         Ok(o) => {
             let _ = fs::remove_dir_all(&tmp_dir);
             let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
-            return api_error(StatusCode::BAD_REQUEST, format!("Failed to extract archive: {err}"));
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Failed to extract archive: {err}"),
+            );
         }
         Err(e) => {
             let _ = fs::remove_dir_all(&tmp_dir);
@@ -1015,10 +1359,10 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
         );
     }
 
-    // 3. Atomic swap with rollback if moving restored directory fails
+    let target_dir = stacks_root.join(&rec.stack_name);
     let had_existing = target_dir.exists();
     if had_existing {
-        if let Err(e) = fs::rename(&target_dir, &old_dir) {
+        if let Err(e) = fs::rename(&target_dir, &old_root) {
             let _ = fs::remove_dir_all(&tmp_dir);
             return api_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -1028,7 +1372,7 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
     }
     if let Err(e) = fs::rename(&extracted_stack_dir, &target_dir) {
         if had_existing {
-            let _ = fs::rename(&old_dir, &target_dir);
+            let _ = fs::rename(&old_root, &target_dir);
         }
         let _ = fs::remove_dir_all(&tmp_dir);
         return api_error(
@@ -1036,7 +1380,7 @@ async fn restore_backup_inner(state: &AppState, id: i64, redeploy: bool) -> Resp
             format!("Failed to place restored stack folder: {e}"),
         );
     }
-    let _ = fs::remove_dir_all(&old_dir);
+    let _ = fs::remove_dir_all(&old_root);
     let _ = fs::remove_dir_all(&tmp_dir);
 
     let mut redeploy_output: Option<String> = None;
@@ -1075,6 +1419,282 @@ pub async fn delete_backup(State(state): State<AppState>, Path(id): Path<i64>) -
 }
 
 // ============================================================================
+// 2-Step Streaming Stack Import Handlers
+// ============================================================================
+
+pub async fn inspect_import(State(state): State<AppState>, body: Body) -> Response {
+    let stacks_root = settings::effective_stacks_dir(&state);
+    if let Err(e) = fs::create_dir_all(&stacks_root) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    cleanup_stale_import_stages(&stacks_root);
+
+    let token = new_stage_token();
+    let stage_path = match stage_path_for_token(&stacks_root, &token) {
+        Ok(p) => p,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+
+    let mut file = match tokio::fs::File::create(&stage_path).await {
+        Ok(f) => f,
+        Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+
+    let mut size_bytes = 0u64;
+    let mut stream = body.into_data_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(e) => {
+                drop(file);
+                let _ = fs::remove_file(&stage_path);
+                return api_error(StatusCode::BAD_REQUEST, format!("Upload stream error: {e}"));
+            }
+        };
+        size_bytes = size_bytes.saturating_add(chunk.len() as u64);
+        if size_bytes > MAX_IMPORT_BYTES {
+            drop(file);
+            let _ = fs::remove_file(&stage_path);
+            return api_error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Import archive exceeds the 1 GB maximum size.",
+            );
+        }
+        if let Err(e) = file.write_all(&chunk).await {
+            drop(file);
+            let _ = fs::remove_file(&stage_path);
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+    }
+    if let Err(e) = file.flush().await {
+        drop(file);
+        let _ = fs::remove_file(&stage_path);
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+    drop(file);
+
+    if size_bytes == 0 {
+        let _ = fs::remove_file(&stage_path);
+        return api_error(StatusCode::BAD_REQUEST, "Uploaded archive is empty.");
+    }
+
+    let entries_text = match list_tar_entries(&stage_path).await {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = fs::remove_file(&stage_path);
+            return api_error(StatusCode::BAD_REQUEST, e);
+        }
+    };
+    let (detected_stack, file_count, has_compose_file) =
+        match detect_single_stack_from_tar_entries(&entries_text) {
+            Ok(info) => info,
+            Err(e) => {
+                let _ = fs::remove_file(&stage_path);
+                return api_error(StatusCode::BAD_REQUEST, e);
+            }
+        };
+
+    let exists = stacks_root.join(&detected_stack).exists();
+    Json(serde_json::json!({
+        "token": token,
+        "detected_stack": detected_stack,
+        "exists": exists,
+        "file_count": file_count,
+        "size_bytes": size_bytes,
+        "has_compose_file": has_compose_file,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+pub struct CommitImportPayload {
+    pub token: String,
+    #[serde(default = "default_import_mode")]
+    pub mode: String, // create | replace | rename
+    #[serde(default)]
+    pub target_name: String,
+    #[serde(default)]
+    pub redeploy: bool,
+}
+
+fn default_import_mode() -> String {
+    "create".to_string()
+}
+
+pub async fn commit_import(
+    State(state): State<AppState>,
+    Json(payload): Json<CommitImportPayload>,
+) -> Response {
+    let _guard = backup_lock().lock().await;
+    let stacks_root = settings::effective_stacks_dir(&state);
+    let stage_path = match stage_path_for_token(&stacks_root, payload.token.trim()) {
+        Ok(p) => p,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+    };
+    if !stage_path.is_file() {
+        return api_error(
+            StatusCode::NOT_FOUND,
+            "Staged import archive expired or was not found.",
+        );
+    }
+
+    let entries_text = match list_tar_entries(&stage_path).await {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = fs::remove_file(&stage_path);
+            return api_error(StatusCode::BAD_REQUEST, e);
+        }
+    };
+    let (detected_stack, _, _) = match detect_single_stack_from_tar_entries(&entries_text) {
+        Ok(info) => info,
+        Err(e) => {
+            let _ = fs::remove_file(&stage_path);
+            return api_error(StatusCode::BAD_REQUEST, e);
+        }
+    };
+
+    let mode = payload.mode.trim().to_ascii_lowercase();
+    let final_name = match mode.as_str() {
+        "replace" => detected_stack.clone(),
+        "rename" => {
+            let name = payload.target_name.trim().to_string();
+            if !is_valid_stack_name(&name) {
+                return api_error(StatusCode::BAD_REQUEST, "Invalid target stack name.");
+            }
+            if stacks_root.join(&name).exists() {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    format!("Stack '{name}' already exists. Choose another name."),
+                );
+            }
+            name
+        }
+        "create" => {
+            let candidate = if payload.target_name.trim().is_empty() {
+                detected_stack.clone()
+            } else {
+                payload.target_name.trim().to_string()
+            };
+            if !is_valid_stack_name(&candidate) {
+                return api_error(StatusCode::BAD_REQUEST, "Invalid target stack name.");
+            }
+            if stacks_root.join(&candidate).exists() {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    format!("Stack '{candidate}' already exists. Choose replace or rename."),
+                );
+            }
+            candidate
+        }
+        other => {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid import mode '{other}' (expected create, replace, or rename)."),
+            )
+        }
+    };
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_dir = stacks_root.join(format!(".import-tmp-{nanos}"));
+    let old_dir = stacks_root.join(format!(".import-old-{nanos}"));
+    let target_dir = stacks_root.join(&final_name);
+
+    if let Err(e) = fs::create_dir_all(&tmp_dir) {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
+
+    let extract_out = Command::new("tar")
+        .arg("-xzf")
+        .arg(&stage_path)
+        .arg("-C")
+        .arg(&tmp_dir)
+        .output()
+        .await;
+    match extract_out {
+        Ok(o) if o.status.success() => {}
+        Ok(o) => {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Failed to extract archive: {err}"),
+            );
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("tar failed: {e}"));
+        }
+    }
+
+    let extracted_src = tmp_dir.join(&detected_stack);
+    if !extracted_src.is_dir() {
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Archive did not contain the expected stack folder.",
+        );
+    }
+
+    let had_existing = mode == "replace" && target_dir.exists();
+    if had_existing {
+        if let Err(e) = fs::rename(&target_dir, &old_dir) {
+            let _ = fs::remove_dir_all(&tmp_dir);
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to move existing stack aside: {e}"),
+            );
+        }
+    }
+    if let Err(e) = fs::rename(&extracted_src, &target_dir) {
+        if had_existing {
+            let _ = fs::rename(&old_dir, &target_dir);
+        }
+        let _ = fs::remove_dir_all(&tmp_dir);
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to place imported stack folder: {e}"),
+        );
+    }
+    let _ = fs::remove_dir_all(&old_dir);
+    let _ = fs::remove_dir_all(&tmp_dir);
+    let _ = fs::remove_file(&stage_path);
+
+    let mut redeploy_output: Option<String> = None;
+    let mut redeploy_warning: Option<String> = None;
+    if payload.redeploy {
+        match stacks::redeploy_stack_dir(&state, &final_name).await {
+            Ok(out) => redeploy_output = Some(out),
+            Err(err) => redeploy_warning = Some(err),
+        }
+    }
+
+    Json(serde_json::json!({
+        "ok": true,
+        "stack_name": final_name,
+        "redeployed": payload.redeploy && redeploy_warning.is_none(),
+        "redeploy_output": redeploy_output,
+        "redeploy_warning": redeploy_warning,
+    }))
+    .into_response()
+}
+
+pub async fn cancel_import_stage(
+    State(state): State<AppState>,
+    Path(token): Path<String>,
+) -> Response {
+    let stacks_root = settings::effective_stacks_dir(&state);
+    let stage_path = match stage_path_for_token(&stacks_root, token.trim()) {
+        Ok(p) => p,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+    };
+    let _ = fs::remove_file(&stage_path);
+    Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+// ============================================================================
 // Unit Tests
 // ============================================================================
 
@@ -1085,15 +1705,27 @@ mod tests {
     #[test]
     fn parses_and_matches_cron_expressions() {
         let spec = CronSpec::parse("30 2 * * 1-5").expect("valid weekday cron");
-        let mon = Local.with_ymd_and_hms(2027, 1, 4, 2, 30, 0).single().unwrap();
-        let sun = Local.with_ymd_and_hms(2027, 1, 3, 2, 30, 0).single().unwrap();
+        let mon = Local
+            .with_ymd_and_hms(2027, 1, 4, 2, 30, 0)
+            .single()
+            .unwrap();
+        let sun = Local
+            .with_ymd_and_hms(2027, 1, 3, 2, 30, 0)
+            .single()
+            .unwrap();
         assert!(spec.matches(&mon));
         assert!(!spec.matches(&sun));
 
         let step = CronSpec::parse("*/15 * * * *").expect("valid step cron");
         let m0 = Local.with_ymd_and_hms(2027, 1, 4, 5, 0, 0).single().unwrap();
-        let m15 = Local.with_ymd_and_hms(2027, 1, 4, 5, 15, 0).single().unwrap();
-        let m10 = Local.with_ymd_and_hms(2027, 1, 4, 5, 10, 0).single().unwrap();
+        let m15 = Local
+            .with_ymd_and_hms(2027, 1, 4, 5, 15, 0)
+            .single()
+            .unwrap();
+        let m10 = Local
+            .with_ymd_and_hms(2027, 1, 4, 5, 10, 0)
+            .single()
+            .unwrap();
         assert!(step.matches(&m0));
         assert!(step.matches(&m15));
         assert!(!step.matches(&m10));
@@ -1118,5 +1750,27 @@ mod tests {
         assert!(validate_tar_entry_path("demo/../other/compose.yaml", "demo").is_err());
         assert!(validate_tar_entry_path("other/compose.yaml", "demo").is_err());
         assert!(validate_tar_entry_path("", "demo").is_err());
+    }
+
+    #[test]
+    fn validates_full_tar_entry_paths_and_detects_single_stack() {
+        assert_eq!(validate_full_tar_entry_path("demo/compose.yaml").unwrap(), "demo");
+        assert_eq!(validate_full_tar_entry_path("./notes/data.txt").unwrap(), "notes");
+        assert!(validate_full_tar_entry_path("stackydeck/docker-compose.yml").is_err());
+        assert!(validate_full_tar_entry_path(".backups/x.tar.gz").is_err());
+        assert!(validate_full_tar_entry_path("../evil/file").is_err());
+
+        let single = "demo/\ndemo/compose.yaml\ndemo/data/a.txt\n";
+        let (name, count, has_compose) = detect_single_stack_from_tar_entries(single).unwrap();
+        assert_eq!(name, "demo");
+        assert_eq!(count, 2);
+        assert!(has_compose);
+
+        let multi = "demo/compose.yaml\nnotes/compose.yaml\n";
+        assert!(detect_single_stack_from_tar_entries(multi).is_err());
+
+        let no_compose = "demo/data/a.txt\n";
+        let (_, _, has_c) = detect_single_stack_from_tar_entries(no_compose).unwrap();
+        assert!(!has_c);
     }
 }

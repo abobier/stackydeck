@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.5]
+- **Full-stack backups moved to Settings & Stack Transfer (Import/Export) in Stacks Compose**:
+  - **Settings → Backups (single full `.tar.gz` archive)**: moves automatic backup scheduling (`hourly`, `daily`, `weekly`, `cron`), keep-last-N retention, manual backup trigger, download, and full restore to **Settings → Backups**. Scheduled and manual full backups archive all stacks in `STACKS_DIR` into one `.tar.gz` file under `<backup_dir>/full/` with atomic rollback on restore and isolated retention that preserves per-stack exports (`backend/src/backups.rs`, `frontend/src/components/BackupsPanel.tsx`, `frontend/src/pages/Settings.tsx`).
+  - **Stacks Compose → Transfer (export & streaming import)**: renames the Stacks Compose backup tab to **Transfer** with per-stack `.tar.gz` export (plus quick **Export** button in the stack toolbar), saved exports history, and 2-step constant-memory streaming `.tar.gz` import (up to 1 GB) via `POST /api/backups/import/{inspect,commit}` and `DELETE /api/backups/import/stage/:token`. When an imported stack name already exists, a conflict modal lets the user either **use another name** (`rename`) or **replace the existing stack** (`replace`) with optional `docker compose up -d` deployment (`frontend/src/components/StackTransferPanel.tsx`, `frontend/src/pages/Stacks.tsx`, `backend/src/main.rs`).
+  - **Tests & translations**: updates unit and integration tests for full multi-stack backup/restore, isolated retention, and streaming import conflict resolution (`409`, `rename`, `replace`), and updates all 5 locales (`en`, `fr`, `es`, `it`, `de`, `1054 / 1054` keys).
+
 ## [v0.9.4]
 - **Local Stack Backup & Restore system (`STACKS_DIR`)**:
   - **Backend archives, scheduler & API (`backend/Cargo.toml`, `backend/src/{db.rs, stacks.rs, backups.rs, main.rs, integration_tests.rs}`)**: adds `tokio/fs`, the `backup_records` SQLite table, atomic BusyBox-compatible `.tar.gz` backups under `<STACKS_DIR>/.backups` (or a custom directory), keep-last-N retention per stack, safe anti-Zip-Slip validation and atomic restore with optional `docker compose up -d --remove-orphans` redeploy, constant-memory streaming downloads (`GET /api/backups/:id/download`), a background scheduler with a pure-Rust 5-field cron parser (`hourly`, `daily`, `weekly`, `cron`), unit tests, and integration tests.

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Archive,
   Save,
   Server,
   Globe,
@@ -29,6 +30,7 @@ import {
   Settings as SettingsIcon,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import BackupsPanel from '../components/BackupsPanel';
 import DomainMigrationModal from '../components/DomainMigrationModal';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -114,7 +116,7 @@ export default function Settings({
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const isSuperAdmin = role === 'superadmin';
   const isAdmin = role === 'admin' || isSuperAdmin;
-  type SettingsTab = 'general' | 'storage' | 'security' | 'users' | 'account';
+  type SettingsTab = 'general' | 'storage' | 'backups' | 'security' | 'users' | 'account';
   const [activeTab, setActiveTab] = useState<SettingsTab>(isAdmin ? 'general' : 'account');
 
   useEffect(() => {
@@ -611,6 +613,21 @@ export default function Settings({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'backups'}
+            title={t('settings.tabs.tooltip.backups')}
+            onClick={() => setActiveTab('backups')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'backups'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Archive className="h-3.5 w-3.5" />
+            {t('settings.tabs.backups')}
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'security'}
             title={t('settings.tabs.tooltip.security')}
             onClick={() => setActiveTab('security')}
@@ -809,6 +826,9 @@ export default function Settings({
         </form>
       </div>
       )}
+
+      {/* Admin-only: Full Stack Backups & Schedule */}
+      {isAdmin && activeTab === 'backups' && <BackupsPanel />}
 
       {/* Admin-only: Users & Roles Management */}
       {isAdmin && activeTab === 'users' && (

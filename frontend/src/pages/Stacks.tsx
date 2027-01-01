@@ -17,10 +17,11 @@ import {
   ChevronDown,
   X,
   AlertTriangle,
+  ArrowLeftRight,
   Archive,
 } from 'lucide-react';
 import { apiRequest } from '../api';
-import BackupsPanel from '../components/BackupsPanel';
+import StackTransferPanel from '../components/StackTransferPanel';
 import ExecutionOutputModal from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
@@ -55,7 +56,7 @@ interface ExecModalState {
 
 export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const { t } = useI18n();
-  const [pageTab, setPageTab] = useState<'stacks' | 'backups'>('stacks');
+  const [pageTab, setPageTab] = useState<'stacks' | 'transfer'>('stacks');
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [detail, setDetail] = useState<StackDetail | null>(null);
@@ -341,16 +342,16 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     }
   };
 
-  const handleQuickBackup = async () => {
+  const handleQuickExport = async () => {
     if (!selectedName) return;
     setBusy(true);
     setFeedback(null);
     try {
-      await apiRequest('/api/backups/run', {
+      await apiRequest('/api/backups/export', {
         method: 'POST',
         body: JSON.stringify({ stack: selectedName }),
       });
-      setFeedback({ type: 'ok', text: t('stacks.backupCreated', { name: selectedName }) });
+      setFeedback({ type: 'ok', text: t('stacks.exportCreated', { name: selectedName }) });
     } catch (e: any) {
       setFeedback({ type: 'err', text: e?.message || String(e) });
     } finally {
@@ -419,22 +420,22 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         <button
           type="button"
           role="tab"
-          aria-selected={pageTab === 'backups'}
-          title={t('stacks.tabs.tooltip.backups')}
-          onClick={() => setPageTab('backups')}
+          aria-selected={pageTab === 'transfer'}
+          title={t('stacks.tabs.tooltip.transfer')}
+          onClick={() => setPageTab('transfer')}
           className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
-            pageTab === 'backups'
+            pageTab === 'transfer'
               ? 'border-sky-400 text-sky-300'
               : 'border-transparent text-slate-400 hover:text-slate-200'
           }`}
         >
-          <Archive className="h-3.5 w-3.5" />
-          {t('stacks.tabs.backups')}
+          <ArrowLeftRight className="h-3.5 w-3.5" />
+          {t('stacks.tabs.transfer')}
         </button>
       </div>
 
-      {pageTab === 'backups' ? (
-        <BackupsPanel stacks={stacks} onStacksChanged={() => loadStacks()} />
+      {pageTab === 'transfer' ? (
+        <StackTransferPanel stacks={stacks} onStacksChanged={() => loadStacks()} />
       ) : (
       <>
       {feedback && (
@@ -609,12 +610,12 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 <button
                   type="button"
                   disabled={busy}
-                  title={t('stacks.tooltip.backup')}
-                  onClick={handleQuickBackup}
+                  title={t('stacks.tooltip.export')}
+                  onClick={handleQuickExport}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
                 >
                   <Archive className="h-3.5 w-3.5" />
-                  {t('stacks.action.backup')}
+                  {t('stacks.action.export')}
                 </button>
                 <button
                   type="button"

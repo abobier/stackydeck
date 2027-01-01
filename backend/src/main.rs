@@ -20,6 +20,7 @@ mod integration_tests;
 use crate::config::Config;
 use crate::state::AppState;
 use axum::{
+    extract::DefaultBodyLimit,
     http::{header, StatusCode, Uri},
     middleware,
     response::{IntoResponse, Response},
@@ -145,10 +146,21 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/stacks/:name/action", post(stacks::stack_action))
         .route("/api/stacks/:name/logs", get(stacks::get_stack_logs))
         .route("/api/ws/stacks/:name/logs", get(stacks::ws_stack_logs))
-        // Stack Backups & Restore
+        // Stack Backups, Export & Import
         .route("/api/backups", get(backups::list_backups))
         .route("/api/backups/run", post(backups::run_backup))
+        .route("/api/backups/full/run", post(backups::run_full_backup))
+        .route("/api/backups/export", post(backups::export_stack))
         .route("/api/backups/schedule", put(backups::update_schedule))
+        .route(
+            "/api/backups/import/inspect",
+            post(backups::inspect_import).layer(DefaultBodyLimit::disable()),
+        )
+        .route("/api/backups/import/commit", post(backups::commit_import))
+        .route(
+            "/api/backups/import/stage/:token",
+            delete(backups::cancel_import_stage),
+        )
         .route("/api/backups/:id/download", get(backups::download_backup))
         .route("/api/backups/:id/restore", post(backups::restore_backup))
         .route("/api/backups/:id", delete(backups::delete_backup))

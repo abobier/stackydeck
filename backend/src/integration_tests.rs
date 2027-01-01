@@ -2074,39 +2074,38 @@ async fn stack_backups_crud_download_restore_retention_and_schedule() {
     .await;
     assert_eq!(st, StatusCode::FORBIDDEN);
 
-    // Prepare a stack directory with compose.yaml, .env, and local data
+    // Prepare two stack directories (demo + notes) with compose.yaml, .env, and local data
     let demo_dir = dirs.stacks_dir.join("demo");
+    let notes_dir = dirs.stacks_dir.join("notes");
     fs::create_dir_all(demo_dir.join("data")).unwrap();
+    fs::create_dir_all(notes_dir.join("data")).unwrap();
     fs::write(demo_dir.join("compose.yaml"), "services:\n  web:\n    image: nginx:alpine\n").unwrap();
     fs::write(demo_dir.join(".env"), "APP_MODE=prod\n").unwrap();
     fs::write(demo_dir.join("data/app.txt"), "v1").unwrap();
+    fs::write(notes_dir.join("compose.yaml"), "services:\n  notes:\n    image: nginx:alpine\n").unwrap();
+    fs::write(notes_dir.join("data/note.txt"), "hello").unwrap();
 
-    // Run manual backup for 'demo'
-    let (st, _, run_res) = send_req(
-        &app,
-        Method::POST,
-        "/api/backups/run",
-        Some(&sa_cookie),
-        Some(json!({ "stack": "demo" })),
-    )
-    .await;
+    // 1. Run full backup across all stacks (single .tar.gz archive)
+    let (st, _, full_res) =
+        send_req(&app, Method::POST, "/api/backups/full/run", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(run_res["ok"], true);
-    let backup_id = run_res["created"][0]["id"].as_i64().expect("backup id");
-    let backup_path = run_res["created"][0]["file_path"].as_str().unwrap().to_string();
-    assert!(std::path::Path::new(&backup_path).is_file());
+    assert_eq!(full_res["ok"], true);
+    let full_id = full_res["record"]["id"].as_i64().expect("full backup id");
+    assert_eq!(full_res["record"]["stack_name"], "__all__");
+    let full_path = full_res["record"]["file_path"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&full_path).is_file());
 
-    // List backups returns the created record with size > 0
+    // List backups returns full_records and size > 0
     let (st, _, list_res) = send_req(&app, Method::GET, "/api/backups", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(list_res["records"].as_array().unwrap().len(), 1);
-    assert_eq!(list_res["records"][0]["status"], "ok");
-    assert!(list_res["records"][0]["size_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(list_res["full_records"].as_array().unwrap().len(), 1);
+    assert_eq!(list_res["export_records"].as_array().unwrap().len(), 0);
+    assert!(list_res["full_records"][0]["size_bytes"].as_u64().unwrap() > 0);
 
-    // Download backup returns streaming application/gzip with gzip magic bytes
+    // Download full backup returns streaming application/gzip with gzip magic bytes
     let dl_req = Request::builder()
         .method(Method::GET)
-        .uri(format!("/api/backups/{backup_id}/download"))
+        .uri(format!("/api/backups/{full_id}/download"))
         .header(header::COOKIE, &sa_cookie)
         .body(Body::empty())
         .unwrap();
@@ -2119,12 +2118,13 @@ async fn stack_backups_crud_download_restore_retention_and_schedule() {
     let dl_bytes = dl_resp.into_body().collect().await.unwrap().to_bytes();
     assert!(dl_bytes.len() > 2 && dl_bytes[0] == 0x1f && dl_bytes[1] == 0x8b);
 
-    // Mutate data then restore and confirm original contents return
+    // Mutate BOTH stacks then restore full backup and verify both recover
     fs::write(demo_dir.join("data/app.txt"), "corrupted").unwrap();
+    fs::write(notes_dir.join("data/note.txt"), "gone").unwrap();
     let (st, _, restore_res) = send_req(
         &app,
         Method::POST,
-        &format!("/api/backups/{backup_id}/restore"),
+        &format!("/api/backups/{full_id}/restore"),
         Some(&sa_cookie),
         Some(json!({ "redeploy": false })),
     )
@@ -2132,6 +2132,7 @@ async fn stack_backups_crud_download_restore_retention_and_schedule() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(restore_res["ok"], true);
     assert_eq!(fs::read_to_string(demo_dir.join("data/app.txt")).unwrap(), "v1");
+    assert_eq!(fs::read_to_string(notes_dir.join("data/note.txt")).unwrap(), "hello");
 
     // Reject invalid cron expression
     let (st, _, _) = send_req(
@@ -2173,38 +2174,137 @@ async fn stack_backups_crud_download_restore_retention_and_schedule() {
     assert_eq!(sched_res["schedule"]["enabled"], true);
     assert!(sched_res["next_run_at"].as_i64().is_some());
 
-    // Running a second backup enforces retention_count = 1 (prunes first archive)
-    let (st, _, run2_res) = send_req(
+    // 2. Single-stack export for 'demo'
+    let (st, _, exp_res) = send_req(
         &app,
         Method::POST,
-        "/api/backups/run",
+        "/api/backups/export",
         Some(&sa_cookie),
         Some(json!({ "stack": "demo" })),
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    let second_id = run2_res["created"][0]["id"].as_i64().unwrap();
-    let second_path = run2_res["created"][0]["file_path"].as_str().unwrap().to_string();
-    assert!(!std::path::Path::new(&backup_path).exists());
-    assert!(std::path::Path::new(&second_path).is_file());
+    let export_id = exp_res["record"]["id"].as_i64().unwrap();
+    let export_path = exp_res["record"]["file_path"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&export_path).is_file());
+
+    // Running a second full backup prunes first full backup (retention_count = 1)
+    // WITHOUT touching the per-stack export
+    let (st, _, full2_res) =
+        send_req(&app, Method::POST, "/api/backups/full/run", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let full2_id = full2_res["record"]["id"].as_i64().unwrap();
+    let full2_path = full2_res["record"]["file_path"].as_str().unwrap().to_string();
+    assert!(!std::path::Path::new(&full_path).exists());
+    assert!(std::path::Path::new(&full2_path).is_file());
+    assert!(std::path::Path::new(&export_path).is_file());
 
     let (st, _, list2_res) = send_req(&app, Method::GET, "/api/backups", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(list2_res["records"].as_array().unwrap().len(), 1);
-    assert_eq!(list2_res["records"][0]["id"], second_id);
+    assert_eq!(list2_res["full_records"].as_array().unwrap().len(), 1);
+    assert_eq!(list2_res["full_records"][0]["id"], full2_id);
+    assert_eq!(list2_res["export_records"].as_array().unwrap().len(), 1);
 
-    // Delete remaining backup removes file and record
+    // 3. Streaming stack import: inspect -> conflict -> rename -> replace
+    let export_bytes = fs::read(&export_path).unwrap();
+    let insp_req = Request::builder()
+        .method(Method::POST)
+        .uri("/api/backups/import/inspect")
+        .header(header::COOKIE, &sa_cookie)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(export_bytes.clone()))
+        .unwrap();
+    let insp_resp = app.clone().oneshot(insp_req).await.unwrap();
+    assert_eq!(insp_resp.status(), StatusCode::OK);
+    let insp_json: Value = serde_json::from_slice(
+        &insp_resp.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let token = insp_json["token"].as_str().unwrap().to_string();
+    assert_eq!(insp_json["detected_stack"], "demo");
+    assert_eq!(insp_json["exists"], true);
+    assert_eq!(insp_json["has_compose_file"], true);
+
+    // mode = create on existing stack returns 409 Conflict
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/import/commit",
+        Some(&sa_cookie),
+        Some(json!({ "token": token, "mode": "create", "redeploy": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+
+    // mode = rename imports cleanly as 'demo-clone' without overwriting 'demo'
+    let (st, _, ren_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/import/commit",
+        Some(&sa_cookie),
+        Some(json!({
+            "token": token,
+            "mode": "rename",
+            "target_name": "demo-clone",
+            "redeploy": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(ren_res["stack_name"], "demo-clone");
+    assert_eq!(
+        fs::read_to_string(dirs.stacks_dir.join("demo-clone/data/app.txt")).unwrap(),
+        "v1"
+    );
+
+    // Re-upload and commit with mode = replace after mutating 'demo'
+    fs::write(demo_dir.join("data/app.txt"), "mutated").unwrap();
+    let insp_req2 = Request::builder()
+        .method(Method::POST)
+        .uri("/api/backups/import/inspect")
+        .header(header::COOKIE, &sa_cookie)
+        .header(header::CONTENT_TYPE, "application/octet-stream")
+        .body(Body::from(export_bytes))
+        .unwrap();
+    let insp_resp2 = app.clone().oneshot(insp_req2).await.unwrap();
+    assert_eq!(insp_resp2.status(), StatusCode::OK);
+    let insp_json2: Value = serde_json::from_slice(
+        &insp_resp2.into_body().collect().await.unwrap().to_bytes(),
+    )
+    .unwrap();
+    let token2 = insp_json2["token"].as_str().unwrap().to_string();
+    let (st, _, rep_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/import/commit",
+        Some(&sa_cookie),
+        Some(json!({ "token": token2, "mode": "replace", "redeploy": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rep_res["stack_name"], "demo");
+    assert_eq!(fs::read_to_string(demo_dir.join("data/app.txt")).unwrap(), "v1");
+
+    // Delete full backup and export records removes files
     let (st, _, _) = send_req(
         &app,
         Method::DELETE,
-        &format!("/api/backups/{second_id}"),
+        &format!("/api/backups/{full2_id}"),
         Some(&sa_cookie),
         None,
     )
     .await;
     assert_eq!(st, StatusCode::OK);
-    assert!(!std::path::Path::new(&second_path).exists());
-    let (st, _, list3_res) = send_req(&app, Method::GET, "/api/backups", Some(&sa_cookie), None).await;
+    assert!(!std::path::Path::new(&full2_path).exists());
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/backups/{export_id}"),
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
     assert_eq!(st, StatusCode::OK);
-    assert_eq!(list3_res["records"].as_array().unwrap().len(), 0);
+    assert!(!std::path::Path::new(&export_path).exists());
 }
