@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.4]
+- **Local Stack Backup & Restore system (`STACKS_DIR`)**:
+  - **Backend archives, scheduler & API (`backend/Cargo.toml`, `backend/src/{db.rs, stacks.rs, backups.rs, main.rs, integration_tests.rs}`)**: adds `tokio/fs`, the `backup_records` SQLite table, atomic BusyBox-compatible `.tar.gz` backups under `<STACKS_DIR>/.backups` (or a custom directory), keep-last-N retention per stack, safe anti-Zip-Slip validation and atomic restore with optional `docker compose up -d --remove-orphans` redeploy, constant-memory streaming downloads (`GET /api/backups/:id/download`), a background scheduler with a pure-Rust 5-field cron parser (`hourly`, `daily`, `weekly`, `cron`), unit tests, and integration tests.
+  - **Stacks UI & 5-language translations (`frontend/src/components/BackupsPanel.tsx`, `frontend/src/pages/Stacks.tsx`, `frontend/src/types.ts`, all 5 locales)**: adds **Stacks / Backups** page tabs, a 1-click **Backup** button on the selected stack, manual backup controls, collapsible automatic schedule & retention settings, filterable backup history (desktop table + mobile cards), streaming download links, and a restore confirmation modal across `en`, `fr`, `es`, `it`, and `de` (`1004 / 1004` keys).
+
 ## [v0.9.3]
 - **Fix unit test compilation (`backend/src/settings.rs`)**: adds `..Default::default()` to the two `UpdateSettingsPayload` test initializers in `validates_settings_payload_properly` for the new `security_*` fields introduced in `v0.9.2`.
 

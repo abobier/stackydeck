@@ -481,3 +481,39 @@ export interface AppTile {
   is_custom: boolean;
   customized: boolean;
 }
+
+export type BackupScheduleMode = 'hourly' | 'daily' | 'weekly' | 'cron';
+
+export interface BackupRecord {
+  id: number;
+  stack_name: string;
+  filename: string;
+  file_path: string;
+  size_bytes: number;
+  trigger_type: 'manual' | 'scheduled' | string;
+  status: 'ok' | 'error' | string;
+  error_message: string;
+  created_at: number;
+}
+
+export interface BackupScheduleConfig {
+  enabled: boolean;
+  mode: BackupScheduleMode;
+  hour: number;
+  minute: number;
+  weekday: number;
+  cron_expression: string;
+  retention_count: number;
+  selected_stacks: string[];
+  backup_dir: string;
+  effective_backup_dir: string;
+}
+
+export interface BackupsOverviewResponse {
+  running: boolean;
+  effective_backup_dir: string;
+  total_size_bytes: number;
+  next_run_at: number | null;
+  schedule: BackupScheduleConfig;
+  records: BackupRecord[];
+}

@@ -96,6 +96,18 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             is_custom INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS backup_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            stack_name TEXT NOT NULL,
+            filename TEXT NOT NULL UNIQUE,
+            file_path TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL DEFAULT 0,
+            trigger_type TEXT NOT NULL DEFAULT 'manual',
+            status TEXT NOT NULL DEFAULT 'ok',
+            error_message TEXT NOT NULL DEFAULT '',
+            created_at INTEGER NOT NULL
+        );
         ",
     )?;
 
@@ -143,6 +155,7 @@ mod tests {
         };
         for expected in [
             "app_tiles",
+            "backup_records",
             "metrics_history",
             "proxy_hosts",
             "redirect_hosts",

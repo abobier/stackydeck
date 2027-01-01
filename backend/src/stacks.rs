@@ -316,6 +316,41 @@ fn compute_status(running: usize, total: usize) -> String {
     }
 }
 
+pub(crate) fn list_stack_names(state: &AppState) -> Vec<String> {
+    let mut names = Vec::new();
+    let Ok(entries) = fs::read_dir(crate::settings::effective_stacks_dir(state)) else {
+        return names;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(String::from) else {
+            continue;
+        };
+        if stack_name_regex().is_match(&name) && !is_system_stack(&name) {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
+}
+
+pub(crate) async fn redeploy_stack_dir(state: &AppState, name: &str) -> Result<String, String> {
+    if !stack_name_regex().is_match(name) {
+        return Err("Invalid stack name.".to_string());
+    }
+    if is_system_stack(name) {
+        return Err("System stack cannot be redeployed.".to_string());
+    }
+    let dir = crate::settings::effective_stacks_dir(state).join(name);
+    if !dir.is_dir() {
+        return Err("Stack directory not found.".to_string());
+    }
+    run_compose_cmd(state, &dir, name, &["up", "-d", "--remove-orphans"]).await
+}
+
 pub async fn list_stacks(State(state): State<AppState>) -> Response {
     let counts = stack_container_counts(&state).await;
     let mut stacks = Vec::new();

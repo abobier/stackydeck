@@ -17,8 +17,10 @@ import {
   ChevronDown,
   X,
   AlertTriangle,
+  Archive,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import BackupsPanel from '../components/BackupsPanel';
 import ExecutionOutputModal from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
@@ -53,6 +55,7 @@ interface ExecModalState {
 
 export default function Stacks({ baseDomain }: { baseDomain?: string }) {
   const { t } = useI18n();
+  const [pageTab, setPageTab] = useState<'stacks' | 'backups'>('stacks');
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [detail, setDetail] = useState<StackDetail | null>(null);
@@ -338,6 +341,23 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     }
   };
 
+  const handleQuickBackup = async () => {
+    if (!selectedName) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest('/api/backups/run', {
+        method: 'POST',
+        body: JSON.stringify({ stack: selectedName }),
+      });
+      setFeedback({ type: 'ok', text: t('stacks.backupCreated', { name: selectedName }) });
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -376,6 +396,47 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         </div>
       </div>
 
+      {/* Page Tabs: Stacks / Backups */}
+      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-800">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={pageTab === 'stacks'}
+          title={t('stacks.tabs.tooltip.stacks')}
+          onClick={() => setPageTab('stacks')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            pageTab === 'stacks'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Layers className="h-3.5 w-3.5" />
+          {t('stacks.tabs.stacks')}
+          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+            {stacks.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={pageTab === 'backups'}
+          title={t('stacks.tabs.tooltip.backups')}
+          onClick={() => setPageTab('backups')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            pageTab === 'backups'
+              ? 'border-sky-400 text-sky-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Archive className="h-3.5 w-3.5" />
+          {t('stacks.tabs.backups')}
+        </button>
+      </div>
+
+      {pageTab === 'backups' ? (
+        <BackupsPanel stacks={stacks} onStacksChanged={() => loadStacks()} />
+      ) : (
+      <>
       {feedback && (
         <div
           className={`flex items-start justify-between gap-3 rounded-xl border p-3 font-mono text-xs ${
@@ -544,6 +605,16 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 >
                   <Save className="h-3.5 w-3.5" />
                   {t('stacks.action.save')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.backup')}
+                  onClick={handleQuickBackup}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  {t('stacks.action.backup')}
                 </button>
                 <button
                   type="button"
@@ -762,6 +833,8 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         )}
       </div>
       </div>
+      </>
+      )}
 
       {newModalMode && (
         <NewStackModal

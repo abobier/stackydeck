@@ -1,5 +1,6 @@
 mod apps;
 mod auth;
+mod backups;
 mod config;
 mod db;
 mod docker_api;
@@ -144,6 +145,13 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/stacks/:name/action", post(stacks::stack_action))
         .route("/api/stacks/:name/logs", get(stacks::get_stack_logs))
         .route("/api/ws/stacks/:name/logs", get(stacks::ws_stack_logs))
+        // Stack Backups & Restore
+        .route("/api/backups", get(backups::list_backups))
+        .route("/api/backups/run", post(backups::run_backup))
+        .route("/api/backups/schedule", put(backups::update_schedule))
+        .route("/api/backups/:id/download", get(backups::download_backup))
+        .route("/api/backups/:id/restore", post(backups::restore_backup))
+        .route("/api/backups/:id", delete(backups::delete_backup))
         // Nginx Proxy & SSL
         .route("/api/proxy/hosts", get(proxy::list_hosts).post(proxy::create_host))
         .route(
@@ -359,6 +367,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     auth::bootstrap_admin_user(&app_state);
     let _ = settings::write_effective_global_env_file(&app_state);
     metrics::spawn_collector(app_state.clone());
+    backups::spawn_scheduler(app_state.clone());
     proxy::sync_all_configs(&app_state).await;
     proxy::bootstrap_admin_host(app_state.clone()).await;
     let _ = proxy::sync_homepage_host(&app_state).await;

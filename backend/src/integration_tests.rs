@@ -2023,3 +2023,188 @@ async fn security_settings_and_admin_endpoints_validation() {
         send_req(&app, Method::GET, "/api/containers/test-id/logs", Some(&sa_cookie), None).await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);
 }
+
+#[tokio::test]
+async fn stack_backups_crud_download_restore_retention_and_schedule() {
+    let (app, _state, dirs) = test_app("stack_backups");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // Create a standard user for RBAC checks
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer@example.be",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer@example.be", "ViewerPassword123").await;
+
+    // Non-admin user gets 403 on backup endpoints
+    let (st, _, _) = send_req(&app, Method::GET, "/api/backups", Some(&user_cookie), None).await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/run",
+        Some(&user_cookie),
+        Some(json!({ "stack": "demo" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/backups/schedule",
+        Some(&user_cookie),
+        Some(json!({
+            "enabled": true,
+            "mode": "daily",
+            "hour": 3,
+            "minute": 0,
+            "weekday": 0,
+            "retention_count": 7
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Prepare a stack directory with compose.yaml, .env, and local data
+    let demo_dir = dirs.stacks_dir.join("demo");
+    fs::create_dir_all(demo_dir.join("data")).unwrap();
+    fs::write(demo_dir.join("compose.yaml"), "services:\n  web:\n    image: nginx:alpine\n").unwrap();
+    fs::write(demo_dir.join(".env"), "APP_MODE=prod\n").unwrap();
+    fs::write(demo_dir.join("data/app.txt"), "v1").unwrap();
+
+    // Run manual backup for 'demo'
+    let (st, _, run_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/run",
+        Some(&sa_cookie),
+        Some(json!({ "stack": "demo" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(run_res["ok"], true);
+    let backup_id = run_res["created"][0]["id"].as_i64().expect("backup id");
+    let backup_path = run_res["created"][0]["file_path"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&backup_path).is_file());
+
+    // List backups returns the created record with size > 0
+    let (st, _, list_res) = send_req(&app, Method::GET, "/api/backups", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_res["records"].as_array().unwrap().len(), 1);
+    assert_eq!(list_res["records"][0]["status"], "ok");
+    assert!(list_res["records"][0]["size_bytes"].as_u64().unwrap() > 0);
+
+    // Download backup returns streaming application/gzip with gzip magic bytes
+    let dl_req = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/backups/{backup_id}/download"))
+        .header(header::COOKIE, &sa_cookie)
+        .body(Body::empty())
+        .unwrap();
+    let dl_resp = app.clone().oneshot(dl_req).await.unwrap();
+    assert_eq!(dl_resp.status(), StatusCode::OK);
+    assert_eq!(
+        dl_resp.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+        Some("application/gzip")
+    );
+    let dl_bytes = dl_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(dl_bytes.len() > 2 && dl_bytes[0] == 0x1f && dl_bytes[1] == 0x8b);
+
+    // Mutate data then restore and confirm original contents return
+    fs::write(demo_dir.join("data/app.txt"), "corrupted").unwrap();
+    let (st, _, restore_res) = send_req(
+        &app,
+        Method::POST,
+        &format!("/api/backups/{backup_id}/restore"),
+        Some(&sa_cookie),
+        Some(json!({ "redeploy": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(restore_res["ok"], true);
+    assert_eq!(fs::read_to_string(demo_dir.join("data/app.txt")).unwrap(), "v1");
+
+    // Reject invalid cron expression
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/backups/schedule",
+        Some(&sa_cookie),
+        Some(json!({
+            "enabled": true,
+            "mode": "cron",
+            "hour": 2,
+            "minute": 30,
+            "weekday": 0,
+            "cron_expression": "bad cron",
+            "retention_count": 1
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Save valid cron schedule with retention_count = 1
+    let (st, _, sched_res) = send_req(
+        &app,
+        Method::PUT,
+        "/api/backups/schedule",
+        Some(&sa_cookie),
+        Some(json!({
+            "enabled": true,
+            "mode": "cron",
+            "hour": 2,
+            "minute": 30,
+            "weekday": 0,
+            "cron_expression": "30 2 * * *",
+            "retention_count": 1
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(sched_res["schedule"]["enabled"], true);
+    assert!(sched_res["next_run_at"].as_i64().is_some());
+
+    // Running a second backup enforces retention_count = 1 (prunes first archive)
+    let (st, _, run2_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/run",
+        Some(&sa_cookie),
+        Some(json!({ "stack": "demo" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let second_id = run2_res["created"][0]["id"].as_i64().unwrap();
+    let second_path = run2_res["created"][0]["file_path"].as_str().unwrap().to_string();
+    assert!(!std::path::Path::new(&backup_path).exists());
+    assert!(std::path::Path::new(&second_path).is_file());
+
+    let (st, _, list2_res) = send_req(&app, Method::GET, "/api/backups", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list2_res["records"].as_array().unwrap().len(), 1);
+    assert_eq!(list2_res["records"][0]["id"], second_id);
+
+    // Delete remaining backup removes file and record
+    let (st, _, _) = send_req(
+        &app,
+        Method::DELETE,
+        &format!("/api/backups/{second_id}"),
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(!std::path::Path::new(&second_path).exists());
+    let (st, _, list3_res) = send_req(&app, Method::GET, "/api/backups", Some(&sa_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list3_res["records"].as_array().unwrap().len(), 0);
+}
