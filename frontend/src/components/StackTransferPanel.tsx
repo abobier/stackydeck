@@ -15,6 +15,7 @@ import {
   BulkActionBar,
   BulkConfirmModal,
   SelectAllCheckbox,
+  bulkBtnClass,
 } from './BulkActionBar';
 import LoadingSpinner from './LoadingSpinner';
 import { getDateLocale, useI18n } from '../i18n';
@@ -533,7 +534,23 @@ export default function StackTransferPanel({
           <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
             {t('transfer.exportsHistoryTitle')} ({filteredExports.length})
           </h3>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <BulkActionBar
+              count={selectedRecords.length}
+              busy={busy}
+              onClear={() => setSelectedRecordIds(new Set())}
+            >
+              <button
+                type="button"
+                disabled={busy || selectedRecords.length === 0}
+                title={t('bulk.tooltip.delete')}
+                onClick={() => setConfirmBulkDelete(selectedRecords)}
+                className={bulkBtnClass(selectedRecords.length > 0, 'rose')}
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('bulk.action.delete')}
+              </button>
+            </BulkActionBar>
             {stackNames.length > 0 && (
               <select
                 value={historyFilter}
@@ -559,27 +576,6 @@ export default function StackTransferPanel({
             </button>
           </div>
         </div>
-
-        {selectedRecords.length > 0 && (
-          <div className="border-b border-slate-800 p-3">
-            <BulkActionBar
-              count={selectedRecords.length}
-              busy={busy}
-              onClear={() => setSelectedRecordIds(new Set())}
-            >
-              <button
-                type="button"
-                disabled={busy}
-                title={t('bulk.tooltip.delete')}
-                onClick={() => setConfirmBulkDelete(selectedRecords)}
-                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t('bulk.action.delete')}
-              </button>
-            </BulkActionBar>
-          </div>
-        )}
 
         {loading && !data ? (
           <LoadingSpinner />

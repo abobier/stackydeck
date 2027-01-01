@@ -1,6 +1,28 @@
 import React, { useEffect, useRef } from 'react';
-import { AlertTriangle, CheckSquare, Loader2, X } from 'lucide-react';
+import { AlertTriangle, Loader2, X } from 'lucide-react';
 import { useI18n } from '../i18n';
+
+export type BulkBtnVariant = 'emerald' | 'amber' | 'sky' | 'slate' | 'rose';
+
+export function bulkBtnClass(active: boolean, variant: BulkBtnVariant): string {
+  const base =
+    'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed';
+  if (!active) {
+    return `${base} border border-slate-700/70 bg-slate-800/50 text-slate-500 opacity-60`;
+  }
+  switch (variant) {
+    case 'emerald':
+      return `${base} bg-emerald-600 text-white hover:bg-emerald-500 disabled:opacity-50`;
+    case 'amber':
+      return `${base} border border-amber-500/40 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30 disabled:opacity-50`;
+    case 'sky':
+      return `${base} bg-sky-600 text-white hover:bg-sky-500 disabled:opacity-50`;
+    case 'slate':
+      return `${base} border border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700 disabled:opacity-50`;
+    case 'rose':
+      return `${base} bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50`;
+  }
+}
 
 export function SelectAllCheckbox({
   checked,
@@ -51,27 +73,22 @@ export function BulkActionBar({
   children: React.ReactNode;
 }) {
   const { t } = useI18n();
-  if (count <= 0) return null;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2.5 text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/20 px-2.5 py-1 font-semibold text-sky-200 ring-1 ring-sky-500/35">
-          <CheckSquare className="h-3.5 w-3.5" />
-          {t('bulk.selectedCount', { count })}
-        </span>
+    <div className="flex flex-wrap items-center gap-1.5">
+      {count > 0 && (
         <button
           type="button"
           disabled={busy}
           title={t('bulk.tooltip.clear')}
           onClick={onClear}
-          className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-900/70 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50"
+          className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[11px] font-semibold normal-case tracking-normal text-sky-200 ring-1 ring-sky-500/35 hover:bg-sky-500/30 disabled:opacity-50"
         >
+          <span>{t('bulk.selectedCount', { count })}</span>
           <X className="h-3 w-3" />
-          {t('bulk.clearSelection')}
         </button>
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5">{children}</div>
+      )}
+      <div className="inline-flex flex-wrap items-center gap-1">{children}</div>
     </div>
   );
 }

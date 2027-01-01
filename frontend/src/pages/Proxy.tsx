@@ -27,6 +27,7 @@ import {
   BulkActionBar,
   BulkConfirmModal,
   SelectAllCheckbox,
+  bulkBtnClass,
 } from '../components/BulkActionBar';
 import ExecutionOutputModal, {
   type ExecutionOutputState,
@@ -1412,45 +1413,47 @@ export default function Proxy({
           <div className="space-y-5">
             {/* Application proxy hosts */}
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-                {t('proxy.section.user')} ({userHosts.length})
-              </h3>
-              <BulkActionBar
-                count={selectedUserHosts.length}
-                busy={busy}
-                onClear={() => setSelectedHostIds(new Set())}
-              >
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('bulk.tooltip.enable')}
-                  onClick={() => handleBulkHostsAction('enable', selectedUserHosts)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+                  {t('proxy.section.user')} ({userHosts.length})
+                </h3>
+                <BulkActionBar
+                  count={selectedUserHosts.length}
+                  busy={busy}
+                  onClear={() => setSelectedHostIds(new Set())}
                 >
-                  <Check className="h-3.5 w-3.5" />
-                  {t('bulk.action.enable')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('bulk.tooltip.disable')}
-                  onClick={() => handleBulkHostsAction('disable', selectedUserHosts)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-                >
-                  <X className="h-3.5 w-3.5" />
-                  {t('bulk.action.disable')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('bulk.tooltip.delete')}
-                  onClick={() => setConfirmBulkHostsDelete(selectedUserHosts)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  {t('bulk.action.delete')}
-                </button>
-              </BulkActionBar>
+                  <button
+                    type="button"
+                    disabled={busy || selectedUserHosts.length === 0}
+                    title={t('bulk.tooltip.enable')}
+                    onClick={() => handleBulkHostsAction('enable', selectedUserHosts)}
+                    className={bulkBtnClass(selectedUserHosts.length > 0, 'emerald')}
+                  >
+                    <Check className="h-3 w-3" />
+                    {t('bulk.action.enable')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || selectedUserHosts.length === 0}
+                    title={t('bulk.tooltip.disable')}
+                    onClick={() => handleBulkHostsAction('disable', selectedUserHosts)}
+                    className={bulkBtnClass(selectedUserHosts.length > 0, 'amber')}
+                  >
+                    <X className="h-3 w-3" />
+                    {t('bulk.action.disable')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || selectedUserHosts.length === 0}
+                    title={t('bulk.tooltip.delete')}
+                    onClick={() => setConfirmBulkHostsDelete(selectedUserHosts)}
+                    className={bulkBtnClass(selectedUserHosts.length > 0, 'rose')}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {t('bulk.action.delete')}
+                  </button>
+                </BulkActionBar>
+              </div>
               <div className="rounded-xl border border-slate-800 bg-slate-900/70">
                 {hosts.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
@@ -1488,44 +1491,48 @@ export default function Proxy({
           </div>
         )
       ) : (
-        <div className="space-y-3">
-          <BulkActionBar
-            count={selectedRedirects.length}
-            busy={busy}
-            onClear={() => setSelectedRedirectIds(new Set())}
-          >
-            <button
-              type="button"
-              disabled={busy}
-              title={t('bulk.tooltip.enable')}
-              onClick={() => handleBulkRedirectsAction('enable', selectedRedirects)}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-            >
-              <Check className="h-3.5 w-3.5" />
-              {t('bulk.action.enable')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              title={t('bulk.tooltip.disable')}
-              onClick={() => handleBulkRedirectsAction('disable', selectedRedirects)}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-            >
-              <X className="h-3.5 w-3.5" />
-              {t('bulk.action.disable')}
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              title={t('bulk.tooltip.delete')}
-              onClick={() => setConfirmBulkRedirectsDelete(selectedRedirects)}
-              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              {t('bulk.action.delete')}
-            </button>
-          </BulkActionBar>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+              {t('proxy.tabs.redirects')} ({redirects.length})
+            </h3>
+            <BulkActionBar
+              count={selectedRedirects.length}
+              busy={busy}
+              onClear={() => setSelectedRedirectIds(new Set())}
+            >
+              <button
+                type="button"
+                disabled={busy || selectedRedirects.length === 0}
+                title={t('bulk.tooltip.enable')}
+                onClick={() => handleBulkRedirectsAction('enable', selectedRedirects)}
+                className={bulkBtnClass(selectedRedirects.length > 0, 'emerald')}
+              >
+                <Check className="h-3 w-3" />
+                {t('bulk.action.enable')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedRedirects.length === 0}
+                title={t('bulk.tooltip.disable')}
+                onClick={() => handleBulkRedirectsAction('disable', selectedRedirects)}
+                className={bulkBtnClass(selectedRedirects.length > 0, 'amber')}
+              >
+                <X className="h-3 w-3" />
+                {t('bulk.action.disable')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedRedirects.length === 0}
+                title={t('bulk.tooltip.delete')}
+                onClick={() => setConfirmBulkRedirectsDelete(selectedRedirects)}
+                className={bulkBtnClass(selectedRedirects.length > 0, 'rose')}
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('bulk.action.delete')}
+              </button>
+            </BulkActionBar>
+          </div>
           {loading && redirects.length === 0 ? (
             <LoadingSpinner />
           ) : redirects.length === 0 ? (
@@ -1792,7 +1799,6 @@ export default function Proxy({
               </div>
             </>
           )}
-        </div>
         </div>
       )}
 

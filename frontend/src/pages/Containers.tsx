@@ -24,6 +24,7 @@ import {
   BulkActionBar,
   BulkConfirmModal,
   SelectAllCheckbox,
+  bulkBtnClass,
 } from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
@@ -879,74 +880,76 @@ export default function Containers() {
         </div>
       ) : (
       <div className="space-y-2">
-        <h3 className="inline-flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
-          <span>
-            {t('containers.section.user')} ({userContainers.length})
-          </span>
-          {updatesAvailableCount > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-emerald-300 ring-1 ring-emerald-500/35">
-              <ArrowUpCircle className="h-3 w-3" />
-              {t('containers.updates.countBadge', { count: updatesAvailableCount })}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="inline-flex flex-wrap items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+            <span>
+              {t('containers.section.user')} ({userContainers.length})
             </span>
-          )}
-          {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
-        </h3>
-        <BulkActionBar
-          count={selectedContainers.length}
-          busy={bulkBusy}
-          onClear={() => setSelectedIds(new Set())}
-        >
-          <button
-            type="button"
-            disabled={bulkBusy}
-            title={t('containers.bulk.tooltip.start')}
-            onClick={() => handleBulkContainerAction('start', selectedContainers)}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            {updatesAvailableCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium normal-case tracking-normal text-emerald-300 ring-1 ring-emerald-500/35">
+                <ArrowUpCircle className="h-3 w-3" />
+                {t('containers.updates.countBadge', { count: updatesAvailableCount })}
+              </span>
+            )}
+            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
+          </h3>
+          <BulkActionBar
+            count={selectedContainers.length}
+            busy={bulkBusy}
+            onClear={() => setSelectedIds(new Set())}
           >
-            <Play className="h-3.5 w-3.5" />
-            {t('containers.bulk.start')}
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            title={t('containers.bulk.tooltip.stop')}
-            onClick={() => handleBulkContainerAction('stop', selectedContainers)}
-            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-          >
-            <Square className="h-3.5 w-3.5" />
-            {t('containers.bulk.stop')}
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            title={t('containers.bulk.tooltip.restart')}
-            onClick={() => handleBulkContainerAction('restart', selectedContainers)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-          >
-            <RotateCw className="h-3.5 w-3.5" />
-            {t('containers.bulk.restart')}
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            title={t('containers.bulk.tooltip.update')}
-            onClick={() => setBulkConfirm({ action: 'update', targets: selectedContainers })}
-            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-          >
-            <ArrowUpCircle className="h-3.5 w-3.5" />
-            {t('containers.bulk.update')}
-          </button>
-          <button
-            type="button"
-            disabled={bulkBusy}
-            title={t('containers.bulk.tooltip.delete')}
-            onClick={() => setBulkConfirm({ action: 'delete', targets: selectedContainers })}
-            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {t('containers.bulk.delete')}
-          </button>
-        </BulkActionBar>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedContainers.length === 0}
+              title={t('containers.bulk.tooltip.start')}
+              onClick={() => handleBulkContainerAction('start', selectedContainers)}
+              className={bulkBtnClass(selectedContainers.length > 0, 'emerald')}
+            >
+              <Play className="h-3 w-3" />
+              {t('containers.bulk.start')}
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedContainers.length === 0}
+              title={t('containers.bulk.tooltip.stop')}
+              onClick={() => handleBulkContainerAction('stop', selectedContainers)}
+              className={bulkBtnClass(selectedContainers.length > 0, 'amber')}
+            >
+              <Square className="h-3 w-3" />
+              {t('containers.bulk.stop')}
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedContainers.length === 0}
+              title={t('containers.bulk.tooltip.restart')}
+              onClick={() => handleBulkContainerAction('restart', selectedContainers)}
+              className={bulkBtnClass(selectedContainers.length > 0, 'slate')}
+            >
+              <RotateCw className="h-3 w-3" />
+              {t('containers.bulk.restart')}
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedContainers.length === 0}
+              title={t('containers.bulk.tooltip.update')}
+              onClick={() => setBulkConfirm({ action: 'update', targets: selectedContainers })}
+              className={bulkBtnClass(selectedContainers.length > 0, 'sky')}
+            >
+              <ArrowUpCircle className="h-3 w-3" />
+              {t('containers.bulk.update')}
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || selectedContainers.length === 0}
+              title={t('containers.bulk.tooltip.delete')}
+              onClick={() => setBulkConfirm({ action: 'delete', targets: selectedContainers })}
+              className={bulkBtnClass(selectedContainers.length > 0, 'rose')}
+            >
+              <Trash2 className="h-3 w-3" />
+              {t('containers.bulk.delete')}
+            </button>
+          </BulkActionBar>
+        </div>
         {userContainers.length > 0 ? (
           renderMobileCards(userContainers, false)
         ) : (

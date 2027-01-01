@@ -16,6 +16,7 @@ import {
   BulkActionBar,
   BulkConfirmModal,
   SelectAllCheckbox,
+  bulkBtnClass,
 } from './BulkActionBar';
 import LoadingSpinner from './LoadingSpinner';
 import { getDateLocale, useI18n } from '../i18n';
@@ -486,30 +487,27 @@ export default function BackupsPanel() {
 
       {/* Full backup history */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-        <div className="border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-300">
-          {t('backups.fullHistoryTitle')} ({fullRecords.length})
-        </div>
-
-        {selectedRecords.length > 0 && (
-          <div className="border-b border-slate-800 p-3">
-            <BulkActionBar
-              count={selectedRecords.length}
-              busy={busy}
-              onClear={() => setSelectedRecordIds(new Set())}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+            {t('backups.fullHistoryTitle')} ({fullRecords.length})
+          </h3>
+          <BulkActionBar
+            count={selectedRecords.length}
+            busy={busy}
+            onClear={() => setSelectedRecordIds(new Set())}
+          >
+            <button
+              type="button"
+              disabled={busy || selectedRecords.length === 0}
+              title={t('bulk.tooltip.delete')}
+              onClick={() => setConfirmBulkDelete(selectedRecords)}
+              className={bulkBtnClass(selectedRecords.length > 0, 'rose')}
             >
-              <button
-                type="button"
-                disabled={busy}
-                title={t('bulk.tooltip.delete')}
-                onClick={() => setConfirmBulkDelete(selectedRecords)}
-                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                {t('bulk.action.delete')}
-              </button>
-            </BulkActionBar>
-          </div>
-        )}
+              <Trash2 className="h-3 w-3" />
+              {t('bulk.action.delete')}
+            </button>
+          </BulkActionBar>
+        </div>
 
         {loading && !data ? (
           <LoadingSpinner />

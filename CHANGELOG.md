@@ -2,6 +2,11 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.7]
+- **Permanent inline bulk action buttons (no layout shift)**:
+  - Replaces the dynamically appearing/disappearing bulk action banner with permanent Portainer-style inline buttons directly inside each existing section/card header (`frontend/src/components/BulkActionBar.tsx`, `frontend/src/pages/{Containers,Stacks,Proxy,Security}.tsx`, `frontend/src/components/{StackTransferPanel,BackupsPanel}.tsx`).
+  - Buttons remain visible in a muted disabled state when `0` items are selected and become colored and clickable immediately once one or more checkboxes are ticked, with a compact clickable selection-count pill to clear selection.
+
 ## [v0.9.6]
 - **Multi-selection & bulk actions across operational menus**:
   - **Bulk API endpoints (`backend/src/{docker_api.rs, stacks.rs, backups.rs, proxy.rs, security_admin.rs, main.rs, integration_tests.rs}`)**: adds `POST /api/containers/bulk` (`start`, `stop`, `restart`, `update`, `delete` with bounded concurrency, sequential Compose updates, and system container protection), `POST /api/stacks/bulk` (`up`, `down`, `restart`, `update`, `delete` with `403` protection for `stackydeck`), `POST /api/backups/export-batch` & `POST /api/backups/bulk-delete`, `POST /api/proxy/hosts/bulk` & `POST /api/proxy/redirects/bulk` (`enable`, `disable`, `delete` with single `nginx -t && nginx -s reload` and rollback), and `POST /api/security/fail2ban/unban-bulk` & `POST /api/security/firewall/rules/bulk-delete` (descending UFW deletion + protected-port guard), plus unit and integration tests.

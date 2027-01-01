@@ -20,6 +20,7 @@ import {
   BulkActionBar,
   BulkConfirmModal,
   SelectAllCheckbox,
+  bulkBtnClass,
 } from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
@@ -879,7 +880,7 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
 
           {/* Active Banned IPs */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-300">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-300">
               <div className="flex items-center gap-2.5">
                 {!readOnly && !hostUnavailable && bannedEntries.length > 0 && (
                   <SelectAllCheckbox
@@ -895,9 +896,7 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                   {t('security.f2b.bannedIpsTitle')} ({bannedEntries.length})
                 </span>
               </div>
-            </div>
-            {!readOnly && !hostUnavailable && selectedBans.length > 0 && (
-              <div className="border-b border-slate-800 p-3">
+              {!readOnly && !hostUnavailable && (
                 <BulkActionBar
                   count={selectedBans.length}
                   busy={actionsDisabled}
@@ -905,17 +904,17 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                 >
                   <button
                     type="button"
-                    disabled={actionsDisabled}
+                    disabled={actionsDisabled || selectedBans.length === 0}
                     title={t('security.f2b.bulk.tooltip.unban')}
                     onClick={() => setConfirmBulkUnban(selectedBans)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                    className={bulkBtnClass(selectedBans.length > 0, 'emerald')}
                   >
-                    <Unlock className="h-3.5 w-3.5" />
+                    <Unlock className="h-3 w-3" />
                     {t('security.f2b.bulk.unbanBtn')}
                   </button>
                 </BulkActionBar>
-              </div>
-            )}
+              )}
+            </div>
             {bannedEntries.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
                 {t('security.f2b.noBannedIps')}
@@ -1140,11 +1139,11 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
 
           {/* Numbered rules */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-            <div className="border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-300">
-              {t('security.fw.rulesTitle')} ({config?.firewall.rules.length ?? 0})
-            </div>
-            {!readOnly && !hostUnavailable && selectedRules.length > 0 && (
-              <div className="border-b border-slate-800 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-2.5">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+                {t('security.fw.rulesTitle')} ({config?.firewall.rules.length ?? 0})
+              </span>
+              {!readOnly && !hostUnavailable && (
                 <BulkActionBar
                   count={selectedRules.length}
                   busy={actionsDisabled}
@@ -1152,17 +1151,17 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                 >
                   <button
                     type="button"
-                    disabled={actionsDisabled}
+                    disabled={actionsDisabled || selectedRules.length === 0}
                     title={t('bulk.tooltip.delete')}
                     onClick={() => setConfirmBulkRulesDelete(selectedRules)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                    className={bulkBtnClass(selectedRules.length > 0, 'rose')}
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <Trash2 className="h-3 w-3" />
                     {t('bulk.action.delete')}
                   </button>
                 </BulkActionBar>
-              </div>
-            )}
+              )}
+            </div>
             {(config?.firewall.rules.length ?? 0) === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
                 {t('security.fw.noRules')}

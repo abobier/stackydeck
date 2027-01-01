@@ -29,6 +29,7 @@ import {
   BulkActionBar,
   BulkConfirmModal,
   SelectAllCheckbox,
+  bulkBtnClass,
 } from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
@@ -540,41 +541,113 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         </div>
       </div>
 
-      {/* Page Tabs: Stacks / Backups */}
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-800">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={pageTab === 'stacks'}
-          title={t('stacks.tabs.tooltip.stacks')}
-          onClick={() => setPageTab('stacks')}
-          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
-            pageTab === 'stacks'
-              ? 'border-sky-400 text-sky-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Layers className="h-3.5 w-3.5" />
-          {t('stacks.tabs.stacks')}
-          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-            {stacks.length}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={pageTab === 'transfer'}
-          title={t('stacks.tabs.tooltip.transfer')}
-          onClick={() => setPageTab('transfer')}
-          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
-            pageTab === 'transfer'
-              ? 'border-sky-400 text-sky-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <ArrowLeftRight className="h-3.5 w-3.5" />
-          {t('stacks.tabs.transfer')}
-        </button>
+      {/* Page Tabs: Stacks / Import-Export */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800">
+        <div role="tablist" className="flex gap-1 overflow-x-auto">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pageTab === 'stacks'}
+            title={t('stacks.tabs.tooltip.stacks')}
+            onClick={() => setPageTab('stacks')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              pageTab === 'stacks'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+            {t('stacks.tabs.stacks')}
+            <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+              {stacks.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={pageTab === 'transfer'}
+            title={t('stacks.tabs.tooltip.transfer')}
+            onClick={() => setPageTab('transfer')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              pageTab === 'transfer'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            {t('stacks.tabs.transfer')}
+          </button>
+        </div>
+        {pageTab === 'stacks' && (
+          <div className="pb-1.5">
+            <BulkActionBar
+              count={selectedNamesList.length}
+              busy={busy}
+              onClear={() => setSelectedStackNames(new Set())}
+            >
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.up')}
+                onClick={() => handleBulkStackAction('up', selectedNamesList)}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'emerald')}
+              >
+                <Play className="h-3 w-3" />
+                {t('stacks.action.up')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.down')}
+                onClick={() => handleBulkStackAction('down', selectedNamesList)}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'amber')}
+              >
+                <Square className="h-3 w-3" />
+                {t('stacks.action.down')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.update')}
+                onClick={() => setBulkConfirm({ action: 'update', names: selectedNamesList })}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'sky')}
+              >
+                <Download className="h-3 w-3" />
+                {t('stacks.action.update')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.restart')}
+                onClick={() => handleBulkStackAction('restart', selectedNamesList)}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'slate')}
+              >
+                <RotateCw className="h-3 w-3" />
+                {t('stacks.action.restart')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.export')}
+                onClick={() => handleBulkExportStacks(selectedNamesList)}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'emerald')}
+              >
+                <Archive className="h-3 w-3" />
+                {t('stacks.action.export')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.delete')}
+                onClick={() => setBulkConfirm({ action: 'delete', names: selectedNamesList })}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'rose')}
+              >
+                <Trash2 className="h-3 w-3" />
+                {t('bulk.action.delete')}
+              </button>
+            </BulkActionBar>
+          </div>
+        )}
       </div>
 
       {pageTab === 'transfer' ? (
@@ -601,73 +674,6 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           </button>
         </div>
       )}
-
-      <BulkActionBar
-        count={selectedNamesList.length}
-        busy={busy}
-        onClear={() => setSelectedStackNames(new Set())}
-      >
-        <button
-          type="button"
-          disabled={busy}
-          title={t('stacks.bulk.tooltip.up')}
-          onClick={() => handleBulkStackAction('up', selectedNamesList)}
-          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-        >
-          <Play className="h-3.5 w-3.5" />
-          {t('stacks.action.up')}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          title={t('stacks.bulk.tooltip.down')}
-          onClick={() => handleBulkStackAction('down', selectedNamesList)}
-          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
-        >
-          <Square className="h-3.5 w-3.5" />
-          {t('stacks.action.down')}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          title={t('stacks.bulk.tooltip.update')}
-          onClick={() => setBulkConfirm({ action: 'update', names: selectedNamesList })}
-          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-        >
-          <Download className="h-3.5 w-3.5" />
-          {t('stacks.action.update')}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          title={t('stacks.bulk.tooltip.restart')}
-          onClick={() => handleBulkStackAction('restart', selectedNamesList)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-        >
-          <RotateCw className="h-3.5 w-3.5" />
-          {t('stacks.action.restart')}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          title={t('stacks.bulk.tooltip.export')}
-          onClick={() => handleBulkExportStacks(selectedNamesList)}
-          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-        >
-          <Archive className="h-3.5 w-3.5" />
-          {t('stacks.action.export')}
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          title={t('stacks.bulk.tooltip.delete')}
-          onClick={() => setBulkConfirm({ action: 'delete', names: selectedNamesList })}
-          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          {t('bulk.action.delete')}
-        </button>
-      </BulkActionBar>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Left: Stack list */}
