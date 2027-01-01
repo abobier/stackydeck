@@ -151,6 +151,9 @@ export const it: Record<TranslationKey, string> = {
   'stacks.title': 'Stack Compose',
   'stacks.subtitle': 'Gestisci, modifica e distribuisci i tuoi stack Docker Compose sul VPS.',
   'stacks.newStack': 'Nuovo stack',
+  'stacks.updateAll': 'Aggiorna tutto',
+  'stacks.tooltip.updateAll':
+    'Scarica le ultime immagini e ridistribuisci tutti gli stack (docker compose pull && up -d)',
   'stacks.yamlTooltip': 'Incolla YAML direttamente',
   'stacks.wizardTooltip': 'Procedura guidata di creazione',
   'stacks.convertTooltip': 'Converti un comando docker run',
@@ -749,6 +752,12 @@ export const it: Record<TranslationKey, string> = {
   'dashboard.tabs.tooltip.security': 'Visualizza statistiche intrusioni Fail2ban e Firewall (UFW)',
   'dashboard.security.unavailable': 'Nessun dato Fail2ban o UFW rilevato su questo host.',
   'settings.tabs.general': 'Generale',
+  'settings.tabs.customization': 'Personalizzazione',
+  'settings.tabs.tooltip.customization':
+    'Pagina predefinita, schermata di accesso, categorie app, homepage dedicata e reindirizzamento 404',
+  'settings.customization.interfaceTitle': 'Interfaccia e accesso',
+  'settings.customization.interfaceSubtitle':
+    'Scegli la pagina predefinita e personalizza la schermata di accesso di StackyDeck.',
   'settings.tabs.storage': 'Archiviazione & .env',
   'settings.tabs.users': 'Utenti',
   'settings.tabs.account': 'Il mio account',

@@ -9,6 +9,7 @@ import {
   Globe,
   Database,
   Shield,
+  SlidersHorizontal,
   Lock,
   RefreshCw,
   KeyRound,
@@ -121,7 +122,14 @@ export default function Settings({
   const { mode: themeMode, setMode: setThemeMode } = useTheme();
   const isSuperAdmin = role === 'superadmin';
   const isAdmin = role === 'admin' || isSuperAdmin;
-  type SettingsTab = 'general' | 'storage' | 'backups' | 'security' | 'users' | 'account';
+  type SettingsTab =
+    | 'general'
+    | 'customization'
+    | 'storage'
+    | 'backups'
+    | 'security'
+    | 'users'
+    | 'account';
   const [activeTab, setActiveTab] = useState<SettingsTab>(isAdmin ? 'general' : 'account');
 
   useEffect(() => {
@@ -639,6 +647,21 @@ export default function Settings({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'customization'}
+            title={t('settings.tabs.tooltip.customization')}
+            onClick={() => setActiveTab('customization')}
+            className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+              activeTab === 'customization'
+                ? 'border-sky-400 text-sky-300'
+                : 'border-transparent text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            {t('settings.tabs.customization')}
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'storage'}
             title={t('settings.tabs.tooltip.storage')}
             onClick={() => setActiveTab('storage')}
@@ -1071,7 +1094,10 @@ export default function Settings({
       )}
 
       {isAdmin &&
-        (activeTab === 'general' || activeTab === 'storage' || activeTab === 'security') &&
+        (activeTab === 'general' ||
+          activeTab === 'customization' ||
+          activeTab === 'storage' ||
+          activeTab === 'security') &&
         feedback && (
         <div
           className={`rounded-xl border p-3 text-xs ${
@@ -1085,7 +1111,10 @@ export default function Settings({
       )}
 
       {isAdmin &&
-        (activeTab === 'general' || activeTab === 'storage' || activeTab === 'security') && (
+        (activeTab === 'general' ||
+          activeTab === 'customization' ||
+          activeTab === 'storage' ||
+          activeTab === 'security') && (
       loadingSettings && !settings ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/70">
           <LoadingSpinner />
@@ -1114,47 +1143,6 @@ export default function Settings({
               />
               <p className="mt-1 text-[11px] text-slate-400">{t('settings.server.nameHelp')}</p>
             </div>
-            <div>
-              <label
-                htmlFor="settings-default-page"
-                className="mb-1 block text-xs text-slate-300"
-              >
-                {t('settings.server.defaultPageLabel')}
-              </label>
-              <select
-                id="settings-default-page"
-                value={defaultPage}
-                onChange={(e) => setDefaultPage(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
-              >
-                <option value="dashboard">{t('shell.nav.dashboard')}</option>
-                <option value="apps">{t('shell.nav.apps')}</option>
-                <option value="containers">{t('shell.nav.containers')}</option>
-                <option value="stacks">{t('shell.nav.stacks')}</option>
-                <option value="proxy">{t('shell.nav.proxy')}</option>
-                <option value="security">{t('shell.nav.security')}</option>
-                <option value="settings">{t('shell.nav.settings')}</option>
-              </select>
-              <p className="mt-1 text-[11px] text-slate-400">
-                {t('settings.server.defaultPageHelp')}
-              </p>
-            </div>
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
-              <input
-                type="checkbox"
-                checked={loginShowHostname}
-                onChange={(e) => setLoginShowHostname(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
-              />
-              <div>
-                <div className="font-medium text-slate-200">
-                  {t('settings.server.loginShowHostnameLabel')}
-                </div>
-                <p className="mt-0.5 text-[11px] text-slate-400">
-                  {t('settings.server.loginShowHostnameHelp')}
-                </p>
-              </div>
-            </label>
             {settings && (
               <div className="flex flex-wrap gap-2 pt-1 text-[11px]">
                 <span className="rounded-md border border-slate-800 bg-slate-950 px-2 py-1 text-slate-300">
@@ -1396,6 +1384,157 @@ export default function Settings({
                 </p>
               </div>
             </label>
+          </div>
+          </>
+          )}
+
+          {activeTab === 'customization' && (
+          <>
+          {/* Interface & Sign-in */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <SlidersHorizontal className="h-4 w-4 text-sky-400" />
+                {t('settings.customization.interfaceTitle')}
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {t('settings.customization.interfaceSubtitle')}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:items-start">
+              <div>
+                <label
+                  htmlFor="settings-default-page"
+                  className="mb-1 block text-xs text-slate-300"
+                >
+                  {t('settings.server.defaultPageLabel')}
+                </label>
+                <select
+                  id="settings-default-page"
+                  value={defaultPage}
+                  onChange={(e) => setDefaultPage(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                >
+                  <option value="dashboard">{t('shell.nav.dashboard')}</option>
+                  <option value="apps">{t('shell.nav.apps')}</option>
+                  <option value="containers">{t('shell.nav.containers')}</option>
+                  <option value="stacks">{t('shell.nav.stacks')}</option>
+                  <option value="proxy">{t('shell.nav.proxy')}</option>
+                  <option value="security">{t('shell.nav.security')}</option>
+                  <option value="settings">{t('shell.nav.settings')}</option>
+                </select>
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t('settings.server.defaultPageHelp')}
+                </p>
+              </div>
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700 md:mt-5">
+                <input
+                  type="checkbox"
+                  checked={loginShowHostname}
+                  onChange={(e) => setLoginShowHostname(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500"
+                />
+                <div>
+                  <div className="font-medium text-slate-200">
+                    {t('settings.server.loginShowHostnameLabel')}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    {t('settings.server.loginShowHostnameHelp')}
+                  </p>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          {/* Application Categories */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <AppWindow className="h-4 w-4 text-sky-400" />
+                {t('settings.appCategories.title')}
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {t('settings.appCategories.subtitle')}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCategory();
+                  }
+                }}
+                maxLength={32}
+                placeholder={t('settings.appCategories.placeholder')}
+                className="min-w-[200px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-sm"
+              />
+              <button
+                type="button"
+                disabled={!newCategoryName.trim() || appCategories.length >= 50}
+                title={t('settings.appCategories.tooltip.add')}
+                onClick={handleAddCategory}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('settings.appCategories.addBtn')}
+              </button>
+            </div>
+            {appCategories.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-400">
+                {t('settings.appCategories.empty')}
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/50">
+                {appCategories.map((cat, idx) => (
+                  <li
+                    key={cat}
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[10px] text-slate-400">
+                        {idx + 1}
+                      </span>
+                      <span className="truncate font-medium text-slate-200">{cat}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        title={t('settings.appCategories.tooltip.moveUp')}
+                        aria-label={t('settings.appCategories.tooltip.moveUp')}
+                        onClick={() => handleMoveCategory(idx, -1)}
+                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === appCategories.length - 1}
+                        title={t('settings.appCategories.tooltip.moveDown')}
+                        aria-label={t('settings.appCategories.tooltip.moveDown')}
+                        onClick={() => handleMoveCategory(idx, 1)}
+                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={t('settings.appCategories.tooltip.remove')}
+                        aria-label={t('settings.appCategories.tooltip.remove')}
+                        onClick={() => handleRemoveCategory(idx)}
+                        className="rounded-md border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-[11px] text-slate-400">{t('settings.appCategories.help')}</p>
           </div>
 
           {/* Standalone Homepage */}
@@ -1703,97 +1842,6 @@ export default function Settings({
                 </div>
               );
             })()}
-          </div>
-
-          {/* Application Categories */}
-          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
-            <div>
-              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
-                <AppWindow className="h-4 w-4 text-sky-400" />
-                {t('settings.appCategories.title')}
-              </h3>
-              <p className="mt-0.5 text-[11px] text-slate-400">
-                {t('settings.appCategories.subtitle')}
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                value={newCategoryName}
-                onChange={(e) => setNewCategoryName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddCategory();
-                  }
-                }}
-                maxLength={32}
-                placeholder={t('settings.appCategories.placeholder')}
-                className="min-w-[200px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-sm"
-              />
-              <button
-                type="button"
-                disabled={!newCategoryName.trim() || appCategories.length >= 50}
-                title={t('settings.appCategories.tooltip.add')}
-                onClick={handleAddCategory}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {t('settings.appCategories.addBtn')}
-              </button>
-            </div>
-            {appCategories.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-400">
-                {t('settings.appCategories.empty')}
-              </p>
-            ) : (
-              <ul className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/50">
-                {appCategories.map((cat, idx) => (
-                  <li
-                    key={cat}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[10px] text-slate-400">
-                        {idx + 1}
-                      </span>
-                      <span className="truncate font-medium text-slate-200">{cat}</span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        title={t('settings.appCategories.tooltip.moveUp')}
-                        aria-label={t('settings.appCategories.tooltip.moveUp')}
-                        onClick={() => handleMoveCategory(idx, -1)}
-                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
-                      >
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === appCategories.length - 1}
-                        title={t('settings.appCategories.tooltip.moveDown')}
-                        aria-label={t('settings.appCategories.tooltip.moveDown')}
-                        onClick={() => handleMoveCategory(idx, 1)}
-                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
-                      >
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={t('settings.appCategories.tooltip.remove')}
-                        aria-label={t('settings.appCategories.tooltip.remove')}
-                        onClick={() => handleRemoveCategory(idx)}
-                        className="rounded-md border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <p className="text-[11px] text-slate-400">{t('settings.appCategories.help')}</p>
           </div>
           </>
           )}

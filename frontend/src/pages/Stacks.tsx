@@ -632,6 +632,18 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           </button>
           <button
             type="button"
+            disabled={busy || stacks.length === 0}
+            title={t('stacks.tooltip.updateAll')}
+            onClick={() =>
+              setBulkConfirm({ action: 'update', names: stacks.map((s) => s.name) })
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {t('stacks.updateAll')}
+          </button>
+          <button
+            type="button"
             title={t('stacks.tooltip.newStack')}
             onClick={() => setNewModalMode('wizard')}
             className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500"

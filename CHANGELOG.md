@@ -2,6 +2,15 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.12]
+- **Settings General tab split into General & Customization**:
+  - Splits the **General** tab in `frontend/src/pages/Settings.tsx` into two focused tabs sharing the same save form and docked action bar:
+    - **General**: Server & Identity, Proxy & SSL Defaults, Metrics & Storage, and Updates.
+    - **Customization**: Interface & Sign-in (default landing page selector + show hostname on login screen), Application Categories, Standalone Homepage, and 404 Redirection / Unknown Subdomains.
+- **Stacks Compose "Update all" header button**:
+  - Adds an **Update all** button between **Refresh** and **New stack** in `frontend/src/pages/Stacks.tsx` that opens the confirmation modal listing all user stacks (excluding protected `stackydeck`) and streams real-time Compose update logs via `ExecutionOutputModal`.
+- **Translations**: adds new keys across all 5 locales (`en`, `fr`, `es`, `it`, `de`; `1160 / 1160` keys).
+
 ## [v0.9.11]
 - **Flush sticky page headers (zero top gap)**:
   - Removes top padding on `<main>` on `md:` viewports (`md:px-6 md:pt-0 md:pb-6`, adding `md:first:mt-5` on optional top banners) in `frontend/src/App.tsx` and pins `StickyPageHeader` (`frontend/src/components/StickyPageHeader.tsx`) cleanly at `md:top-0 md:-mx-6 md:px-6 md:pt-5` so no content peeks above the pinned header.

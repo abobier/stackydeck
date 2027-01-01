@@ -149,6 +149,9 @@ export const en = {
   'stacks.title': 'Compose Stacks',
   'stacks.subtitle': 'Manage, edit, and deploy your Docker Compose stacks on your VPS.',
   'stacks.newStack': 'New stack',
+  'stacks.updateAll': 'Update all',
+  'stacks.tooltip.updateAll':
+    'Pull latest images and redeploy all stacks (docker compose pull && up -d)',
   'stacks.yamlTooltip': 'Paste YAML directly',
   'stacks.wizardTooltip': 'Guided creation wizard',
   'stacks.convertTooltip': 'Convert a docker run command',
@@ -746,6 +749,12 @@ export const en = {
   'dashboard.tabs.tooltip.security': 'View Fail2ban and Firewall (UFW) intrusion statistics',
   'dashboard.security.unavailable': 'No Fail2ban or UFW data detected on this host.',
   'settings.tabs.general': 'General',
+  'settings.tabs.customization': 'Customization',
+  'settings.tabs.tooltip.customization':
+    'Default landing page, sign-in options, app categories, homepage, and 404 handling',
+  'settings.customization.interfaceTitle': 'Interface & Sign-in',
+  'settings.customization.interfaceSubtitle':
+    'Choose the default landing page and customize the StackyDeck sign-in screen.',
   'settings.tabs.storage': 'Storage & .env',
   'settings.tabs.users': 'Users',
   'settings.tabs.account': 'My Account',
