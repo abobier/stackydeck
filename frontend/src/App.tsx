@@ -1014,7 +1014,7 @@ export default function App() {
                   type="button"
                   disabled={isUpdating}
                   title={t('shell.update.applyNow')}
-                  onClick={handleApplyUpdate}
+                  onClick={() => handleApplyUpdate()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
                 >
                   {isUpdating ? (

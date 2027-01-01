@@ -2,6 +2,9 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.4]
+- Fixes `onClick` handler typing for `handleApplyUpdate` in the update banner (`App.tsx`) — supersedes failed build `v0.10.3`.
+
 ## [v0.10.3]
 - **Opt-in Unified SSO with Authelia (Lot 1 — Forward Auth)**:
   - Adds optional managed `stackydeck-authelia` container (`authelia/authelia:4.38`, disabled by default) configurable under **Settings → Security** with automatic `auth.<base_domain>` protected proxy host & Let's Encrypt SSL.
