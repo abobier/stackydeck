@@ -401,10 +401,12 @@ export const it: Record<TranslationKey, string> = {
   'settings.appCategories.placeholder': 'es. Media, Monitoraggio, Strumenti',
   'settings.appCategories.addBtn': 'Aggiungi',
   'settings.appCategories.empty':
-    'Nessuna categoria configurata. Le app senza categoria appaiono nella sezione Generico in alto.',
+    'Nessuna categoria configurata. Le app senza categoria appaiono nella sezione Senza categoria in alto.',
   'settings.appCategories.help':
     'Clicca su Salva in basso per salvare le modifiche. Rimuovere una categoria qui non elimina le app esistenti.',
   'settings.appCategories.tooltip.add': 'Aggiungi categoria all’elenco',
+  'settings.appCategories.tooltip.edit': 'Rinomina categoria',
+  'settings.appCategories.tooltip.saveEdit': 'Conferma rinomina',
   'settings.appCategories.tooltip.moveUp': 'Sposta categoria in alto',
   'settings.appCategories.tooltip.moveDown': 'Sposta categoria in basso',
   'settings.appCategories.tooltip.remove': 'Rimuovi categoria dall’elenco',
@@ -503,7 +505,7 @@ export const it: Record<TranslationKey, string> = {
     'Avvia i tuoi stack Compose e servizi con proxy con icone, nomi e link SSL personalizzati.',
   'apps.searchPlaceholder': 'Cerca app, domini o stack...',
   'apps.allCategories': 'Tutte',
-  'apps.uncategorizedSection': 'Generico',
+  'apps.uncategorizedSection': 'Senza categoria',
   'apps.sort.label': 'Ordina applicazioni',
   'apps.sort.tooltip': 'Scegli come ordinare le applicazioni in ogni sezione',
   'apps.sort.default': 'Ordine predefinito',
@@ -531,7 +533,7 @@ export const it: Record<TranslationKey, string> = {
   'apps.modal.descriptionPlaceholder': 'Breve nota sotto il titolo (opzionale)',
   'apps.modal.categoryLabel': 'Categoria',
   'apps.modal.categoryPlaceholder': 'es. Monitoraggio, Media, Strumenti',
-  'apps.modal.categoryNone': 'Generico (senza categoria)',
+  'apps.modal.categoryNone': 'Senza categoria',
   'apps.modal.categoryAddNew': '+ Nuova categoria...',
   'apps.modal.categoryNewPlaceholder': 'Nome della nuova categoria (es. Media)',
   'apps.modal.categoryNewHelp':

@@ -2,6 +2,15 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.13]
+- **Apps sort selector aligned to the right**:
+  - Moves the sort dropdown in the **Apps** filter toolbar (`frontend/src/pages/Apps.tsx`) to the far right (`sm:ml-auto`).
+- **Renamed "Generic" to "Uncategorized"**:
+  - Updates `apps.uncategorizedSection`, `apps.modal.categoryNone`, and `settings.appCategories.empty` across all 5 locales (`en`: **Uncategorized**, `fr`: **Sans catégorie**, `es`: **Sin categoría**, `it`: **Senza categoria**, `de`: **Ohne Kategorie**).
+- **Inline editing/renaming of app categories in Settings**:
+  - Adds `app_category_renames` support (`AppCategoryRename`, `validate_app_category_renames`, `apply_app_category_renames`) in `backend/src/settings.rs` so renaming a category updates all matching `app_tiles` in SQLite (Unicode case-insensitive), with unit and integration tests (`backend/src/integration_tests.rs`).
+  - Adds inline edit/confirm/cancel controls in **Settings → Customization → Application Categories** (`frontend/src/pages/Settings.tsx`) with full 5-locale i18n parity (`1162 / 1162` keys).
+
 ## [v0.9.12]
 - **Settings General tab split into General & Customization**:
   - Splits the **General** tab in `frontend/src/pages/Settings.tsx` into two focused tabs sharing the same save form and docked action bar:

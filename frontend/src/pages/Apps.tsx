@@ -866,23 +866,6 @@ export default function Apps({
           )}
         </div>
 
-        <div className="relative flex shrink-0 items-center">
-          <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
-          <select
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value as AppSortMode)}
-            aria-label={t('apps.sort.label')}
-            title={t('apps.sort.tooltip')}
-            className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 py-2 pl-8 pr-7 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
-          >
-            <option value="default">{t('apps.sort.default')}</option>
-            <option value="name_asc">{t('apps.sort.nameAsc')}</option>
-            <option value="name_desc">{t('apps.sort.nameDesc')}</option>
-            <option value="created_desc">{t('apps.sort.createdDesc')}</option>
-            <option value="created_asc">{t('apps.sort.createdAsc')}</option>
-          </select>
-        </div>
-
         {filterCategories.length > 0 && (
           <div className="flex flex-wrap items-center gap-1">
             <button
@@ -953,6 +936,23 @@ export default function Apps({
               : t('apps.showHidden', { count: hiddenCount })}
           </button>
         )}
+
+        <div className="relative flex shrink-0 items-center sm:ml-auto">
+          <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as AppSortMode)}
+            aria-label={t('apps.sort.label')}
+            title={t('apps.sort.tooltip')}
+            className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 py-2 pl-8 pr-7 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+          >
+            <option value="default">{t('apps.sort.default')}</option>
+            <option value="name_asc">{t('apps.sort.nameAsc')}</option>
+            <option value="name_desc">{t('apps.sort.nameDesc')}</option>
+            <option value="created_desc">{t('apps.sort.createdDesc')}</option>
+            <option value="created_asc">{t('apps.sort.createdAsc')}</option>
+          </select>
+        </div>
       </div>
       </StickyPageHeader>
 

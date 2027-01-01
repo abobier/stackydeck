@@ -316,6 +316,82 @@ pub fn canonicalize_and_register_app_category(db: &DbPool, category: &str) -> Re
     Ok(trimmed.to_string())
 }
 
+#[derive(Deserialize, Debug, Clone)]
+pub struct AppCategoryRename {
+    pub from: String,
+    pub to: String,
+}
+
+pub fn validate_app_category_renames(
+    renames: &[AppCategoryRename],
+) -> Result<Vec<(String, String)>, String> {
+    if renames.len() > MAX_APP_CATEGORIES {
+        return Err(format!(
+            "You can submit at most {MAX_APP_CATEGORIES} category renames at once."
+        ));
+    }
+    let mut out = Vec::new();
+    for item in renames {
+        let from = item.from.trim();
+        let to = item.to.trim();
+        if from.is_empty() || to.is_empty() {
+            return Err("Category rename source and target cannot be empty.".to_string());
+        }
+        if from.chars().count() > MAX_APP_CATEGORY_LEN
+            || to.chars().count() > MAX_APP_CATEGORY_LEN
+            || from.chars().any(|c| c.is_control())
+            || to.chars().any(|c| c.is_control())
+        {
+            return Err(format!(
+                "Category name must be at most {MAX_APP_CATEGORY_LEN} characters without control characters."
+            ));
+        }
+        if from != to {
+            out.push((from.to_string(), to.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+pub fn apply_app_category_renames(
+    db: &DbPool,
+    renames: &[(String, String)],
+) -> Result<usize, String> {
+    if renames.is_empty() {
+        return Ok(0);
+    }
+    let conn = db.lock().map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String)> = {
+        let mut stmt = conn
+            .prepare("SELECT tile_key, category FROM app_tiles WHERE category != ''")
+            .map_err(|e| e.to_string())?;
+        stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .filter_map(Result::ok)
+            .collect()
+    };
+    let mut updated = 0usize;
+    for (tile_key, current_cat) in rows {
+        let mut next_cat = current_cat.trim().to_string();
+        let mut changed = false;
+        for (from, to) in renames {
+            if next_cat.to_lowercase() == from.to_lowercase() && next_cat != *to {
+                next_cat = to.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            conn.execute(
+                "UPDATE app_tiles SET category = ?1 WHERE tile_key = ?2",
+                rusqlite::params![next_cat, tile_key],
+            )
+            .map_err(|e| e.to_string())?;
+            updated += 1;
+        }
+    }
+    Ok(updated)
+}
+
 pub fn effective_server_name_for_state(state: &AppState) -> String {
     if let Some(custom) = read_setting(&state.db, "server_name") {
         let t = custom.trim();
@@ -775,6 +851,7 @@ pub struct UpdateSettingsPayload {
     pub login_show_hostname: Option<bool>,
     pub default_page: Option<String>,
     pub app_categories: Option<Vec<String>>,
+    pub app_category_renames: Option<Vec<AppCategoryRename>>,
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
@@ -920,6 +997,9 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
     }
     if let Some(cats) = p.app_categories.as_ref() {
         normalize_app_categories(cats)?;
+    }
+    if let Some(renames) = p.app_category_renames.as_ref() {
+        validate_app_category_renames(renames)?;
     }
     if let Some(domain) = p.base_domain.as_deref() {
         let t = domain.trim();
@@ -1258,6 +1338,27 @@ pub async fn update_settings(
                     }
                 };
                 if let Err(e) = write_setting(&state.db, "app_categories", &stored) {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e })),
+                    )
+                        .into_response();
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        }
+    }
+
+    if let Some(renames) = payload.app_category_renames.as_ref() {
+        match validate_app_category_renames(renames) {
+            Ok(validated) => {
+                if let Err(e) = apply_app_category_renames(&state.db, &validated) {
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(serde_json::json!({ "error": e })),
@@ -1996,5 +2097,52 @@ mod tests {
             "Tools"
         );
         assert_eq!(read_app_categories_from_db(&pool), vec!["Media", "Tools"]);
+    }
+
+    #[test]
+    fn validates_and_applies_app_category_renames() {
+        let pool = db::init_db(Path::new(":memory:")).expect("in-memory db");
+        {
+            let conn = pool.lock().unwrap();
+            conn.execute(
+                "INSERT INTO app_tiles (tile_key, display_name, category, created_at, updated_at) VALUES
+                 ('custom:1', 'Jellyfin', 'Média', 100, 100),
+                 ('custom:2', 'Sonarr', 'média', 100, 100),
+                 ('custom:3', 'Uptime', 'Monitoring', 100, 100)",
+                [],
+            )
+            .unwrap();
+        }
+        assert!(validate_app_category_renames(&[AppCategoryRename {
+            from: "Média".to_string(),
+            to: "   ".to_string(),
+        }])
+        .is_err());
+
+        let validated = validate_app_category_renames(&[AppCategoryRename {
+            from: "Média".to_string(),
+            to: "Médias".to_string(),
+        }])
+        .unwrap();
+        let count = apply_app_category_renames(&pool, &validated).unwrap();
+        assert_eq!(count, 2);
+
+        let conn = pool.lock().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT tile_key, category FROM app_tiles ORDER BY tile_key")
+            .unwrap();
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("custom:1".to_string(), "Médias".to_string()),
+                ("custom:2".to_string(), "Médias".to_string()),
+                ("custom:3".to_string(), "Monitoring".to_string()),
+            ]
+        );
     }
 }

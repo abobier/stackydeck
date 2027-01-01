@@ -401,10 +401,12 @@ export const de: Record<TranslationKey, string> = {
   'settings.appCategories.placeholder': 'z. B. Medien, Monitoring, Tools',
   'settings.appCategories.addBtn': 'Hinzufügen',
   'settings.appCategories.empty':
-    'Noch keine Kategorien konfiguriert. Apps ohne Kategorie erscheinen oben im Bereich Allgemein.',
+    'Noch keine Kategorien konfiguriert. Apps ohne Kategorie erscheinen oben im Bereich Ohne Kategorie.',
   'settings.appCategories.help':
     'Unten auf Speichern klicken, um Änderungen zu übernehmen. Das Entfernen einer Kategorie löscht keine vorhandenen Apps.',
   'settings.appCategories.tooltip.add': 'Kategorie zur Liste hinzufügen',
+  'settings.appCategories.tooltip.edit': 'Kategorie umbenennen',
+  'settings.appCategories.tooltip.saveEdit': 'Umbenennung bestätigen',
   'settings.appCategories.tooltip.moveUp': 'Kategorie nach oben verschieben',
   'settings.appCategories.tooltip.moveDown': 'Kategorie nach unten verschieben',
   'settings.appCategories.tooltip.remove': 'Kategorie aus der Liste entfernen',
@@ -503,7 +505,7 @@ export const de: Record<TranslationKey, string> = {
     'Starte deine installierten Compose-Stacks und Proxy-Dienste mit eigenen Icons, Namen und SSL-Links.',
   'apps.searchPlaceholder': 'Apps, Domains oder Stacks suchen...',
   'apps.allCategories': 'Alle',
-  'apps.uncategorizedSection': 'Allgemein',
+  'apps.uncategorizedSection': 'Ohne Kategorie',
   'apps.sort.label': 'Anwendungen sortieren',
   'apps.sort.tooltip': 'Sortierung der Anwendungen in jedem Bereich wählen',
   'apps.sort.default': 'Standardreihenfolge',
@@ -531,7 +533,7 @@ export const de: Record<TranslationKey, string> = {
   'apps.modal.descriptionPlaceholder': 'Kurzer Hinweis unter dem Titel (optional)',
   'apps.modal.categoryLabel': 'Kategorie',
   'apps.modal.categoryPlaceholder': 'z. B. Monitoring, Medien, Tools',
-  'apps.modal.categoryNone': 'Allgemein (ohne Kategorie)',
+  'apps.modal.categoryNone': 'Ohne Kategorie',
   'apps.modal.categoryAddNew': '+ Neue Kategorie...',
   'apps.modal.categoryNewPlaceholder': 'Neuer Kategoriename (z. B. Medien)',
   'apps.modal.categoryNewHelp':

@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AppWindow,
   Archive,
+  Check,
   ChevronDown,
   ChevronUp,
+  Pencil,
   Save,
   Server,
   Globe,
@@ -151,6 +153,11 @@ export default function Settings({
   const [defaultPage, setDefaultPage] = useState<string>('dashboard');
   const [appCategories, setAppCategories] = useState<string[]>([]);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [editingCatIdx, setEditingCatIdx] = useState<number | null>(null);
+  const [editingCatValue, setEditingCatValue] = useState('');
+  const [pendingCategoryRenames, setPendingCategoryRenames] = useState<
+    { from: string; to: string }[]
+  >([]);
   const [baseDomain, setBaseDomain] = useState('');
   const [sslEmail, setSslEmail] = useState('');
   const [retentionHours, setRetentionHours] = useState(168);
@@ -214,6 +221,9 @@ export default function Settings({
       setLoginShowHostname(Boolean(data.login_show_hostname));
       setDefaultPage(data.default_page || 'dashboard');
       setAppCategories(Array.isArray(data.app_categories) ? data.app_categories : []);
+      setEditingCatIdx(null);
+      setEditingCatValue('');
+      setPendingCategoryRenames([]);
       setBaseDomain(data.base_domain);
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
@@ -433,6 +443,9 @@ export default function Settings({
         login_show_hostname: loginShowHostname,
         default_page: defaultPage,
         app_categories: appCategories,
+        ...(pendingCategoryRenames.length > 0
+          ? { app_category_renames: pendingCategoryRenames }
+          : {}),
         base_domain: baseDomain,
         ssl_email: sslEmail,
         metrics_retention_hours: Number(retentionHours),
@@ -471,6 +484,9 @@ export default function Settings({
       setLoginShowHostname(Boolean(updated.login_show_hostname));
       setDefaultPage(updated.default_page || 'dashboard');
       setAppCategories(Array.isArray(updated.app_categories) ? updated.app_categories : []);
+      setEditingCatIdx(null);
+      setEditingCatValue('');
+      setPendingCategoryRenames([]);
       setBaseDomain(updated.base_domain);
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
@@ -596,11 +612,56 @@ export default function Settings({
     setNewCategoryName('');
   };
 
+  const cancelEditCategory = () => {
+    setEditingCatIdx(null);
+    setEditingCatValue('');
+  };
+
+  const startEditCategory = (idx: number) => {
+    setEditingCatIdx(idx);
+    setEditingCatValue(appCategories[idx] ?? '');
+  };
+
+  const commitEditCategory = () => {
+    if (editingCatIdx === null) return;
+    const oldName = appCategories[editingCatIdx];
+    const nextName = editingCatValue.trim();
+    if (!oldName || !nextName) {
+      cancelEditCategory();
+      return;
+    }
+    const isDuplicate = appCategories.some(
+      (c, i) => i !== editingCatIdx && c.toLowerCase() === nextName.toLowerCase()
+    );
+    if (isDuplicate) {
+      return;
+    }
+    if (oldName !== nextName) {
+      setAppCategories((prev) =>
+        prev.map((c, i) => (i === editingCatIdx ? nextName : c))
+      );
+      setPendingCategoryRenames((prev) => {
+        const oldLower = oldName.toLowerCase();
+        const existingIdx = prev.findIndex((r) => r.to.toLowerCase() === oldLower);
+        if (existingIdx >= 0) {
+          const next = prev.map((r, i) =>
+            i === existingIdx ? { ...r, to: nextName } : r
+          );
+          return next.filter((r) => r.from !== r.to);
+        }
+        return [...prev, { from: oldName, to: nextName }];
+      });
+    }
+    cancelEditCategory();
+  };
+
   const handleRemoveCategory = (idx: number) => {
+    cancelEditCategory();
     setAppCategories((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleMoveCategory = (idx: number, dir: -1 | 1) => {
+    cancelEditCategory();
     setAppCategories((prev) => {
       const target = idx + dir;
       if (target < 0 || target >= prev.length) return prev;
@@ -1488,50 +1549,107 @@ export default function Settings({
               </p>
             ) : (
               <ul className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/50">
-                {appCategories.map((cat, idx) => (
-                  <li
-                    key={cat}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[10px] text-slate-400">
-                        {idx + 1}
-                      </span>
-                      <span className="truncate font-medium text-slate-200">{cat}</span>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        title={t('settings.appCategories.tooltip.moveUp')}
-                        aria-label={t('settings.appCategories.tooltip.moveUp')}
-                        onClick={() => handleMoveCategory(idx, -1)}
-                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
-                      >
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === appCategories.length - 1}
-                        title={t('settings.appCategories.tooltip.moveDown')}
-                        aria-label={t('settings.appCategories.tooltip.moveDown')}
-                        onClick={() => handleMoveCategory(idx, 1)}
-                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
-                      >
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={t('settings.appCategories.tooltip.remove')}
-                        aria-label={t('settings.appCategories.tooltip.remove')}
-                        onClick={() => handleRemoveCategory(idx)}
-                        className="rounded-md border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                {appCategories.map((cat, idx) => {
+                  const isEditing = editingCatIdx === idx;
+                  return (
+                    <li
+                      key={`${cat}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[10px] text-slate-400">
+                          {idx + 1}
+                        </span>
+                        {isEditing ? (
+                          <input
+                            autoFocus
+                            maxLength={32}
+                            value={editingCatValue}
+                            onChange={(e) => setEditingCatValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                commitEditCategory();
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault();
+                                cancelEditCategory();
+                              }
+                            }}
+                            className="min-w-0 flex-1 rounded-md border border-sky-500 bg-slate-950 px-2.5 py-1 text-sm text-white focus:border-sky-400 focus:outline-none sm:max-w-xs"
+                          />
+                        ) : (
+                          <span className="truncate font-medium text-slate-200">{cat}</span>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        {isEditing ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={!editingCatValue.trim()}
+                              title={t('settings.appCategories.tooltip.saveEdit')}
+                              aria-label={t('settings.appCategories.tooltip.saveEdit')}
+                              onClick={commitEditCategory}
+                              className="rounded-md border border-emerald-500/40 bg-emerald-500/15 p-1 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-35"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('common.cancel')}
+                              aria-label={t('common.cancel')}
+                              onClick={cancelEditCategory}
+                              className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              title={t('settings.appCategories.tooltip.edit')}
+                              aria-label={t('settings.appCategories.tooltip.edit')}
+                              onClick={() => startEditCategory(idx)}
+                              className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-sky-300 hover:bg-slate-700"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              title={t('settings.appCategories.tooltip.moveUp')}
+                              aria-label={t('settings.appCategories.tooltip.moveUp')}
+                              onClick={() => handleMoveCategory(idx, -1)}
+                              className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
+                            >
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === appCategories.length - 1}
+                              title={t('settings.appCategories.tooltip.moveDown')}
+                              aria-label={t('settings.appCategories.tooltip.moveDown')}
+                              onClick={() => handleMoveCategory(idx, 1)}
+                              className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
+                            >
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title={t('settings.appCategories.tooltip.remove')}
+                              aria-label={t('settings.appCategories.tooltip.remove')}
+                              onClick={() => handleRemoveCategory(idx)}
+                              className="rounded-md border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
             <p className="text-[11px] text-slate-400">{t('settings.appCategories.help')}</p>

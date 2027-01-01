@@ -2952,4 +2952,47 @@ async fn app_categories_settings_and_auto_registration() {
     )
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Renaming a category updates app_categories and assigned tiles atomically
+    let (st, _, renamed) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({
+            "app_categories": ["Médias", "Tools", "Domotique"],
+            "app_category_renames": [{ "from": "Media", "to": "Médias" }]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(renamed["app_categories"], json!(["Médias", "Tools", "Domotique"]));
+
+    let (st, _, cats_renamed) =
+        send_req(&app, Method::GET, "/api/apps/categories", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cats_renamed, json!(["Médias", "Tools", "Domotique"]));
+
+    let (st, _, apps_renamed) = send_req(&app, Method::GET, "/api/apps", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let tile_renamed = apps_renamed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tile_key"] == tile_key)
+        .unwrap();
+    assert_eq!(tile_renamed["category"], "Médias");
+
+    // Empty rename target is rejected with 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({
+            "app_category_renames": [{ "from": "Médias", "to": "   " }]
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
 }
