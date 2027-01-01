@@ -158,6 +158,21 @@ export const de: Record<TranslationKey, string> = {
   'stacks.updateAll': 'Alle aktualisieren',
   'stacks.tooltip.updateAll':
     'Neueste Images herunterladen und alle Stacks neu starten (docker compose pull && up -d)',
+  'stacks.pruneAll': 'Docker Prune',
+  'stacks.tooltip.pruneAll':
+    'Ungenutzte gestoppte Container, Images, Volumes und Netzwerke über alle Stacks bereinigen',
+  'stacks.action.prune': 'Bereinigen (Prune)',
+  'stacks.tooltip.prune': 'Ungenutzte Docker-Ressourcen für Stack „{name}“ bereinigen',
+  'stacks.bulk.tooltip.prune':
+    'Ungenutzte Docker-Ressourcen für ausgewählte Stacks bereinigen',
+  'stacks.pruneModal.singleTitle': 'Docker Prune — {name}',
+  'stacks.pruneModal.singleDesc':
+    'Wähle ungenutzte Docker-Ressourcen des Stacks „{name}“ zum endgültigen Entfernen. Laufende Container und von anderen Stacks genutzte Ressourcen werden niemals entfernt.',
+  'stacks.pruneModal.multiTitle': 'Docker Prune — {count} Stacks',
+  'stacks.pruneModal.multiDesc':
+    'Wähle ungenutzte Docker-Ressourcen der {count} ausgewählten Stacks zum endgültigen Entfernen. Laufende Container und von anderen Stacks genutzte Ressourcen werden niemals entfernt.',
+  'stacks.pruneModal.runningHint':
+    'Ungenutzte Docker-Ressourcen für die ausgewählten Stacks werden bereinigt. Bitte warten…',
   'stacks.yamlTooltip': 'YAML direkt einfügen',
   'stacks.wizardTooltip': 'Geführter Erstellungsassistent',
   'stacks.convertTooltip': 'Einen docker-run-Befehl konvertieren',

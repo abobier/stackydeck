@@ -12,13 +12,18 @@ import {
   X,
   Loader2,
   Download,
-  AlertTriangle,
   ArrowUpCircle,
   CheckCircle2,
 } from 'lucide-react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { apiRequest, formatBytes, wsUrl } from '../api';
+import DockerPruneModal, {
+  DEFAULT_PRUNE_OPTIONS,
+  buildPruneCommandPreview,
+  type PruneOptionsState,
+  type PruneResponse,
+} from '../components/DockerPruneModal';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import {
   BulkActionBar,
@@ -41,14 +46,6 @@ import type {
   ContainerUpdatesResponse,
   ContainerUpdateStatus,
 } from '../types';
-
-interface PruneOptionsState {
-  containers: boolean;
-  images: boolean;
-  all_unused_images: boolean;
-  volumes: boolean;
-  networks: boolean;
-}
 
 interface UpdateAllResponse {
   ok: boolean;
@@ -82,28 +79,6 @@ function buildUpdateOneCommandPreview(c: ContainerInfo): string {
   return `docker pull ${c.image} && docker restart ${c.name}`;
 }
 
-interface PruneResponse {
-  ok: boolean;
-  command: string;
-  containers_deleted: number;
-  images_deleted: number;
-  volumes_deleted: number;
-  networks_deleted: number;
-  space_reclaimed_bytes: number;
-  output: string;
-}
-
-function buildPruneCommandPreview(opts: PruneOptionsState): string {
-  const parts: string[] = [];
-  if (opts.containers) parts.push('docker container prune -f');
-  if (opts.images) {
-    parts.push(opts.all_unused_images ? 'docker image prune -a -f' : 'docker image prune -f');
-  }
-  if (opts.volumes) parts.push('docker volume prune -a -f');
-  if (opts.networks) parts.push('docker network prune -f');
-  return parts.join(' && ');
-}
-
 export default function Containers() {
   const { locale, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
@@ -117,13 +92,7 @@ export default function Containers() {
   const [showUpdateAllModal, setShowUpdateAllModal] = useState(false);
   const [includeStoppedStacks, setIncludeStoppedStacks] = useState(false);
   const [showPruneModal, setShowPruneModal] = useState(false);
-  const [pruneOpts, setPruneOpts] = useState<PruneOptionsState>({
-    containers: true,
-    images: true,
-    all_unused_images: true,
-    volumes: false,
-    networks: false,
-  });
+  const [pruneOpts, setPruneOpts] = useState<PruneOptionsState>(DEFAULT_PRUNE_OPTIONS);
   const [execModal, setExecModal] = useState<ExecutionOutputState | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -1045,7 +1014,7 @@ export default function Containers() {
         />
       )}
       {showPruneModal && (
-        <PruneModal
+        <DockerPruneModal
           options={pruneOpts}
           onChange={setPruneOpts}
           onConfirm={handleRunPrune}
@@ -1270,180 +1239,6 @@ function UpdateAllModal({
           >
             <Download className="h-3.5 w-3.5" />
             {t('containers.updateAllModal.confirm')}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function PruneModal({
-  options,
-  onChange,
-  onConfirm,
-  onClose,
-}: {
-  options: PruneOptionsState;
-  onChange: (next: PruneOptionsState) => void;
-  onConfirm: () => void;
-  onClose: () => void;
-}) {
-  const { t } = useI18n();
-  const preview = buildPruneCommandPreview(options);
-  const canRun = Boolean(preview);
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-      onClick={(ev) => {
-        if (ev.target === ev.currentTarget) onClose();
-      }}
-    >
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-slate-700 bg-slate-900 shadow-2xl">
-        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-800 px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <Trash2 className="h-4 w-4 text-amber-400" />
-            <h3 className="text-sm font-semibold text-white">{t('containers.pruneModal.title')}</h3>
-          </div>
-          <button
-            type="button"
-            title={t('common.close')}
-            aria-label={t('common.close')}
-            onClick={onClose}
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5 text-xs">
-          <p className="text-slate-300">{t('containers.pruneModal.desc')}</p>
-
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 hover:border-slate-700">
-            <input
-              type="checkbox"
-              checked={options.containers}
-              onChange={(e) => onChange({ ...options, containers: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
-            />
-            <div>
-              <div className="font-medium text-white">{t('containers.pruneModal.containers')}</div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                {t('containers.pruneModal.containersDesc')}
-              </div>
-            </div>
-          </label>
-
-          <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                checked={options.images}
-                onChange={(e) => onChange({ ...options, images: e.target.checked })}
-                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
-              />
-              <div>
-                <div className="font-medium text-white">{t('containers.pruneModal.images')}</div>
-                <div className="mt-0.5 text-[11px] text-slate-400">
-                  {t('containers.pruneModal.imagesDesc')}
-                </div>
-              </div>
-            </label>
-            {options.images && (
-              <label className="ml-6 flex cursor-pointer items-start gap-2.5 rounded-md border border-slate-800/80 bg-slate-900/70 p-2.5">
-                <input
-                  type="checkbox"
-                  checked={options.all_unused_images}
-                  onChange={(e) => onChange({ ...options, all_unused_images: e.target.checked })}
-                  className="mt-0.5 h-3.5 w-3.5 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
-                />
-                <div>
-                  <div className="text-[11px] font-medium text-slate-200">
-                    {t('containers.pruneModal.allUnusedImages')}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-slate-400">
-                    {t('containers.pruneModal.allUnusedImagesDesc')}
-                  </div>
-                </div>
-              </label>
-            )}
-          </div>
-
-          <label
-            className={`flex cursor-pointer items-start gap-2.5 rounded-lg border p-3 ${
-              options.volumes
-                ? 'border-rose-500/50 bg-rose-500/10'
-                : 'border-slate-800 bg-slate-950/60 hover:border-rose-500/30'
-            }`}
-          >
-            <input
-              type="checkbox"
-              checked={options.volumes}
-              onChange={(e) => onChange({ ...options, volumes: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-rose-500 focus:ring-rose-500"
-            />
-            <div>
-              <div className="inline-flex items-center gap-1.5 font-medium text-rose-300">
-                <AlertTriangle className="h-3.5 w-3.5" />
-                {t('containers.pruneModal.volumes')}
-              </div>
-              <div className="mt-0.5 text-[11px] text-rose-200/80">
-                {t('containers.pruneModal.volumesDesc')}
-              </div>
-            </div>
-          </label>
-
-          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 hover:border-slate-700">
-            <input
-              type="checkbox"
-              checked={options.networks}
-              onChange={(e) => onChange({ ...options, networks: e.target.checked })}
-              className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
-            />
-            <div>
-              <div className="font-medium text-white">{t('containers.pruneModal.networks')}</div>
-              <div className="mt-0.5 text-[11px] text-slate-400">
-                {t('containers.pruneModal.networksDesc')}
-              </div>
-            </div>
-          </label>
-
-          {canRun ? (
-            <div className="space-y-1">
-              <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-                {t('containers.pruneModal.commandPreview')}
-              </div>
-              <div className="overflow-x-auto rounded-lg border border-slate-800 bg-black px-3 py-2 font-mono text-[11px] text-amber-300">
-                $ {preview}
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-300">
-              {t('containers.pruneModal.selectOneHint')}
-            </div>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center justify-end gap-2 border-t border-slate-800 px-5 py-3">
-          <button
-            type="button"
-            title={t('containers.pruneModal.tooltip.cancel')}
-            onClick={onClose}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="button"
-            disabled={!canRun}
-            title={t('containers.pruneModal.tooltip.confirm')}
-            onClick={onConfirm}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white disabled:opacity-50 ${
-              options.volumes ? 'bg-rose-600 hover:bg-rose-500' : 'bg-amber-600 hover:bg-amber-500'
-            }`}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            {t('containers.pruneModal.confirm')}
           </button>
         </div>
       </div>

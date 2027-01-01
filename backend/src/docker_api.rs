@@ -13,7 +13,9 @@ use bollard::container::{
     RemoveContainerOptions, RestartContainerOptions, StatsOptions, StopContainerOptions,
 };
 use bollard::exec::{CreateExecOptions, ResizeExecOptions, StartExecOptions, StartExecResults};
-use bollard::image::{CreateImageOptions, ListImagesOptions, PruneImagesOptions};
+use bollard::image::{
+    CreateImageOptions, ListImagesOptions, PruneImagesOptions, RemoveImageOptions,
+};
 use bollard::network::PruneNetworksOptions;
 use bollard::volume::PruneVolumesOptions;
 use futures_util::future::join_all;
@@ -120,6 +122,92 @@ fn format_prune_command(opts: &NormalizedPruneOptions) -> String {
     }
     if opts.networks {
         parts.push("docker network prune -f");
+    }
+    parts.join(" && ")
+}
+
+fn normalize_image_repo(repo: &str) -> String {
+    let mut s = repo.trim().to_ascii_lowercase();
+    for prefix in ["index.docker.io/", "docker.io/"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.to_string();
+            break;
+        }
+    }
+    if let Some(rest) = s.strip_prefix("library/") {
+        s = rest.to_string();
+    }
+    s
+}
+
+fn extract_image_repo(spec: &str) -> Option<String> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+        || trimmed.starts_with("sha256:")
+        || trimmed == "<none>:<none>"
+        || trimmed == "<none>"
+        || trimmed.contains("${")
+    {
+        return None;
+    }
+    let without_digest = trimmed.split('@').next().unwrap_or(trimmed);
+    let last_slash = without_digest.rfind('/');
+    let last_colon = without_digest.rfind(':');
+    let without_tag = match (last_slash, last_colon) {
+        (Some(slash), Some(colon)) if colon > slash => &without_digest[..colon],
+        (None, Some(colon)) => &without_digest[..colon],
+        _ => without_digest,
+    };
+    let normalized = normalize_image_repo(without_tag);
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+fn extract_compose_image_repos(compose_yaml: &str) -> HashSet<String> {
+    let mut repos = HashSet::new();
+    let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(compose_yaml) else {
+        return repos;
+    };
+    let Some(services) = doc.get("services").and_then(|s| s.as_mapping()) else {
+        return repos;
+    };
+    for svc in services.values() {
+        if let Some(img) = svc.get("image").and_then(|v| v.as_str()) {
+            if let Some(repo) = extract_image_repo(img) {
+                repos.insert(repo);
+            }
+        }
+    }
+    repos
+}
+
+fn format_stack_prune_command(stack: &str, opts: &NormalizedPruneOptions) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if opts.containers {
+        parts.push(format!(
+            "docker container prune -f --filter label=com.docker.compose.project={stack}"
+        ));
+    }
+    if opts.images {
+        if opts.all_unused_images {
+            parts.push(format!("docker image prune -a -f # stack:{stack}"));
+        } else {
+            parts.push(format!("docker image prune -f # stack:{stack}"));
+        }
+    }
+    if opts.volumes {
+        parts.push(format!(
+            "docker volume prune -a -f --filter label=com.docker.compose.project={stack}"
+        ));
+    }
+    if opts.networks {
+        parts.push(format!(
+            "docker network prune -f --filter label=com.docker.compose.project={stack}"
+        ));
     }
     parts.join(" && ")
 }
@@ -1843,6 +1931,392 @@ pub async fn prune_docker(
     .into_response()
 }
 
+pub async fn prune_stack_docker(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    payload: Option<Json<PrunePayload>>,
+) -> Response {
+    if !crate::stacks::stack_name_regex().is_match(&name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "Invalid stack name (letters, digits, '-' and '_', 1 to 64 characters)."
+            })),
+        )
+            .into_response();
+    }
+    if crate::stacks::is_system_stack(&name) {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "Stack 'stackydeck' is a protected system stack and cannot be pruned."
+            })),
+        )
+            .into_response();
+    }
+
+    let raw_opts = payload.map(|Json(p)| p).unwrap_or_default();
+    let opts = match normalize_prune_options(&raw_opts) {
+        Ok(o) => o,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    let dir = crate::settings::effective_stacks_dir(&state).join(&name);
+    if !dir.is_dir() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("Stack '{name}' not found.") })),
+        )
+            .into_response();
+    }
+
+    if PRUNE_IN_PROGRESS
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "A Docker prune operation is already in progress."
+            })),
+        )
+            .into_response();
+    }
+    let _guard = FlagGuard(&PRUNE_IN_PROGRESS);
+
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    // Collect stack image repositories and project labels before pruning containers
+    let mut stack_repos: HashSet<String> = HashSet::new();
+    if let Some(compose_path) = crate::stacks::find_compose_file(&dir) {
+        if let Ok(yaml) = std::fs::read_to_string(&compose_path) {
+            stack_repos.extend(extract_compose_image_repos(&yaml));
+        }
+    }
+
+    let mut stack_container_image_ids: HashSet<String> = HashSet::new();
+    let mut project_labels: Vec<String> = vec![name.clone()];
+    let lower_name = name.to_ascii_lowercase();
+    if lower_name != name {
+        project_labels.push(lower_name);
+    }
+
+    if let Ok(all_containers) = docker
+        .list_containers(Some(ListContainersOptions::<String> {
+            all: true,
+            ..Default::default()
+        }))
+        .await
+    {
+        for c in all_containers {
+            if let Some(project) = c
+                .labels
+                .as_ref()
+                .and_then(|l| l.get("com.docker.compose.project"))
+            {
+                if project.eq_ignore_ascii_case(&name) {
+                    if !project_labels.contains(project) {
+                        project_labels.push(project.clone());
+                    }
+                    if let Some(img_id) = c.image_id.as_deref() {
+                        if !img_id.is_empty() {
+                            stack_container_image_ids.insert(img_id.to_string());
+                        }
+                    }
+                    if let Some(img) = c.image.as_deref() {
+                        if let Some(repo) = extract_image_repo(img) {
+                            stack_repos.insert(repo);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let command = format_stack_prune_command(&name, &opts);
+    let mut lines: Vec<String> = Vec::new();
+    let mut total_reclaimed: u64 = 0;
+    let mut containers_deleted: usize = 0;
+    let mut images_deleted: usize = 0;
+    let mut volumes_deleted: usize = 0;
+    let mut networks_deleted: usize = 0;
+
+    if opts.containers {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut deleted_all: Vec<String> = Vec::new();
+        let mut reclaimed_all: u64 = 0;
+        for lbl in &project_labels {
+            let mut filters: HashMap<String, Vec<String>> = HashMap::new();
+            filters.insert(
+                "label".to_string(),
+                vec![format!("com.docker.compose.project={lbl}")],
+            );
+            match docker
+                .prune_containers(Some(PruneContainersOptions { filters }))
+                .await
+            {
+                Ok(res) => {
+                    for id in res.containers_deleted.unwrap_or_default() {
+                        if seen.insert(id.clone()) {
+                            deleted_all.push(id);
+                        }
+                    }
+                    reclaimed_all =
+                        reclaimed_all.saturating_add(res.space_reclaimed.unwrap_or(0).max(0) as u64);
+                }
+                Err(e) => {
+                    return docker_error(format!(
+                        "Failed to prune containers for stack '{name}': {e}"
+                    ));
+                }
+            }
+        }
+        containers_deleted = deleted_all.len();
+        total_reclaimed = total_reclaimed.saturating_add(reclaimed_all);
+        lines.push(format!(
+            "Containers pruned ({name}): {} (reclaimed {})",
+            containers_deleted,
+            format_bytes_human(reclaimed_all)
+        ));
+        push_capped_lines(&mut lines, &deleted_all, 50);
+    }
+
+    if opts.images {
+        let mut in_use_image_ids: HashSet<String> = HashSet::new();
+        match docker
+            .list_containers(Some(ListContainersOptions::<String> {
+                all: true,
+                ..Default::default()
+            }))
+            .await
+        {
+            Ok(remaining) => {
+                for c in remaining {
+                    if let Some(img_id) = c.image_id {
+                        if !img_id.is_empty() {
+                            in_use_image_ids.insert(img_id);
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                return docker_error(format!(
+                    "Failed to inspect remaining containers for stack '{name}': {e}"
+                ));
+            }
+        }
+
+        match docker
+            .list_images(Some(ListImagesOptions::<String> {
+                all: false,
+                ..Default::default()
+            }))
+            .await
+        {
+            Ok(images) => {
+                let mut labels: Vec<String> = Vec::new();
+                let mut img_reclaimed: u64 = 0;
+                for img in images {
+                    let Ok(val) = serde_json::to_value(&img) else {
+                        continue;
+                    };
+                    let img_id = val
+                        .get("Id")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if img_id.is_empty() || in_use_image_ids.contains(&img_id) {
+                        continue;
+                    }
+                    let img_size = val.get("Size").and_then(|v| v.as_i64()).unwrap_or(0);
+                    let valid_tags: Vec<&str> = val
+                        .get("RepoTags")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|t| t.as_str())
+                                .filter(|t| !t.is_empty() && *t != "<none>:<none>")
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let is_dangling = valid_tags.is_empty();
+                    if !opts.all_unused_images && !is_dangling {
+                        continue;
+                    }
+
+                    let repo_digests: Vec<&str> = val
+                        .get("RepoDigests")
+                        .and_then(|v| v.as_array())
+                        .map(|arr| arr.iter().filter_map(|d| d.as_str()).collect())
+                        .unwrap_or_default();
+
+                    let matches_stack = stack_container_image_ids.contains(&img_id)
+                        || valid_tags
+                            .iter()
+                            .filter_map(|tag| extract_image_repo(tag))
+                            .any(|repo| stack_repos.contains(&repo))
+                        || repo_digests
+                            .iter()
+                            .filter_map(|d| extract_image_repo(d))
+                            .any(|repo| stack_repos.contains(&repo));
+
+                    if !matches_stack {
+                        continue;
+                    }
+
+                    if let Ok(items) = docker
+                        .remove_image(&img_id, Some(RemoveImageOptions::default()), None)
+                        .await
+                    {
+                        let mut deleted_any = false;
+                        for item in items {
+                            if let Some(untagged) = item.untagged {
+                                labels.push(format!("untagged: {untagged}"));
+                            } else if let Some(deleted) = item.deleted {
+                                deleted_any = true;
+                                labels.push(format!("deleted: {deleted}"));
+                            }
+                        }
+                        if deleted_any {
+                            img_reclaimed =
+                                img_reclaimed.saturating_add(img_size.max(0) as u64);
+                        }
+                    }
+                }
+                images_deleted = labels.len();
+                total_reclaimed = total_reclaimed.saturating_add(img_reclaimed);
+                lines.push(format!(
+                    "Images pruned ({name}): {} (reclaimed {})",
+                    images_deleted,
+                    format_bytes_human(img_reclaimed)
+                ));
+                push_capped_lines(&mut lines, &labels, 50);
+            }
+            Err(e) => {
+                return docker_error(format!(
+                    "Failed to list images for stack '{name}': {e}"
+                ));
+            }
+        }
+    }
+
+    if opts.volumes {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut deleted_all: Vec<String> = Vec::new();
+        let mut reclaimed_all: u64 = 0;
+        for lbl in &project_labels {
+            let label_filter = format!("com.docker.compose.project={lbl}");
+            let mut vol_filters_all: HashMap<String, Vec<String>> = HashMap::new();
+            vol_filters_all.insert("label".to_string(), vec![label_filter.clone()]);
+            vol_filters_all.insert("all".to_string(), vec!["true".to_string()]);
+            let vol_res = match docker
+                .prune_volumes(Some(PruneVolumesOptions {
+                    filters: vol_filters_all,
+                }))
+                .await
+            {
+                Ok(r) => Ok(r),
+                Err(_) => {
+                    let mut vol_filters_fallback: HashMap<String, Vec<String>> = HashMap::new();
+                    vol_filters_fallback.insert("label".to_string(), vec![label_filter]);
+                    docker
+                        .prune_volumes(Some(PruneVolumesOptions {
+                            filters: vol_filters_fallback,
+                        }))
+                        .await
+                }
+            };
+            match vol_res {
+                Ok(res) => {
+                    for vol in res.volumes_deleted.unwrap_or_default() {
+                        if seen.insert(vol.clone()) {
+                            deleted_all.push(vol);
+                        }
+                    }
+                    reclaimed_all =
+                        reclaimed_all.saturating_add(res.space_reclaimed.unwrap_or(0).max(0) as u64);
+                }
+                Err(e) => {
+                    return docker_error(format!(
+                        "Failed to prune volumes for stack '{name}': {e}"
+                    ));
+                }
+            }
+        }
+        volumes_deleted = deleted_all.len();
+        total_reclaimed = total_reclaimed.saturating_add(reclaimed_all);
+        lines.push(format!(
+            "Volumes pruned ({name}): {} (reclaimed {})",
+            volumes_deleted,
+            format_bytes_human(reclaimed_all)
+        ));
+        push_capped_lines(&mut lines, &deleted_all, 50);
+    }
+
+    if opts.networks {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut deleted_all: Vec<String> = Vec::new();
+        for lbl in &project_labels {
+            let mut filters: HashMap<String, Vec<String>> = HashMap::new();
+            filters.insert(
+                "label".to_string(),
+                vec![format!("com.docker.compose.project={lbl}")],
+            );
+            match docker
+                .prune_networks(Some(PruneNetworksOptions { filters }))
+                .await
+            {
+                Ok(res) => {
+                    for net in res.networks_deleted.unwrap_or_default() {
+                        if seen.insert(net.clone()) {
+                            deleted_all.push(net);
+                        }
+                    }
+                }
+                Err(e) => {
+                    return docker_error(format!(
+                        "Failed to prune networks for stack '{name}': {e}"
+                    ));
+                }
+            }
+        }
+        networks_deleted = deleted_all.len();
+        lines.push(format!("Networks pruned ({name}): {}", networks_deleted));
+        push_capped_lines(&mut lines, &deleted_all, 50);
+    }
+
+    if containers_deleted > 0 || images_deleted > 0 {
+        invalidate_container_updates_cache();
+    }
+
+    lines.push(String::new());
+    lines.push(format!(
+        "Total space reclaimed ({name}): {}",
+        format_bytes_human(total_reclaimed)
+    ));
+
+    Json(serde_json::json!({
+        "ok": true,
+        "stack": name,
+        "command": command,
+        "containers_deleted": containers_deleted,
+        "images_deleted": images_deleted,
+        "volumes_deleted": volumes_deleted,
+        "networks_deleted": networks_deleted,
+        "space_reclaimed_bytes": total_reclaimed,
+        "output": lines.join("\n"),
+    }))
+    .into_response()
+}
+
 pub async fn get_container_logs(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -2383,5 +2857,85 @@ mod tests {
 
         let too_many: Vec<String> = (0..201).map(|i| format!("c{i}")).collect();
         assert!(normalize_bulk_container_ids(&too_many).is_err());
+    }
+
+    #[test]
+    fn extracts_and_normalizes_image_repos_for_stack_prune() {
+        assert_eq!(extract_image_repo("nginx:alpine").as_deref(), Some("nginx"));
+        assert_eq!(
+            extract_image_repo("docker.io/library/nginx:1.27").as_deref(),
+            Some("nginx")
+        );
+        assert_eq!(
+            extract_image_repo("index.docker.io/library/postgres:16-alpine").as_deref(),
+            Some("postgres")
+        );
+        assert_eq!(
+            extract_image_repo("ghcr.io/abobier/stackydeck:latest").as_deref(),
+            Some("ghcr.io/abobier/stackydeck")
+        );
+        assert_eq!(
+            extract_image_repo("registry:5000/org/app:v1").as_deref(),
+            Some("registry:5000/org/app")
+        );
+        assert_eq!(
+            extract_image_repo("registry:5000/org/app").as_deref(),
+            Some("registry:5000/org/app")
+        );
+        assert_eq!(
+            extract_image_repo("ghcr.io/org/app@sha256:abcdef").as_deref(),
+            Some("ghcr.io/org/app")
+        );
+        assert!(extract_image_repo("").is_none());
+        assert!(extract_image_repo("<none>:<none>").is_none());
+        assert!(extract_image_repo("sha256:deadbeef").is_none());
+        assert!(extract_image_repo("ghcr.io/org/${APP_IMG}:latest").is_none());
+        assert!(extract_image_repo("bad image:tag").is_none());
+    }
+
+    #[test]
+    fn extracts_compose_image_repos_from_yaml() {
+        let yaml = r#"
+services:
+  web:
+    image: docker.io/library/nginx:1.27-alpine
+  api:
+    image: ghcr.io/abobier/my-api:v2
+  local:
+    build: .
+  dynamic:
+    image: ${CUSTOM_IMAGE}
+"#;
+        let repos = extract_compose_image_repos(yaml);
+        assert!(repos.contains("nginx"));
+        assert!(repos.contains("ghcr.io/abobier/my-api"));
+        assert_eq!(repos.len(), 2);
+    }
+
+    #[test]
+    fn formats_stack_prune_command_variants() {
+        let all_opts = NormalizedPruneOptions {
+            containers: true,
+            images: true,
+            all_unused_images: true,
+            volumes: true,
+            networks: true,
+        };
+        assert_eq!(
+            format_stack_prune_command("demo", &all_opts),
+            "docker container prune -f --filter label=com.docker.compose.project=demo && docker image prune -a -f # stack:demo && docker volume prune -a -f --filter label=com.docker.compose.project=demo && docker network prune -f --filter label=com.docker.compose.project=demo"
+        );
+
+        let dangling_only = NormalizedPruneOptions {
+            containers: false,
+            images: true,
+            all_unused_images: false,
+            volumes: false,
+            networks: false,
+        };
+        assert_eq!(
+            format_stack_prune_command("demo", &dangling_only),
+            "docker image prune -f # stack:demo"
+        );
     }
 }

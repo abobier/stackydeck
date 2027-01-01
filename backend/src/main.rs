@@ -155,6 +155,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
             "/api/stacks/:name/action/stream",
             post(stacks::stack_action_stream),
         )
+        .route("/api/stacks/:name/prune", post(docker_api::prune_stack_docker))
         .route("/api/stacks/:name/logs", get(stacks::get_stack_logs))
         .route("/api/ws/stacks/:name/logs", get(stacks::ws_stack_logs))
         // Stack Backups, Export & Import

@@ -158,6 +158,21 @@ export const it: Record<TranslationKey, string> = {
   'stacks.updateAll': 'Aggiorna tutto',
   'stacks.tooltip.updateAll':
     'Scarica le ultime immagini e ridistribuisci tutti gli stack (docker compose pull && up -d)',
+  'stacks.pruneAll': 'Docker Prune',
+  'stacks.tooltip.pruneAll':
+    'Pulisci container fermati, immagini, volumi e reti inutilizzati di tutti gli stack',
+  'stacks.action.prune': 'Pulisci (Prune)',
+  'stacks.tooltip.prune': 'Pulisci le risorse Docker inutilizzate dello stack "{name}"',
+  'stacks.bulk.tooltip.prune':
+    'Pulisci le risorse Docker inutilizzate degli stack selezionati',
+  'stacks.pruneModal.singleTitle': 'Docker Prune — {name}',
+  'stacks.pruneModal.singleDesc':
+    'Seleziona le risorse Docker inutilizzate appartenenti allo stack "{name}" da rimuovere definitivamente. I container attivi e le risorse ancora usate da altri stack non vengono mai rimossi.',
+  'stacks.pruneModal.multiTitle': 'Docker Prune — {count} stack',
+  'stacks.pruneModal.multiDesc':
+    'Seleziona le risorse Docker inutilizzate appartenenti ai {count} stack selezionati da rimuovere definitivamente. I container attivi e le risorse ancora usate da altri stack non vengono mai rimossi.',
+  'stacks.pruneModal.runningHint':
+    'Pulizia delle risorse Docker inutilizzate per gli stack selezionati. Attendere…',
   'stacks.yamlTooltip': 'Incolla YAML direttamente',
   'stacks.wizardTooltip': 'Procedura guidata di creazione',
   'stacks.convertTooltip': 'Converti un comando docker run',

@@ -19,8 +19,15 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   Archive,
+  Eraser,
 } from 'lucide-react';
 import { apiRequest, streamNdjsonRequest } from '../api';
+import DockerPruneModal, {
+  DEFAULT_PRUNE_OPTIONS,
+  buildPruneCommandPreview,
+  type PruneOptionsState,
+  type PruneResponse,
+} from '../components/DockerPruneModal';
 import StackTransferPanel from '../components/StackTransferPanel';
 import ExecutionOutputModal, {
   type ExecutionOutputState,
@@ -117,6 +124,10 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     action: 'update' | 'delete';
     names: string[];
   } | null>(null);
+  const [pruneTarget, setPruneTarget] = useState<
+    { mode: 'all' } | { mode: 'stacks'; names: string[] } | null
+  >(null);
+  const [pruneOpts, setPruneOpts] = useState<PruneOptionsState>(DEFAULT_PRUNE_OPTIONS);
 
   useEffect(() => {
     setSelectedStackNames((prev) => {
@@ -603,6 +614,114 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     }
   };
 
+  const handleRunPrune = async () => {
+    if (!pruneTarget) return;
+    const targetNames = pruneTarget.mode === 'stacks' ? pruneTarget.names : undefined;
+    const commandPreview = buildPruneCommandPreview(pruneOpts, targetNames);
+    if (!commandPreview) return;
+
+    const target = pruneTarget;
+    setPruneTarget(null);
+    setBusy(true);
+
+    const modalTitle =
+      target.mode === 'all'
+        ? t('containers.pruneModal.title')
+        : target.names.length === 1
+          ? t('stacks.pruneModal.singleTitle', { name: target.names[0] })
+          : t('stacks.pruneModal.multiTitle', { count: target.names.length });
+
+    setBulkExecModal({
+      title: modalTitle,
+      command: commandPreview,
+      status: 'running',
+      output: '',
+      runningHint:
+        target.mode === 'all'
+          ? t('containers.pruneModal.runningHint')
+          : t('stacks.pruneModal.runningHint'),
+    });
+
+    try {
+      if (target.mode === 'all') {
+        const res = await apiRequest<PruneResponse>('/api/containers/prune', {
+          method: 'POST',
+          body: JSON.stringify(pruneOpts),
+        });
+        setBulkExecModal({
+          title: modalTitle,
+          command: res.command || commandPreview,
+          status: res.ok ? 'ok' : 'err',
+          output: res.output || '',
+        });
+      } else if (target.names.length === 1) {
+        const name = target.names[0];
+        const res = await apiRequest<PruneResponse>(
+          `/api/stacks/${encodeURIComponent(name)}/prune`,
+          {
+            method: 'POST',
+            body: JSON.stringify(pruneOpts),
+          }
+        );
+        setBulkExecModal({
+          title: modalTitle,
+          command: res.command || commandPreview,
+          status: res.ok ? 'ok' : 'err',
+          output: res.output || '',
+        });
+      } else {
+        let allOk = true;
+        let combinedOutput = '';
+        for (const name of target.names) {
+          combinedOutput = combinedOutput
+            ? `${combinedOutput}\n\n=== ${name} ===`
+            : `=== ${name} ===`;
+          setBulkExecModal((prev) =>
+            prev ? { ...prev, output: combinedOutput } : prev
+          );
+          try {
+            const res = await apiRequest<PruneResponse>(
+              `/api/stacks/${encodeURIComponent(name)}/prune`,
+              {
+                method: 'POST',
+                body: JSON.stringify(pruneOpts),
+              }
+            );
+            if (!res.ok) allOk = false;
+            if (res.output) {
+              combinedOutput = `${combinedOutput}\n${res.output}`;
+            }
+          } catch (err: any) {
+            allOk = false;
+            combinedOutput = `${combinedOutput}\nERROR: ${err?.message || String(err)}`;
+          }
+          setBulkExecModal((prev) =>
+            prev ? { ...prev, output: combinedOutput } : prev
+          );
+        }
+        setBulkExecModal({
+          title: modalTitle,
+          command: commandPreview,
+          status: allOk ? 'ok' : 'err',
+          output: combinedOutput,
+        });
+      }
+    } catch (e: any) {
+      setBulkExecModal({
+        title: modalTitle,
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
+    } finally {
+      setBusy(false);
+      await loadStacks();
+      if (selectedName) {
+        await loadDetail(selectedName);
+      }
+    }
+  };
+
   return (
     <div className="space-y-4">
       <StickyPageHeader className="space-y-3">
@@ -641,6 +760,16 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           >
             <Download className="h-3.5 w-3.5" />
             {t('stacks.updateAll')}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            title={t('stacks.tooltip.pruneAll')}
+            onClick={() => setPruneTarget({ mode: 'all' })}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+          >
+            <Eraser className="h-3.5 w-3.5" />
+            {t('stacks.pruneAll')}
           </button>
           <button
             type="button"
@@ -747,6 +876,16 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
               >
                 <Archive className="h-3 w-3" />
                 {t('stacks.action.export')}
+              </button>
+              <button
+                type="button"
+                disabled={busy || selectedNamesList.length === 0}
+                title={t('stacks.bulk.tooltip.prune')}
+                onClick={() => setPruneTarget({ mode: 'stacks', names: selectedNamesList })}
+                className={bulkBtnClass(selectedNamesList.length > 0, 'amber')}
+              >
+                <Eraser className="h-3 w-3" />
+                {t('stacks.action.prune')}
               </button>
               <button
                 type="button"
@@ -984,6 +1123,16 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 >
                   <Archive className="h-3.5 w-3.5" />
                   {t('stacks.action.export')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('stacks.tooltip.prune', { name: detail.name })}
+                  onClick={() => setPruneTarget({ mode: 'stacks', names: [detail.name] })}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+                >
+                  <Eraser className="h-3.5 w-3.5" />
+                  {t('stacks.action.prune')}
                 </button>
                 <button
                   type="button"
@@ -1317,6 +1466,16 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           busy={busy}
           onConfirm={() => handleBulkStackAction(bulkConfirm.action, bulkConfirm.names)}
           onClose={() => setBulkConfirm(null)}
+        />
+      )}
+
+      {pruneTarget && (
+        <DockerPruneModal
+          options={pruneOpts}
+          stackNames={pruneTarget.mode === 'stacks' ? pruneTarget.names : undefined}
+          onChange={setPruneOpts}
+          onConfirm={handleRunPrune}
+          onClose={() => setPruneTarget(null)}
         />
       )}
 

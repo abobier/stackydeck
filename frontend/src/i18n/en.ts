@@ -156,6 +156,20 @@ export const en = {
   'stacks.updateAll': 'Update all',
   'stacks.tooltip.updateAll':
     'Pull latest images and redeploy all stacks (docker compose pull && up -d)',
+  'stacks.pruneAll': 'Docker Prune',
+  'stacks.tooltip.pruneAll':
+    'Clean up unused stopped containers, images, volumes, and networks across all stacks',
+  'stacks.action.prune': 'Prune',
+  'stacks.tooltip.prune': 'Prune unused Docker resources for stack "{name}"',
+  'stacks.bulk.tooltip.prune': 'Prune unused Docker resources for selected stacks',
+  'stacks.pruneModal.singleTitle': 'Docker Prune — {name}',
+  'stacks.pruneModal.singleDesc':
+    'Select unused Docker resources belonging to stack "{name}" to permanently remove. Running containers and resources still used by other stacks are never removed.',
+  'stacks.pruneModal.multiTitle': 'Docker Prune — {count} stacks',
+  'stacks.pruneModal.multiDesc':
+    'Select unused Docker resources belonging to the {count} selected stacks to permanently remove. Running containers and resources still used by other stacks are never removed.',
+  'stacks.pruneModal.runningHint':
+    'Pruning unused Docker resources for the selected stack(s). Please wait…',
   'stacks.yamlTooltip': 'Paste YAML directly',
   'stacks.wizardTooltip': 'Guided creation wizard',
   'stacks.convertTooltip': 'Convert a docker run command',

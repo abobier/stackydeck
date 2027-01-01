@@ -2,6 +2,13 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.1]
+- **Global & per-stack Docker Prune in Stacks Compose**:
+  - Adds a **Docker Prune** button in the **Stacks Compose** header to clean up unused stopped containers, images, volumes, and networks across all stacks (`POST /api/containers/prune`).
+  - Adds a new **`POST /api/stacks/:name/prune`** endpoint and **Prune** buttons on both the selected stack toolbar and multi-select bulk bar to safely prune unused resources scoped to specific Compose stack(s) (`com.docker.compose.project` label filter on containers/volumes/networks, non-forced removal of unused images associated with the stack, `stackydeck` protected with `403`).
+  - Extracts a shared `DockerPruneModal` component reused by both **Containers** and **Stacks Compose** with live command previews, stack badges for multi-stack pruning, and execution output in `ExecutionOutputModal`.
+  - Updates translations across all 5 locales (`en`, `fr`, `es`, `it`, `de`).
+
 ## [v0.10.0]
 Summary of all features, improvements, and fixes introduced across pre-releases `v0.9.1` – `v0.9.15`:
 

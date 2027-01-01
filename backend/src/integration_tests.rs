@@ -937,7 +937,7 @@ async fn apps_launcher_crud_and_xss_validation() {
 
 #[tokio::test]
 async fn bulk_container_update_and_prune_enforce_admin_rbac_and_validation() {
-    let (app, _state, _dirs) = test_app("bulk_ops");
+    let (app, _state, dirs) = test_app("bulk_ops");
     let sa_cookie = setup_superadmin(&app).await;
 
     let (st, _, _) = send_req(
@@ -1050,6 +1050,70 @@ async fn bulk_container_update_and_prune_enforce_admin_rbac_and_validation() {
         "/api/containers/test-id/update",
         Some(&sa_cookie),
         Some(json!({})),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_GATEWAY);
+
+    // Per-stack Docker prune RBAC & validation
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/demo/prune",
+        Some(&user_cookie),
+        Some(json!({ "containers": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/stackydeck/prune",
+        Some(&sa_cookie),
+        Some(json!({ "containers": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/demo/prune",
+        Some(&sa_cookie),
+        Some(json!({
+            "containers": false,
+            "images": false,
+            "all_unused_images": false,
+            "volumes": false,
+            "networks": false
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/does-not-exist/prune",
+        Some(&sa_cookie),
+        Some(json!({ "containers": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+
+    let demo_stack_dir = dirs.stacks_dir.join("prune-demo");
+    fs::create_dir_all(&demo_stack_dir).unwrap();
+    fs::write(
+        demo_stack_dir.join("compose.yaml"),
+        "services:\n  web:\n    image: nginx:alpine\n",
+    )
+    .unwrap();
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/prune-demo/prune",
+        Some(&sa_cookie),
+        Some(json!({ "containers": true, "images": true })),
     )
     .await;
     assert_eq!(st, StatusCode::BAD_GATEWAY);

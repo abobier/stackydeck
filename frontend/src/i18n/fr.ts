@@ -159,6 +159,21 @@ export const fr: Record<TranslationKey, string> = {
   'stacks.updateAll': 'Tout mettre à jour',
   'stacks.tooltip.updateAll':
     'Télécharger les dernières images et redéployer toutes les stacks (docker compose pull && up -d)',
+  'stacks.pruneAll': 'Docker Prune',
+  'stacks.tooltip.pruneAll':
+    'Nettoyer les conteneurs arrêtés, images, volumes et réseaux inutilisés de toutes les stacks',
+  'stacks.action.prune': 'Nettoyer (Prune)',
+  'stacks.tooltip.prune': 'Nettoyer les ressources Docker inutilisées de la stack « {name} »',
+  'stacks.bulk.tooltip.prune':
+    'Nettoyer les ressources Docker inutilisées des stacks sélectionnées',
+  'stacks.pruneModal.singleTitle': 'Docker Prune — {name}',
+  'stacks.pruneModal.singleDesc':
+    'Sélectionnez les ressources Docker inutilisées appartenant à la stack « {name} » à supprimer définitivement. Les conteneurs actifs et les ressources encore utilisées par d’autres stacks ne sont jamais supprimés.',
+  'stacks.pruneModal.multiTitle': 'Docker Prune — {count} stacks',
+  'stacks.pruneModal.multiDesc':
+    'Sélectionnez les ressources Docker inutilisées appartenant aux {count} stacks sélectionnées à supprimer définitivement. Les conteneurs actifs et les ressources encore utilisées par d’autres stacks ne sont jamais supprimés.',
+  'stacks.pruneModal.runningHint':
+    'Nettoyage des ressources Docker inutilisées pour la ou les stacks sélectionnées. Veuillez patienter…',
   'stacks.yamlTooltip': 'Coller un YAML directement',
   'stacks.wizardTooltip': 'Assistant de création guidé',
   'stacks.convertTooltip': 'Convertir une commande docker run',
