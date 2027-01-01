@@ -2,6 +2,9 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.5]
+- Makes `no_store_json` generic over `Serialize` in `update.rs` — supersedes failed build `v0.10.4`.
+
 ## [v0.10.4]
 - Fixes `onClick` handler typing for `handleApplyUpdate` in the update banner (`App.tsx`) — supersedes failed build `v0.10.3`.
 

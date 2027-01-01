@@ -47,7 +47,7 @@ fn shared_http_client() -> Result<&'static reqwest::Client, String> {
     }
 }
 
-fn no_store_json(info: UpdateInfo) -> Response {
+fn no_store_json<T: Serialize>(info: T) -> Response {
     (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
         Json(info),
