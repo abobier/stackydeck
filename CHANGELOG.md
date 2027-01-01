@@ -2,6 +2,14 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.10.2]
+- **Exclude internal services from Nginx Proxy & SSL assistant**:
+  - Adds persisted backend endpoints `GET /api/proxy/ignored-containers`, `POST /api/proxy/ignored-containers`, and `DELETE /api/proxy/ignored-containers/:name` (admin-only, stored in SQLite `settings` under `proxy_ignored_containers`, normalized & deduplicated).
+  - Automatically removes a container from the ignored list when a proxy host is explicitly created for it.
+  - Adds a **Do not expose** button both on each unproxied service row in the automatic banner and inside the Proxy & SSL Assistant modal.
+  - Adds a discreet, collapsed-by-default **Services excluded from proxy** section at the bottom of **Nginx Proxy & SSL → Hosts** so excluded containers can be reviewed, restored, or configured at any time.
+  - Adds unit and integration tests plus translations across all 5 locales (`en`, `fr`, `es`, `it`, `de`).
+
 ## [v0.10.1]
 - **Global & per-stack Docker Prune in Stacks Compose**:
   - Adds a **Docker Prune** button in the **Stacks Compose** header to clean up unused stopped containers, images, volumes, and networks across all stacks (`POST /api/containers/prune`).

@@ -340,6 +340,17 @@ export const it: Record<TranslationKey, string> = {
   'proxy.unproxied.offNet': 'Non su stackydeck-net',
   'proxy.unproxied.portHint': 'Porta {port}',
   'proxy.unproxied.configure': 'Auto-configura',
+  'proxy.unproxied.ignore': 'Non esporre',
+  'proxy.tooltip.ignoreUnproxied': 'Nascondi "{name}" dai suggerimenti proxy (non esporre)',
+  'proxy.assistant.doNotExpose': 'Non esporre',
+  'proxy.assistant.tooltip.doNotExpose':
+    'Non esporre "{name}" tramite il proxy e nascondi i suggerimenti',
+  'proxy.ignored.title': 'Servizi esclusi dal proxy ({count})',
+  'proxy.ignored.subtitle':
+    'Container mantenuti intenzionalmente interni e nascosti dall’assistente proxy.',
+  'proxy.ignored.restore': 'Mostra di nuovo',
+  'proxy.tooltip.toggleIgnored': 'Mostra o nascondi i servizi esclusi dal proxy',
+  'proxy.tooltip.unignore': 'Mostra nuovamente "{name}" nei suggerimenti proxy',
   'proxy.assistant.title': 'Assistente Proxy & SSL',
   'proxy.assistant.subtitle': 'Collega automaticamente "{name}" a un host reverse proxy Nginx.',
   'proxy.assistant.domainLabel': 'Nome di dominio',

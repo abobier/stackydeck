@@ -3178,3 +3178,113 @@ async fn app_admin_only_visibility_and_plain_usernames() {
         .iter()
         .all(|t| t["tile_key"] != pub_key));
 }
+
+#[tokio::test]
+async fn proxy_ignored_containers_rbac_and_lifecycle() {
+    let (app, _state, _dirs) = test_app("proxy_ignored_containers");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer", "ViewerPassword123").await;
+
+    // Regular users cannot read or mutate ignored containers
+    for (method, path, body) in [
+        (Method::GET, "/api/proxy/ignored-containers", None),
+        (
+            Method::POST,
+            "/api/proxy/ignored-containers",
+            Some(json!({ "name": "postgres-db" })),
+        ),
+        (
+            Method::DELETE,
+            "/api/proxy/ignored-containers/postgres-db",
+            None,
+        ),
+    ] {
+        let (st, _, _) = send_req(&app, method, path, Some(&user_cookie), body).await;
+        assert_eq!(st, StatusCode::FORBIDDEN);
+    }
+
+    // Initially empty
+    let (st, _, list) = send_req(
+        &app,
+        Method::GET,
+        "/api/proxy/ignored-containers",
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list, json!([]));
+
+    // Invalid names rejected
+    for bad in ["", "bad name"] {
+        let (st, _, _) = send_req(
+            &app,
+            Method::POST,
+            "/api/proxy/ignored-containers",
+            Some(&sa_cookie),
+            Some(json!({ "name": bad })),
+        )
+        .await;
+        assert_eq!(st, StatusCode::BAD_REQUEST);
+    }
+
+    // Add and deduplicate normalized container name
+    let (st, _, res) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/ignored-containers",
+        Some(&sa_cookie),
+        Some(json!({ "name": "  /Postgres-DB  " })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["ignored"], json!(["postgres-db"]));
+
+    let (st, _, res) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/ignored-containers",
+        Some(&sa_cookie),
+        Some(json!({ "name": "postgres-db" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["ignored"], json!(["postgres-db"]));
+
+    // Restore / remove
+    let (st, _, res) = send_req(
+        &app,
+        Method::DELETE,
+        "/api/proxy/ignored-containers/postgres-db",
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(res["ignored"], json!([]));
+
+    let (st, _, list_after) = send_req(
+        &app,
+        Method::GET,
+        "/api/proxy/ignored-containers",
+        Some(&sa_cookie),
+        None,
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(list_after, json!([]));
+}

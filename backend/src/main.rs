@@ -203,6 +203,14 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/proxy/renew", post(proxy::renew_all_ssl))
         .route("/api/proxy/fail2ban-info", get(proxy::fail2ban_info))
         .route(
+            "/api/proxy/ignored-containers",
+            get(proxy::list_ignored_containers).post(proxy::ignore_container),
+        )
+        .route(
+            "/api/proxy/ignored-containers/:name",
+            delete(proxy::unignore_container),
+        )
+        .route(
             "/api/proxy/pending-migrations",
             get(proxy::pending_migrations),
         )

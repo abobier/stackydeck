@@ -7,6 +7,8 @@ import {
   ChevronUp,
   Copy,
   CornerUpRight,
+  Eye,
+  EyeOff,
   Globe,
   Lock,
   LockOpen,
@@ -248,6 +250,8 @@ export default function Proxy({
   const [newAdminUrl, setNewAdminUrl] = useState<string | null>(null);
 
   const [showUnproxied, setShowUnproxied] = useState(true);
+  const [ignoredContainers, setIgnoredContainers] = useState<string[]>([]);
+  const [showIgnoredUnproxied, setShowIgnoredUnproxied] = useState(false);
   const [assistantTarget, setAssistantTarget] = useState<ContainerInfo | null>(null);
   const [assistantDomain, setAssistantDomain] = useState('');
   const [assistantPort, setAssistantPort] = useState('80');
@@ -310,18 +314,20 @@ export default function Proxy({
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [h, r, c, pm, f2b] = await Promise.all([
+      const [h, r, c, pm, f2b, ign] = await Promise.all([
         apiRequest<ProxyHost[]>('/api/proxy/hosts'),
         apiRequest<RedirectHost[]>('/api/proxy/redirects').catch(() => []),
         apiRequest<ContainerInfo[]>('/api/containers?stats=false').catch(() => []),
         apiRequest<BaseDomainMigrationInfo[]>('/api/proxy/pending-migrations').catch(() => []),
         apiRequest<ProxyFail2banInfo>('/api/proxy/fail2ban-info').catch(() => null),
+        apiRequest<string[]>('/api/proxy/ignored-containers').catch(() => []),
       ]);
       setHosts(h);
       setRedirects(r);
       setContainers(c);
       setPendingMigrations(pm);
       setFail2banInfo(f2b);
+      setIgnoredContainers(ign);
     } catch (e: any) {
       setFeedback({ type: 'err', text: e.message });
     } finally {
@@ -699,7 +705,52 @@ export default function Proxy({
     }
   };
 
-  const unproxiedContainers = containers
+  const handleIgnoreContainer = async (name: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; ignored: string[] }>(
+        '/api/proxy/ignored-containers',
+        {
+          method: 'POST',
+          body: JSON.stringify({ name }),
+        }
+      );
+      setIgnoredContainers(res.ignored || []);
+      if (
+        assistantTarget &&
+        assistantTarget.name.trim().toLowerCase() === name.trim().toLowerCase()
+      ) {
+        setAssistantTarget(null);
+      }
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnignoreContainer = async (name: string) => {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; ignored: string[] }>(
+        `/api/proxy/ignored-containers/${encodeURIComponent(name)}`,
+        {
+          method: 'DELETE',
+        }
+      );
+      setIgnoredContainers(res.ignored || []);
+      setShowUnproxied(true);
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ignoredSet = new Set(ignoredContainers.map((n) => n.trim().toLowerCase()));
+  const allUnproxiedContainers = containers
     .filter((c) => !c.is_system && !isContainerLinkedToProxy(c, hosts, containers))
     .sort((a, b) => {
       const aDb = isLikelyDatabaseContainer(a) ? 1 : 0;
@@ -710,6 +761,12 @@ export default function Proxy({
       if (aRun !== bRun) return aRun - bRun;
       return a.name.localeCompare(b.name);
     });
+  const unproxiedContainers = allUnproxiedContainers.filter(
+    (c) => !ignoredSet.has(c.name.trim().toLowerCase())
+  );
+  const ignoredUnproxiedContainers = allUnproxiedContainers.filter((c) =>
+    ignoredSet.has(c.name.trim().toLowerCase())
+  );
 
   const assistantPorts = assistantTarget ? detectContainerPorts(assistantTarget).ports : [];
 
@@ -1389,16 +1446,28 @@ export default function Proxy({
                       </div>
                       <div className="truncate font-mono text-[11px] text-slate-500">{c.image}</div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      title={t('proxy.tooltip.configureAssistant')}
-                      onClick={() => openAssistant(c)}
-                      className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 sm:w-auto sm:py-1.5"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      {t('proxy.unproxied.configure')}
-                    </button>
+                    <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        title={t('proxy.tooltip.ignoreUnproxied', { name: c.name })}
+                        onClick={() => handleIgnoreContainer(c.name)}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-50 sm:flex-none sm:py-1.5"
+                      >
+                        <EyeOff className="h-3.5 w-3.5" />
+                        {t('proxy.unproxied.ignore')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        title={t('proxy.tooltip.configureAssistant')}
+                        onClick={() => openAssistant(c)}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50 sm:flex-none sm:py-1.5"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {t('proxy.unproxied.configure')}
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1489,6 +1558,96 @@ export default function Proxy({
                   {renderHostMobileCards(protectedHosts)}
                   {renderHostTable(protectedHosts)}
                 </div>
+              </div>
+            )}
+
+            {/* Discreet list of ignored (non-exposed) containers */}
+            {ignoredUnproxiedContainers.length > 0 && (
+              <div className="rounded-xl border border-slate-800 bg-slate-900/50">
+                <button
+                  type="button"
+                  title={t('proxy.tooltip.toggleIgnored')}
+                  onClick={() => setShowIgnoredUnproxied((v) => !v)}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                >
+                  <div>
+                    <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                      <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+                      <span>
+                        {t('proxy.ignored.title', { count: ignoredUnproxiedContainers.length })}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {t('proxy.ignored.subtitle')}
+                    </p>
+                  </div>
+                  {showIgnoredUnproxied ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400" />
+                  )}
+                </button>
+
+                {showIgnoredUnproxied && (
+                  <div className="divide-y divide-slate-800/70 border-t border-slate-800">
+                    {ignoredUnproxiedContainers.map((c) => {
+                      const running = c.state === 'running';
+                      const isDb = isLikelyDatabaseContainer(c);
+                      return (
+                        <div
+                          key={c.id}
+                          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs hover:bg-slate-800/30"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`h-2 w-2 rounded-full ${
+                                  running ? 'bg-emerald-400' : 'bg-slate-500'
+                                }`}
+                              />
+                              <span className="font-medium text-slate-200">{c.name}</span>
+                              {c.stack && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                                  {c.stack}
+                                </span>
+                              )}
+                              {isDb && (
+                                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                                  {t('proxy.unproxied.dbBadge')}
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate font-mono text-[11px] text-slate-500">
+                              {c.image}
+                            </div>
+                          </div>
+                          <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              title={t('proxy.tooltip.unignore', { name: c.name })}
+                              onClick={() => handleUnignoreContainer(c.name)}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-700 hover:text-white disabled:opacity-50 sm:flex-none"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              {t('proxy.ignored.restore')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              title={t('proxy.tooltip.configureAssistant')}
+                              onClick={() => openAssistant(c)}
+                              className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-300 hover:bg-sky-500/20 disabled:opacity-50 sm:flex-none"
+                            >
+                              <Sparkles className="h-3.5 w-3.5" />
+                              {t('proxy.unproxied.configure')}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -2393,31 +2552,43 @@ export default function Proxy({
               </div>
             </div>
 
-            <div className="flex shrink-0 justify-end gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-800 px-4 py-3 sm:px-5">
               <button
                 type="button"
                 disabled={busy}
-                title={t('common.cancel')}
-                onClick={() => setAssistantTarget(null)}
-                className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                title={t('proxy.assistant.tooltip.doNotExpose', { name: assistantTarget.name })}
+                onClick={() => handleIgnoreContainer(assistantTarget.name)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-40"
               >
-                {t('common.cancel')}
+                <EyeOff className="h-3.5 w-3.5" />
+                {t('proxy.assistant.doNotExpose')}
               </button>
-              <button
-                type="submit"
-                disabled={busy}
-                title={
-                  assistantIssueSsl ? t('proxy.assistant.submitSsl') : t('proxy.assistant.submit')
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {busy
-                  ? t('proxy.assistant.working')
-                  : assistantIssueSsl
-                    ? t('proxy.assistant.submitSsl')
-                    : t('proxy.assistant.submit')}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('common.cancel')}
+                  onClick={() => setAssistantTarget(null)}
+                  className="rounded-lg border border-slate-700 px-4 py-2 text-xs text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                >
+                  {t('common.cancel')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  title={
+                    assistantIssueSsl ? t('proxy.assistant.submitSsl') : t('proxy.assistant.submit')
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {busy
+                    ? t('proxy.assistant.working')
+                    : assistantIssueSsl
+                      ? t('proxy.assistant.submitSsl')
+                      : t('proxy.assistant.submit')}
+                </button>
+              </div>
             </div>
           </form>
         </div>

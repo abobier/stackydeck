@@ -148,7 +148,7 @@ fn write_setting_raw(db: &DbPool, key: &str, value: &str) -> Result<(), String> 
     Ok(())
 }
 
-fn read_setting(db: &DbPool, key: &str) -> Option<String> {
+pub(crate) fn read_setting(db: &DbPool, key: &str) -> Option<String> {
     let conn = db.lock().ok()?;
     conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
         row.get::<_, String>(0)
@@ -160,7 +160,7 @@ fn read_setting(db: &DbPool, key: &str) -> Option<String> {
     .filter(|v| !v.is_empty())
 }
 
-fn write_setting(db: &DbPool, key: &str, value: &str) -> Result<(), String> {
+pub(crate) fn write_setting(db: &DbPool, key: &str, value: &str) -> Result<(), String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     let trimmed = value.trim();
     if trimmed.is_empty() {

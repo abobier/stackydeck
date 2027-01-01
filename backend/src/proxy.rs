@@ -2302,6 +2302,8 @@ pub async fn create_host_internal(
         return Err(err);
     }
 
+    let _ = remove_ignored_container_internal(&state.db, &forward_host);
+
     Ok(host)
 }
 
@@ -3182,6 +3184,149 @@ pub async fn fail2ban_info(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
+const PROXY_IGNORED_CONTAINERS_KEY: &str = "proxy_ignored_containers";
+const MAX_IGNORED_CONTAINERS: usize = 200;
+const MAX_IGNORED_CONTAINER_NAME_LEN: usize = 128;
+
+#[derive(Deserialize)]
+pub struct IgnoreContainerPayload {
+    pub name: String,
+}
+
+fn normalize_ignored_container_name(raw: &str) -> Result<String, String> {
+    let cleaned = raw.trim().trim_start_matches('/').to_ascii_lowercase();
+    if cleaned.is_empty() {
+        return Err("Container name cannot be empty.".to_string());
+    }
+    if cleaned.chars().count() > MAX_IGNORED_CONTAINER_NAME_LEN {
+        return Err(format!(
+            "Container name must be at most {MAX_IGNORED_CONTAINER_NAME_LEN} characters."
+        ));
+    }
+    if cleaned.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Container name cannot contain whitespace or control characters.".to_string());
+    }
+    Ok(cleaned)
+}
+
+fn read_ignored_containers(db: &crate::db::DbPool) -> Vec<String> {
+    let Some(raw) = crate::settings::read_setting(db, PROXY_IGNORED_CONTAINERS_KEY) else {
+        return Vec::new();
+    };
+    let Ok(items) = serde_json::from_str::<Vec<String>>(&raw) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if let Ok(norm) = normalize_ignored_container_name(&item) {
+            if seen.insert(norm.clone()) {
+                out.push(norm);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn write_ignored_containers(
+    db: &crate::db::DbPool,
+    items: &[String],
+) -> Result<Vec<String>, String> {
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        let norm = normalize_ignored_container_name(item)?;
+        if seen.insert(norm.clone()) {
+            out.push(norm);
+        }
+    }
+    if out.len() > MAX_IGNORED_CONTAINERS {
+        return Err(format!(
+            "You can ignore at most {MAX_IGNORED_CONTAINERS} containers."
+        ));
+    }
+    out.sort();
+    if out.is_empty() {
+        crate::settings::write_setting(db, PROXY_IGNORED_CONTAINERS_KEY, "")?;
+    } else {
+        let json = serde_json::to_string(&out).map_err(|e| e.to_string())?;
+        crate::settings::write_setting(db, PROXY_IGNORED_CONTAINERS_KEY, &json)?;
+    }
+    Ok(out)
+}
+
+fn remove_ignored_container_internal(
+    db: &crate::db::DbPool,
+    name: &str,
+) -> Result<Vec<String>, String> {
+    let norm = normalize_ignored_container_name(name)?;
+    let current = read_ignored_containers(db);
+    let filtered: Vec<String> = current
+        .iter()
+        .filter(|entry| *entry != &norm)
+        .cloned()
+        .collect();
+    if filtered.len() != current.len() {
+        return write_ignored_containers(db, &filtered);
+    }
+    Ok(current)
+}
+
+pub async fn list_ignored_containers(State(state): State<AppState>) -> Response {
+    Json(read_ignored_containers(&state.db)).into_response()
+}
+
+pub async fn ignore_container(
+    State(state): State<AppState>,
+    Json(payload): Json<IgnoreContainerPayload>,
+) -> Response {
+    let norm = match normalize_ignored_container_name(&payload.name) {
+        Ok(n) => n,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+    let mut current = read_ignored_containers(&state.db);
+    if !current.contains(&norm) {
+        current.push(norm);
+    }
+    match write_ignored_containers(&state.db, &current) {
+        Ok(updated) => Json(serde_json::json!({
+            "ok": true,
+            "ignored": updated,
+        }))
+        .into_response(),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn unignore_container(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Response {
+    match remove_ignored_container_internal(&state.db, &name) {
+        Ok(updated) => Json(serde_json::json!({
+            "ok": true,
+            "ignored": updated,
+        }))
+        .into_response(),
+        Err(msg) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": msg })),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3495,5 +3640,39 @@ mod tests {
         assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
         assert!(html.contains("Line 1<br />Line 2 &amp; &quot;more&quot;"));
         assert!(!html.contains("Go to Apps"));
+    }
+
+    #[test]
+    fn normalizes_and_persists_ignored_proxy_containers() {
+        let pool = crate::db::init_db(std::path::Path::new(":memory:")).expect("init db");
+        assert!(read_ignored_containers(&pool).is_empty());
+
+        assert!(normalize_ignored_container_name("").is_err());
+        assert!(normalize_ignored_container_name("   ").is_err());
+        assert!(normalize_ignored_container_name("bad name").is_err());
+        assert_eq!(
+            normalize_ignored_container_name("  /Postgres-DB  ").unwrap(),
+            "postgres-db"
+        );
+
+        let saved = write_ignored_containers(
+            &pool,
+            &[
+                "/Redis".to_string(),
+                "postgres-db".to_string(),
+                "REDIS".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(saved, vec!["postgres-db", "redis"]);
+        assert_eq!(read_ignored_containers(&pool), vec!["postgres-db", "redis"]);
+
+        let after_remove = remove_ignored_container_internal(&pool, "/POSTGRES-DB").unwrap();
+        assert_eq!(after_remove, vec!["redis"]);
+        assert_eq!(read_ignored_containers(&pool), vec!["redis"]);
+
+        let after_clear = remove_ignored_container_internal(&pool, "redis").unwrap();
+        assert!(after_clear.is_empty());
+        assert!(read_ignored_containers(&pool).is_empty());
     }
 }
