@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.9]
+- **Docked bottom action bar & Stacks Compose cleanup**:
+  - Converts `StickyActionFooter` (`frontend/src/components/StickyActionFooter.tsx`) to a fixed bottom bar docked flush against the left sidebar and bottom of the window on desktop/tablet (`md:left-56 lg:left-60 right-0 bottom-0`) and edge-to-edge above the mobile bottom nav on smartphones (`bottom-[calc(57px+env(safe-area-inset-bottom,0px))]`), with an automatic spacer.
+  - Removes `StickyActionFooter` from **Stacks Compose** (`frontend/src/pages/Stacks.tsx`) while keeping real-time Compose streaming logs enabled.
+  - Removes the local box override in `frontend/src/components/BackupsPanel.tsx` so it uses the same full-width docked footer as **Settings**.
+
 ## [v0.9.8]
 - **Sticky bottom action footers on long menus/forms**:
   - Adds a theme-aware `StickyActionFooter` component (`frontend/src/components/StickyActionFooter.tsx`) positioned above mobile navigation (`bottom-16 md:bottom-0`).

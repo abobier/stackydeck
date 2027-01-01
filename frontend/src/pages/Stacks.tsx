@@ -22,7 +22,6 @@ import {
 } from 'lucide-react';
 import { apiRequest, streamNdjsonRequest } from '../api';
 import StackTransferPanel from '../components/StackTransferPanel';
-import StickyActionFooter from '../components/StickyActionFooter';
 import ExecutionOutputModal, {
   type ExecutionOutputState,
 } from '../components/ExecutionOutputModal';
@@ -1167,57 +1166,6 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
                 );
               })()}
             </div>
-            {(activeTab === 'compose' || activeTab === 'env') && (
-              <StickyActionFooter
-                className="rounded-t-none border-x-0 border-b-0"
-                left={
-                  <span className="font-mono text-slate-400">
-                    {detail.name} / {activeTab === 'compose' ? detail.compose_file : '.env'}
-                  </span>
-                }
-              >
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('stacks.tooltip.save')}
-                  onClick={handleSave}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {t('stacks.action.save')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('stacks.tooltip.up')}
-                  onClick={() => handleAction('up', DEFAULT_UP_OPTIONS)}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-                >
-                  <Play className="h-3.5 w-3.5" />
-                  {t('stacks.action.up')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('stacks.tooltip.restart')}
-                  onClick={() => handleAction('restart')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
-                >
-                  <RotateCw className="h-3.5 w-3.5" />
-                  {t('stacks.action.restart')}
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  title={t('stacks.tooltip.update')}
-                  onClick={() => handleAction('update')}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {t('stacks.action.update')}
-                </button>
-              </StickyActionFooter>
-            )}
           </div>
         ) : (loadingStacks && stacks.length === 0) || (loadingDetail && !detail) ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/70">

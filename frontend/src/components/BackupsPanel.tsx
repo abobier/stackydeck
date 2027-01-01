@@ -474,7 +474,6 @@ export default function BackupsPanel() {
         </div>
 
         <StickyActionFooter
-          className="rounded-lg border-slate-800 bg-slate-950/90"
           left={
             <div className="flex flex-wrap items-center gap-2">
               <span
