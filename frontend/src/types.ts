@@ -15,6 +15,7 @@ export interface AuthStatus {
   homepage_deck_url?: string | null;
   homepage_url?: string | null;
   login_hostname?: string | null;
+  default_page?: string;
   not_found_mode?: boolean;
   not_found_title?: string | null;
   not_found_message?: string | null;
@@ -215,6 +216,7 @@ export interface AppSettings {
   detected_hostname: string;
   detected_os: string;
   login_show_hostname?: boolean;
+  default_page?: string;
   base_domain: string;
   effective_base_domain: string | null;
   ssl_email: string;

@@ -32,6 +32,7 @@ import {
   bulkBtnClass,
 } from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
+import StickyPageHeader from '../components/StickyPageHeader';
 import {
   DEFAULT_DOWN_OPTIONS,
   DEFAULT_STACK_LOGS_REFRESH_SECS,
@@ -604,6 +605,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
 
   return (
     <div className="space-y-4">
+      <StickyPageHeader className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
@@ -748,6 +750,7 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           </div>
         )}
       </div>
+      </StickyPageHeader>
 
       {pageTab === 'transfer' ? (
         <StackTransferPanel stacks={stacks} onStacksChanged={() => loadStacks()} />

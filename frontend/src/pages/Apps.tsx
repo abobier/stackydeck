@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import StickyPageHeader from '../components/StickyPageHeader';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
   buildAutoIconUrls,
@@ -514,6 +515,7 @@ export default function Apps({
 
   return (
     <div className="space-y-5">
+      <StickyPageHeader className="space-y-3" withDivider disabled={standalone}>
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -548,6 +550,7 @@ export default function Apps({
           )}
         </div>
       </div>
+      </StickyPageHeader>
 
       {feedback && (
         <div

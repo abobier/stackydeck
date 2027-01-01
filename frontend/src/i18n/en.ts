@@ -387,6 +387,9 @@ export const en = {
   'settings.server.loginShowHostnameLabel': 'Show hostname on login screen',
   'settings.server.loginShowHostnameHelp':
     'Displays the hostname in parentheses in the deck sign-in message. Disabled by default.',
+  'settings.server.defaultPageLabel': 'Default landing page',
+  'settings.server.defaultPageHelp':
+    'Page opened after sign-in and when clicking the StackyDeck logo at the top left. Non-admin users fall back to Dashboard if an admin page is selected.',
   'settings.proxy.title': 'Proxy & SSL Defaults',
   'settings.proxy.baseDomainLabel': 'Default base domain',
   'settings.proxy.baseDomainHelp':
@@ -539,6 +542,7 @@ export const en = {
   'theme.tooltip.dark': 'Switch to dark theme',
   'theme.tooltip.auto': 'Follow system theme automatically',
   'tooltip.goDashboard': 'Return to Dashboard',
+  'tooltip.goDefaultPage': 'Return to default page ({page}) and refresh',
   'tooltip.langEn': 'Switch interface to English',
   'tooltip.langFr': 'Switch interface to French',
   'tooltip.langEs': 'Switch interface to Spanish',

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -38,6 +38,25 @@ import Security from './pages/Security';
 import Settings from './pages/Settings';
 
 type Page = 'dashboard' | 'apps' | 'stacks' | 'containers' | 'proxy' | 'security' | 'settings';
+
+const ALL_PAGES: readonly Page[] = [
+  'dashboard',
+  'apps',
+  'containers',
+  'stacks',
+  'proxy',
+  'security',
+  'settings',
+];
+const USER_PAGES: readonly Page[] = ['dashboard', 'apps', 'settings'];
+
+function resolveDefaultPage(raw: string | undefined | null, isAdmin: boolean): Page {
+  const allowed = isAdmin ? ALL_PAGES : USER_PAGES;
+  if (raw && (allowed as readonly string[]).includes(raw)) {
+    return raw as Page;
+  }
+  return 'dashboard';
+}
 
 function PasswordInput({
   value,
@@ -154,6 +173,9 @@ export default function App() {
   const { t } = useI18n();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [page, setPage] = useState<Page>('dashboard');
+  const [pageRefreshKey, setPageRefreshKey] = useState(0);
+  const initialPageAppliedRef = useRef(false);
+  const mainRef = useRef<HTMLElement>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authErr, setAuthErr] = useState<string | null>(null);
@@ -296,6 +318,18 @@ export default function App() {
 
   const isSuperAdmin = auth?.role === 'superadmin';
   const isAdmin = auth?.role === 'admin' || isSuperAdmin;
+  const effectiveDefaultPage = resolveDefaultPage(auth?.default_page, isAdmin);
+
+  useEffect(() => {
+    if (auth?.authenticated && !auth.homepage_mode && !auth.not_found_mode) {
+      if (!initialPageAppliedRef.current) {
+        initialPageAppliedRef.current = true;
+        setPage(resolveDefaultPage(auth.default_page, isAdmin));
+      }
+    } else if (auth && !auth.authenticated) {
+      initialPageAppliedRef.current = false;
+    }
+  }, [auth?.authenticated, auth?.default_page, auth?.homepage_mode, auth?.not_found_mode, isAdmin]);
 
   useEffect(() => {
     const handleAuthRequired = () => {
@@ -380,9 +414,17 @@ export default function App() {
 
   const handleLogout = async () => {
     setShowPwdModal(false);
+    initialPageAppliedRef.current = false;
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
     setUpdateInfo(null);
     await checkAuth();
+  };
+
+  const handleBrandClick = () => {
+    setPage(effectiveDefaultPage);
+    setPageRefreshKey((k) => k + 1);
+    mainRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const openPwdModal = () => {
@@ -641,8 +683,10 @@ export default function App() {
         <div className="flex items-center justify-between gap-2.5 border-b border-slate-800 px-3.5 py-2.5 md:px-5 md:py-4">
           <button
             type="button"
-            title={t('tooltip.goDashboard')}
-            onClick={() => setPage('dashboard')}
+            title={t('tooltip.goDefaultPage', {
+              page: t(`shell.nav.${effectiveDefaultPage}`),
+            })}
+            onClick={handleBrandClick}
             className="flex items-center gap-2.5 rounded-lg text-left transition hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
           >
             <img src="/favicon.svg" alt="StackyDeck" className="h-8 w-8 rounded-lg" />
@@ -886,7 +930,7 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="min-w-0 flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:p-6 md:pb-6">
+      <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:p-6 md:pb-6">
         <div className="mx-auto max-w-7xl space-y-4">
           {isAdmin &&
             updateInfo?.update_available &&
@@ -968,22 +1012,29 @@ export default function App() {
             </div>
           )}
           {page === 'dashboard' && (
-            <Dashboard onOpenSecurity={isAdmin ? () => setPage('security') : undefined} />
+            <Dashboard
+              key={pageRefreshKey}
+              onOpenSecurity={isAdmin ? () => setPage('security') : undefined}
+            />
           )}
-          {page === 'apps' && <Apps canManage={isAdmin} />}
-          {isAdmin && page === 'stacks' && <Stacks baseDomain={auth.base_domain ?? undefined} />}
-          {isAdmin && page === 'containers' && <Containers />}
+          {page === 'apps' && <Apps key={pageRefreshKey} canManage={isAdmin} />}
+          {isAdmin && page === 'stacks' && (
+            <Stacks key={pageRefreshKey} baseDomain={auth.base_domain ?? undefined} />
+          )}
+          {isAdmin && page === 'containers' && <Containers key={pageRefreshKey} />}
           {isAdmin && page === 'proxy' && (
             <Proxy
+              key={pageRefreshKey}
               baseDomain={auth.base_domain ?? undefined}
               defaultEmail={auth.ssl_email ?? auth.default_username ?? undefined}
             />
           )}
           {isAdmin && page === 'security' && (
-            <Security onOpenSettings={() => setPage('settings')} />
+            <Security key={pageRefreshKey} onOpenSettings={() => setPage('settings')} />
           )}
           {page === 'settings' && (
             <Settings
+              key={pageRefreshKey}
               username={auth.username}
               role={auth.role ?? 'user'}
               updateInfo={isAdmin ? updateInfo : null}

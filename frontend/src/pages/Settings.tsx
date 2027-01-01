@@ -32,6 +32,7 @@ import {
 import { apiRequest } from '../api';
 import BackupsPanel from '../components/BackupsPanel';
 import StickyActionFooter from '../components/StickyActionFooter';
+import StickyPageHeader from '../components/StickyPageHeader';
 import DomainMigrationModal from '../components/DomainMigrationModal';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -136,6 +137,7 @@ export default function Settings({
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [serverName, setServerName] = useState('');
   const [loginShowHostname, setLoginShowHostname] = useState(false);
+  const [defaultPage, setDefaultPage] = useState<string>('dashboard');
   const [baseDomain, setBaseDomain] = useState('');
   const [sslEmail, setSslEmail] = useState('');
   const [retentionHours, setRetentionHours] = useState(168);
@@ -197,6 +199,7 @@ export default function Settings({
       setSettings(data);
       setServerName(data.server_name);
       setLoginShowHostname(Boolean(data.login_show_hostname));
+      setDefaultPage(data.default_page || 'dashboard');
       setBaseDomain(data.base_domain);
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
@@ -414,6 +417,7 @@ export default function Settings({
       const payload: Record<string, unknown> = {
         server_name: serverName,
         login_show_hostname: loginShowHostname,
+        default_page: defaultPage,
         base_domain: baseDomain,
         ssl_email: sslEmail,
         metrics_retention_hours: Number(retentionHours),
@@ -450,6 +454,7 @@ export default function Settings({
       setSettings(updated);
       setServerName(updated.server_name);
       setLoginShowHostname(Boolean(updated.login_show_hostname));
+      setDefaultPage(updated.default_page || 'dashboard');
       setBaseDomain(updated.base_domain);
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
@@ -566,6 +571,7 @@ export default function Settings({
 
   return (
     <div className="space-y-5">
+      <StickyPageHeader className="space-y-4" withDivider={!isAdmin}>
       <div>
         <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
           <SettingsIcon className="h-5 w-5 text-sky-400" />
@@ -676,6 +682,7 @@ export default function Settings({
           </button>
         </div>
       )}
+      </StickyPageHeader>
 
       {/* My Account & Password (available to all users) */}
       {(!isAdmin || activeTab === 'account') && (
@@ -1072,6 +1079,31 @@ export default function Settings({
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
               />
               <p className="mt-1 text-[11px] text-slate-400">{t('settings.server.nameHelp')}</p>
+            </div>
+            <div>
+              <label
+                htmlFor="settings-default-page"
+                className="mb-1 block text-xs text-slate-300"
+              >
+                {t('settings.server.defaultPageLabel')}
+              </label>
+              <select
+                id="settings-default-page"
+                value={defaultPage}
+                onChange={(e) => setDefaultPage(e.target.value)}
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+              >
+                <option value="dashboard">{t('shell.nav.dashboard')}</option>
+                <option value="apps">{t('shell.nav.apps')}</option>
+                <option value="containers">{t('shell.nav.containers')}</option>
+                <option value="stacks">{t('shell.nav.stacks')}</option>
+                <option value="proxy">{t('shell.nav.proxy')}</option>
+                <option value="security">{t('shell.nav.security')}</option>
+                <option value="settings">{t('shell.nav.settings')}</option>
+              </select>
+              <p className="mt-1 text-[11px] text-slate-400">
+                {t('settings.server.defaultPageHelp')}
+              </p>
             </div>
             <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700">
               <input

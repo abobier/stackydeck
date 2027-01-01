@@ -27,6 +27,7 @@ import {
   bulkBtnClass,
 } from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
+import StickyPageHeader from '../components/StickyPageHeader';
 import {
   DEFAULT_STACK_LOGS_REFRESH_SECS,
   STACK_LOGS_REFRESH_PRESETS,
@@ -811,6 +812,7 @@ export default function Containers() {
 
   return (
     <div className="space-y-5">
+      <StickyPageHeader className="space-y-3" withDivider>
       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
         <input
           value={filter}
@@ -866,6 +868,7 @@ export default function Containers() {
           </button>
         </div>
       </div>
+      </StickyPageHeader>
 
       {error && (
         <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">

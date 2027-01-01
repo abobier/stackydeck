@@ -2,6 +2,16 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.10]
+- **Sticky page headers (desktop/tablet, mobile-friendly)**:
+  - Adds reusable `StickyPageHeader` component (`frontend/src/components/StickyPageHeader.tsx`) that pins page headers, descriptions, actions, and tabs cleanly to the top of `<main>` on `md:` viewports (theme-aware `bg-slate-950/95` + `backdrop-blur-md`) while flowing naturally on smartphones.
+  - Applies `StickyPageHeader` across **Dashboard** (host banner with hostname, IP, OS, kernel, CPU cores, uptime, load, containers + tabs), **Apps** (disabled on standalone homepage), **Containers**, **Stacks Compose**, **Nginx Proxy & SSL**, **Security** (tabs grouped right below header), and **Settings**.
+- **Configurable default landing page (`default_page`)**:
+  - Adds `default_page` setting (`dashboard`, `apps`, `containers`, `stacks`, `proxy`, `security`, `settings`; default `dashboard`) in `backend/src/settings.rs` with validation, persistence, and unit tests, exposes it in `GET /api/auth/status` (`backend/src/auth.rs`), and adds integration test `settings_default_page_persists_and_exposes_in_auth_status` (`backend/src/integration_tests.rs`).
+  - Adds a **Default landing page** selector in **Settings → General (Server & Identity)** (`frontend/src/pages/Settings.tsx`) and full translations across all 5 locales (`en`, `fr`, `es`, `it`, `de`; `1132 / 1132` keys).
+- **Top-left StackyDeck logo navigates to default page & refreshes**:
+  - Clicking the top-left StackyDeck logo/title (`frontend/src/App.tsx`) navigates to the configured default page (clamped to `dashboard`/`apps`/`settings` for non-admin users), scrolls to the top, and forces a fresh data reload via `pageRefreshKey` even when already on that page.
+
 ## [v0.9.9]
 - **Docked bottom action bar & Stacks Compose cleanup**:
   - Converts `StickyActionFooter` (`frontend/src/components/StickyActionFooter.tsx`) to a fixed bottom bar docked flush against the left sidebar and bottom of the window on desktop/tablet (`md:left-56 lg:left-60 right-0 bottom-0`) and edge-to-edge above the mobile bottom nav on smartphones (`bottom-[calc(57px+env(safe-area-inset-bottom,0px))]`), with an automatic spacer.

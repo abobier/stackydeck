@@ -23,6 +23,7 @@ import {
   bulkBtnClass,
 } from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useI18n } from '../i18n';
 import type { Fail2banLiveJail, SecurityLiveConfig, SecurityStats, UfwNumberedRule } from '../types';
 
@@ -545,6 +546,7 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
 
   return (
     <div className="space-y-4">
+      <StickyPageHeader className="space-y-3">
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
@@ -565,6 +567,53 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
           {t('common.refresh')}
         </button>
       </div>
+
+      {/* Tabs */}
+      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-800">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'fail2ban'}
+          title={t('security.tabs.tooltip.fail2ban')}
+          onClick={() => setActiveTab('fail2ban')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'fail2ban'
+              ? 'border-violet-400 text-violet-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          {t('security.tabs.fail2ban')}
+          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
+            {bannedEntries.length}
+          </span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'firewall'}
+          title={t('security.tabs.tooltip.firewall')}
+          onClick={() => setActiveTab('firewall')}
+          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
+            activeTab === 'firewall'
+              ? 'border-amber-400 text-amber-300'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Flame className="h-3.5 w-3.5" />
+          {t('security.tabs.firewall')}
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+              config?.firewall.enabled
+                ? 'bg-emerald-500/20 text-emerald-300'
+                : 'bg-slate-800 text-slate-400'
+            }`}
+          >
+            {config?.firewall.rules.length ?? 0}
+          </span>
+        </button>
+      </div>
+      </StickyPageHeader>
 
       {/* Read-only banner */}
       {readOnly && (
@@ -615,52 +664,6 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
           </button>
         </div>
       )}
-
-      {/* Tabs */}
-      <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-slate-800">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'fail2ban'}
-          title={t('security.tabs.tooltip.fail2ban')}
-          onClick={() => setActiveTab('fail2ban')}
-          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
-            activeTab === 'fail2ban'
-              ? 'border-violet-400 text-violet-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <ShieldAlert className="h-3.5 w-3.5" />
-          {t('security.tabs.fail2ban')}
-          <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-rose-300">
-            {bannedEntries.length}
-          </span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'firewall'}
-          title={t('security.tabs.tooltip.firewall')}
-          onClick={() => setActiveTab('firewall')}
-          className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-xs font-medium transition ${
-            activeTab === 'firewall'
-              ? 'border-amber-400 text-amber-300'
-              : 'border-transparent text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <Flame className="h-3.5 w-3.5" />
-          {t('security.tabs.firewall')}
-          <span
-            className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-              config?.firewall.enabled
-                ? 'bg-emerald-500/20 text-emerald-300'
-                : 'bg-slate-800 text-slate-400'
-            }`}
-          >
-            {config?.firewall.rules.length ?? 0}
-          </span>
-        </button>
-      </div>
 
       {loading && !config ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/70">

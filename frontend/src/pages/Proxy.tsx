@@ -33,6 +33,7 @@ import ExecutionOutputModal, {
   type ExecutionOutputState,
 } from '../components/ExecutionOutputModal';
 import LoadingSpinner from '../components/LoadingSpinner';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { useI18n } from '../i18n';
 import type {
   BaseDomainMigrationInfo,
@@ -1130,6 +1131,7 @@ export default function Proxy({
 
   return (
     <div className="space-y-4">
+      <StickyPageHeader className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-semibold text-white">
@@ -1240,6 +1242,7 @@ export default function Proxy({
           </span>
         </button>
       </div>
+      </StickyPageHeader>
 
       {newAdminUrl && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">

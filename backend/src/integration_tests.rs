@@ -2771,3 +2771,64 @@ async fn stack_action_stream_endpoints_validate_and_emit_ndjson() {
     assert_eq!(done["ok"], true);
     assert!(!tmp_dir.exists());
 }
+
+#[tokio::test]
+async fn settings_default_page_persists_and_exposes_in_auth_status() {
+    let (app, _state, _dirs) = test_app("settings_default_page");
+    let cookie = setup_superadmin(&app).await;
+
+    // Initial default_page is dashboard in both /api/settings and /api/auth/status
+    let (st, _, initial) = send_req(&app, Method::GET, "/api/settings", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(initial["default_page"], "dashboard");
+
+    let (st, _, status_init) =
+        send_req(&app, Method::GET, "/api/auth/status", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status_init["default_page"], "dashboard");
+
+    // Persist a valid default page
+    let (st, _, updated) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "default_page": "apps" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["default_page"], "apps");
+
+    let (st, _, status_after) =
+        send_req(&app, Method::GET, "/api/auth/status", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status_after["default_page"], "apps");
+
+    // Unauthenticated /api/auth/status always returns fallback dashboard
+    let (st, _, status_anon) = send_req(&app, Method::GET, "/api/auth/status", None, None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(status_anon["default_page"], "dashboard");
+
+    // Invalid default page is rejected with 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "default_page": "invalid_page" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // Empty string resets back to dashboard
+    let (st, _, reset) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "default_page": "" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(reset["default_page"], "dashboard");
+}

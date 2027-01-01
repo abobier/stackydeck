@@ -389,6 +389,9 @@ export const de: Record<TranslationKey, string> = {
   'settings.server.loginShowHostnameLabel': 'Hostname auf dem Anmeldebildschirm anzeigen',
   'settings.server.loginShowHostnameHelp':
     'Zeigt den Hostnamen in Klammern in der Anmeldemeldung des Decks an. Standardmäßig deaktiviert.',
+  'settings.server.defaultPageLabel': 'Standardseite',
+  'settings.server.defaultPageHelp':
+    'Seite, die nach der Anmeldung und beim Klick auf das StackyDeck-Logo oben links geöffnet wird. Nicht-Admin-Benutzer landen im Dashboard, wenn eine Admin-Seite gewählt ist.',
   'settings.proxy.title': 'Proxy & SSL Standards',
   'settings.proxy.baseDomainLabel': 'Standard-Basisdomain',
   'settings.proxy.baseDomainHelp':
@@ -541,6 +544,7 @@ export const de: Record<TranslationKey, string> = {
   'theme.tooltip.dark': 'Zum dunklen Design wechseln',
   'theme.tooltip.auto': 'Systemdesign automatisch übernehmen',
   'tooltip.goDashboard': 'Zurück zum Dashboard',
+  'tooltip.goDefaultPage': 'Zur Standardseite ({page}) zurückkehren und aktualisieren',
   'tooltip.langEn': 'Oberfläche auf Englisch umstellen',
   'tooltip.langFr': 'Oberfläche auf Französisch umstellen',
   'tooltip.langEs': 'Oberfläche auf Spanisch umstellen',

@@ -389,6 +389,9 @@ export const it: Record<TranslationKey, string> = {
   'settings.server.loginShowHostnameLabel': 'Mostra il nome host nella schermata di accesso',
   'settings.server.loginShowHostnameHelp':
     'Mostra il nome host tra parentesi nel messaggio di accesso al deck. Disattivato per impostazione predefinita.',
+  'settings.server.defaultPageLabel': 'Pagina predefinita',
+  'settings.server.defaultPageHelp':
+    'Pagina aperta dopo l’accesso e cliccando sul logo StackyDeck in alto a sinistra. Gli utenti non admin tornano alla Dashboard se è selezionata una pagina admin.',
   'settings.proxy.title': 'Impostazioni predefinite Proxy & SSL',
   'settings.proxy.baseDomainLabel': 'Dominio base predefinito',
   'settings.proxy.baseDomainHelp':
@@ -541,6 +544,7 @@ export const it: Record<TranslationKey, string> = {
   'theme.tooltip.dark': 'Passa al tema scuro',
   'theme.tooltip.auto': 'Segui automaticamente il tema di sistema',
   'tooltip.goDashboard': 'Torna alla Dashboard',
+  'tooltip.goDefaultPage': 'Torna alla pagina predefinita ({page}) e aggiorna',
   'tooltip.langEn': 'Passa l’interfaccia in inglese',
   'tooltip.langFr': 'Passa l’interfaccia in francese',
   'tooltip.langEs': 'Passa l’interfaccia in spagnolo',

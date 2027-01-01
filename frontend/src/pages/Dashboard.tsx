@@ -32,6 +32,7 @@ import {
 } from 'recharts';
 import { apiRequest, formatBps, formatBytes, formatUptime, wsUrl } from '../api';
 import LoadingSpinner from '../components/LoadingSpinner';
+import StickyPageHeader from '../components/StickyPageHeader';
 import { getDateLocale, useI18n } from '../i18n';
 import { useTheme } from '../theme';
 import type {
@@ -219,6 +220,7 @@ export default function Dashboard({ onOpenSecurity }: { onOpenSecurity?: () => v
 
   return (
     <div className="space-y-6">
+      <StickyPageHeader className="space-y-4">
       {/* Host banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 sm:gap-4 sm:p-4">
         <div className="flex items-center gap-3">
@@ -389,6 +391,7 @@ export default function Dashboard({ onOpenSecurity }: { onOpenSecurity?: () => v
           )}
         </button>
       </div>
+      </StickyPageHeader>
 
       {/* Overview tab */}
       {activeTab === 'overview' && (

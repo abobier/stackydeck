@@ -223,6 +223,31 @@ pub fn effective_login_show_hostname(state: &AppState) -> bool {
     )
 }
 
+pub const DEFAULT_PAGE_FALLBACK: &str = "dashboard";
+pub const VALID_DEFAULT_PAGES: &[&str] = &[
+    "dashboard",
+    "apps",
+    "containers",
+    "stacks",
+    "proxy",
+    "security",
+    "settings",
+];
+
+pub fn is_valid_default_page(value: &str) -> bool {
+    VALID_DEFAULT_PAGES.contains(&value)
+}
+
+pub fn effective_default_page(state: &AppState) -> String {
+    if let Some(raw) = read_setting(&state.db, "default_page") {
+        let normalized = raw.trim().to_lowercase();
+        if is_valid_default_page(&normalized) {
+            return normalized;
+        }
+    }
+    DEFAULT_PAGE_FALLBACK.to_string()
+}
+
 pub fn effective_server_name_for_state(state: &AppState) -> String {
     if let Some(custom) = read_setting(&state.db, "server_name") {
         let t = custom.trim();
@@ -628,6 +653,7 @@ pub struct SettingsResponse {
     pub detected_hostname: String,
     pub detected_os: String,
     pub login_show_hostname: bool,
+    pub default_page: String,
     pub base_domain: String,
     pub effective_base_domain: Option<String>,
     pub ssl_email: String,
@@ -678,6 +704,7 @@ pub struct SettingsResponse {
 pub struct UpdateSettingsPayload {
     pub server_name: Option<String>,
     pub login_show_hostname: Option<bool>,
+    pub default_page: Option<String>,
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
@@ -754,6 +781,7 @@ fn build_response(
         detected_hostname,
         detected_os,
         login_show_hostname: effective_login_show_hostname(state),
+        default_page: effective_default_page(state),
         base_domain: read_setting(&state.db, "base_domain").unwrap_or_default(),
         effective_base_domain: effective_base_domain(state),
         ssl_email: read_setting(&state.db, "ssl_email").unwrap_or_default(),
@@ -807,6 +835,15 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
         if t.len() > 64 || t.chars().any(|c| c.is_control()) {
             return Err(
                 "Server name must be at most 64 characters without control characters.".to_string(),
+            );
+        }
+    }
+    if let Some(page) = p.default_page.as_deref() {
+        let t = page.trim().to_lowercase();
+        if !t.is_empty() && !is_valid_default_page(&t) {
+            return Err(
+                "Invalid default page (expected dashboard, apps, containers, stacks, proxy, security, or settings)."
+                    .to_string(),
             );
         }
     }
@@ -1105,6 +1142,22 @@ pub async fn update_settings(
     if let Some(show_host) = payload.login_show_hostname {
         let val = if show_host { "true" } else { "false" };
         if let Err(e) = write_setting(&state.db, "login_show_hostname", val) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({ "error": e })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Some(page) = payload.default_page.as_deref() {
+        let normalized = page.trim().to_lowercase();
+        let val = if normalized.is_empty() {
+            DEFAULT_PAGE_FALLBACK
+        } else {
+            normalized.as_str()
+        };
+        if let Err(e) = write_setting(&state.db, "default_page", val) {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(serde_json::json!({ "error": e })),
@@ -1675,6 +1728,38 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
+        }
+
+        for valid_page in [
+            "",
+            "dashboard",
+            "apps",
+            "containers",
+            "stacks",
+            "proxy",
+            "security",
+            "settings",
+            "  APPS  ",
+        ] {
+            assert!(
+                validate_settings_payload(&UpdateSettingsPayload {
+                    default_page: Some(valid_page.to_string()),
+                    ..Default::default()
+                })
+                .is_ok(),
+                "expected valid default_page: {valid_page}"
+            );
+        }
+
+        for bad_page in ["unknown", "../etc", "home", "dashboard;rm"] {
+            assert!(
+                validate_settings_payload(&UpdateSettingsPayload {
+                    default_page: Some(bad_page.to_string()),
+                    ..Default::default()
+                })
+                .is_err(),
+                "expected rejection for default_page: {bad_page}"
+            );
         }
     }
 
