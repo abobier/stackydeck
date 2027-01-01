@@ -2996,3 +2996,121 @@ async fn app_categories_settings_and_auto_registration() {
     .await;
     assert_eq!(st, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn app_admin_only_visibility_and_plain_usernames() {
+    let (app, _state, _dirs) = test_app("app_admin_only");
+
+    // Super-admin setup rejects a plain username without email
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/auth/setup",
+        None,
+        Some(json!({ "username": "myadmin", "password": "SuperStrongPassword1" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let sa_cookie = setup_superadmin(&app).await;
+
+    // Plain usernames (no email) work for both user and admin accounts
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({ "username": "alice", "password": "UserPassword123", "role": "user" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({ "username": "bob", "password": "AdminPassword123", "role": "admin" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+
+    let alice_cookie = login_cookie(&app, "alice", "UserPassword123").await;
+    let bob_cookie = login_cookie(&app, "bob", "AdminPassword123").await;
+
+    // Create one public (default) app and one admin-only app
+    let (st, _, pub_created) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&sa_cookie),
+        Some(json!({ "display_name": "Public App", "url": "https://pub.example.be" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let pub_key = pub_created["tile_key"].as_str().unwrap().to_string();
+
+    let (st, _, adm_created) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&sa_cookie),
+        Some(json!({
+            "display_name": "Admin Tool",
+            "url": "https://adm.example.be",
+            "admin_only": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let adm_key = adm_created["tile_key"].as_str().unwrap().to_string();
+
+    // Admins see both apps
+    let (st, _, bob_apps) = send_req(&app, Method::GET, "/api/apps", Some(&bob_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let bob_keys: Vec<&str> = bob_apps
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["tile_key"].as_str())
+        .collect();
+    assert!(bob_keys.contains(&pub_key.as_str()));
+    assert!(bob_keys.contains(&adm_key.as_str()));
+
+    // Regular user only sees public app
+    let (st, _, alice_apps) =
+        send_req(&app, Method::GET, "/api/apps", Some(&alice_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let alice_keys: Vec<&str> = alice_apps
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|t| t["tile_key"].as_str())
+        .collect();
+    assert!(alice_keys.contains(&pub_key.as_str()));
+    assert!(!alice_keys.contains(&adm_key.as_str()));
+
+    // Switching public app to admin_only hides it from regular user immediately
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/apps/{pub_key}"),
+        Some(&sa_cookie),
+        Some(json!({
+            "display_name": "Public App",
+            "url": "https://pub.example.be",
+            "admin_only": true
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, alice_apps_after) =
+        send_req(&app, Method::GET, "/api/apps", Some(&alice_cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert!(alice_apps_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|t| t["tile_key"] != pub_key));
+}

@@ -12,8 +12,20 @@ use axum::{
 };
 use chrono::Utc;
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use regex::Regex;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+
+fn superadmin_email_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^[^\s@]+@[^\s@]+\.[^\s@]{2,}$").unwrap())
+}
+
+pub fn is_valid_email(value: &str) -> bool {
+    let t = value.trim();
+    t.len() <= 128 && superadmin_email_regex().is_match(t)
+}
 
 const COOKIE_NAME: &str = "stackydeck_token";
 const TOKEN_TTL_SECS: i64 = 60 * 60 * 24 * 7; // 7 days
@@ -534,6 +546,13 @@ pub fn is_request_authenticated(state: &AppState, headers: &HeaderMap) -> bool {
         .is_some()
 }
 
+pub fn is_request_admin(state: &AppState, headers: &HeaderMap) -> bool {
+    extract_valid_token_and_claims(headers, &state.config.jwt_secret)
+        .and_then(|(_, c)| lookup_user_record(&state.db, &c.sub))
+        .map(|(_, _, role, _)| is_admin_role(&role))
+        .unwrap_or(false)
+}
+
 pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if is_fallback_404_request(&state, &headers) {
         return Json(AuthStatus {
@@ -695,6 +714,15 @@ pub async fn setup(
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": "Username must be between 3 and 128 characters." })),
+        )
+            .into_response();
+    }
+    if !is_valid_email(username) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "Super-admin account requires a valid email address (used for SSL certificates)."
+            })),
         )
             .into_response();
     }
@@ -991,11 +1019,13 @@ pub async fn create_user(
     let username = payload.username.trim().to_string();
     if username.len() < 3
         || username.len() > 128
-        || username.chars().any(|c| c.is_control())
+        || username.chars().any(|c| c.is_control() || c.is_whitespace())
     {
         return (
             StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Username must be between 3 and 128 characters." })),
+            Json(serde_json::json!({
+                "error": "Username must be between 3 and 128 characters without spaces."
+            })),
         )
             .into_response();
     }
@@ -1777,5 +1807,15 @@ mod tests {
         let (tok, claims) = extract_valid_token_and_claims(&h, secret).unwrap();
         assert_eq!(tok, valid_jwt);
         assert_eq!(claims.sub, "owner@example.be");
+    }
+
+    #[test]
+    fn validates_superadmin_email_properly() {
+        assert!(is_valid_email("owner@example.be"));
+        assert!(is_valid_email("  admin.user+ssl@sub.domain.org  "));
+        assert!(!is_valid_email("alice"));
+        assert!(!is_valid_email("alice@localhost"));
+        assert!(!is_valid_email("bad email@example.be"));
+        assert!(!is_valid_email(""));
     }
 }

@@ -232,6 +232,7 @@ interface EditFormState {
   accent: string;
   sort_order: number;
   hidden: boolean;
+  admin_only: boolean;
 }
 
 type AppSortMode = 'default' | 'name_asc' | 'name_desc' | 'created_desc' | 'created_asc';
@@ -485,6 +486,7 @@ export default function Apps({
       accent: 'violet',
       sort_order: 0,
       hidden: false,
+      admin_only: false,
     });
   };
 
@@ -510,6 +512,7 @@ export default function Apps({
       accent: tile.accent || 'sky',
       sort_order: tile.sort_order ?? 0,
       hidden: tile.hidden,
+      admin_only: Boolean(tile.admin_only),
     });
   };
 
@@ -574,6 +577,7 @@ export default function Apps({
       accent: form.accent,
       sort_order: Number(form.sort_order) || 0,
       hidden: form.hidden,
+      admin_only: form.admin_only,
     };
 
     try {
@@ -711,6 +715,15 @@ export default function Apps({
             <h3 className="truncate text-sm font-semibold text-white">
               {tile.display_name}
             </h3>
+            {canManage && tile.admin_only && (
+              <span
+                title={t('apps.adminOnlyTooltip')}
+                className="inline-flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 ring-1 ring-amber-500/30"
+              >
+                <Shield className="h-2.5 w-2.5" />
+                {t('apps.adminOnlyBadge')}
+              </span>
+            )}
             {tile.hidden && (
               <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
                 {t('apps.hiddenBadge')}
@@ -1413,6 +1426,23 @@ export default function Apps({
                   ))}
                 </div>
               </div>
+
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-800 bg-slate-950/60 p-3 text-xs hover:border-slate-700 sm:col-span-2">
+                <input
+                  type="checkbox"
+                  checked={form.admin_only}
+                  onChange={(e) => setForm({ ...form, admin_only: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500"
+                />
+                <div>
+                  <div className="font-medium text-slate-200">
+                    {t('apps.modal.adminOnlyLabel')}
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    {t('apps.modal.adminOnlyHelp')}
+                  </p>
+                </div>
+              </label>
 
               {form.tile_key !== null && (
                 <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-2">

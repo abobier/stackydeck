@@ -56,6 +56,7 @@ struct AppTileRow {
     stack_name: String,
     proxy_host_id: Option<i64>,
     hidden: bool,
+    admin_only: bool,
     sort_order: i32,
     is_custom: bool,
     created_at: i64,
@@ -83,6 +84,7 @@ pub struct AppTileView {
     pub running_containers: usize,
     pub total_containers: usize,
     pub hidden: bool,
+    pub admin_only: bool,
     pub sort_order: i32,
     pub is_custom: bool,
     pub customized: bool,
@@ -100,6 +102,7 @@ pub struct SaveAppTilePayload {
     pub category: Option<String>,
     pub proxy_host_id: Option<i64>,
     pub hidden: Option<bool>,
+    pub admin_only: Option<bool>,
     pub sort_order: Option<i32>,
 }
 
@@ -212,7 +215,7 @@ fn load_all_tiles(db: &DbPool) -> Result<Vec<AppTileRow>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom, COALESCE(NULLIF(created_at, 0), updated_at), updated_at
+            "SELECT tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom, COALESCE(NULLIF(created_at, 0), updated_at), updated_at, admin_only
              FROM app_tiles",
         )
         .map_err(|e| e.to_string())?;
@@ -235,6 +238,7 @@ fn load_all_tiles(db: &DbPool) -> Result<Vec<AppTileRow>, String> {
                 is_custom: row.get::<_, i64>(12)? != 0,
                 created_at: row.get(13)?,
                 updated_at: row.get(14)?,
+                admin_only: row.get::<_, i64>(15)? != 0,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -256,6 +260,7 @@ fn upsert_tile_row(
     stack_name: &str,
     proxy_host_id: Option<i64>,
     hidden: bool,
+    admin_only: bool,
     sort_order: i32,
     is_custom: bool,
 ) -> Result<(), String> {
@@ -272,8 +277,8 @@ fn upsert_tile_row(
 
     let effective_custom = existing_custom.map(|v| v != 0).unwrap_or(is_custom);
     conn.execute(
-        "INSERT INTO app_tiles (tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+        "INSERT INTO app_tiles (tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, admin_only, sort_order, is_custom, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT(tile_key) DO UPDATE SET
             display_name = excluded.display_name,
             description = excluded.description,
@@ -285,6 +290,7 @@ fn upsert_tile_row(
             stack_name = CASE WHEN excluded.stack_name != '' THEN excluded.stack_name ELSE app_tiles.stack_name END,
             proxy_host_id = excluded.proxy_host_id,
             hidden = excluded.hidden,
+            admin_only = excluded.admin_only,
             sort_order = excluded.sort_order,
             is_custom = excluded.is_custom,
             created_at = CASE WHEN app_tiles.created_at > 0 THEN app_tiles.created_at ELSE excluded.created_at END,
@@ -301,6 +307,7 @@ fn upsert_tile_row(
             stack_name,
             proxy_host_id,
             if hidden { 1 } else { 0 },
+            if admin_only { 1 } else { 0 },
             sort_order,
             if effective_custom { 1 } else { 0 },
             now,
@@ -551,6 +558,7 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             running_containers: running,
             total_containers: total,
             hidden: saved.map(|r| r.hidden).unwrap_or(false),
+            admin_only: saved.map(|r| r.admin_only).unwrap_or(false),
             sort_order: saved.map(|r| r.sort_order).unwrap_or(0),
             is_custom: false,
             customized: saved.is_some(),
@@ -627,6 +635,7 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             running_containers: running,
             total_containers: total,
             hidden: saved.map(|r| r.hidden).unwrap_or(false),
+            admin_only: saved.map(|r| r.admin_only).unwrap_or(false),
             sort_order: saved.map(|r| r.sort_order).unwrap_or(0),
             is_custom: false,
             customized: saved.is_some(),
@@ -687,6 +696,7 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             running_containers: 0,
             total_containers: 0,
             hidden: row.hidden,
+            admin_only: row.admin_only,
             sort_order: row.sort_order,
             is_custom: true,
             customized: true,
@@ -703,8 +713,14 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
     tiles
 }
 
-pub async fn list_apps(State(state): State<AppState>) -> Response {
-    Json(build_app_tiles(&state).await).into_response()
+pub async fn list_apps(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let is_admin = crate::auth::is_request_admin(&state, &headers);
+    let tiles: Vec<AppTileView> = build_app_tiles(&state)
+        .await
+        .into_iter()
+        .filter(|t| is_admin || (!t.admin_only && !t.hidden))
+        .collect();
+    Json(tiles).into_response()
 }
 
 pub async fn list_app_categories(State(state): State<AppState>) -> Response {
@@ -728,10 +744,11 @@ pub async fn list_homepage_apps(State(state): State<AppState>, headers: HeaderMa
         )
             .into_response();
     }
+    let is_admin = crate::auth::is_request_admin(&state, &headers);
     let tiles: Vec<AppTileView> = build_app_tiles(&state)
         .await
         .into_iter()
-        .filter(|t| !t.hidden)
+        .filter(|t| !t.hidden && (is_admin || !t.admin_only))
         .collect();
     ([(header::CACHE_CONTROL, "no-store")], Json(tiles)).into_response()
 }
@@ -815,6 +832,7 @@ pub async fn create_app_tile(
         "",
         payload.proxy_host_id,
         payload.hidden.unwrap_or(false),
+        payload.admin_only.unwrap_or(false),
         payload.sort_order.unwrap_or(0),
         true,
     ) {
@@ -909,6 +927,7 @@ pub async fn save_app_tile(
         stack_name,
         payload.proxy_host_id,
         payload.hidden.unwrap_or(false),
+        payload.admin_only.unwrap_or(false),
         payload.sort_order.unwrap_or(0),
         is_custom,
     ) {
@@ -988,6 +1007,7 @@ mod tests {
             "uptime-kuma",
             Some(2),
             false,
+            false,
             10,
             false,
         )
@@ -998,6 +1018,7 @@ mod tests {
         assert_eq!(rows[0].display_name, "Monitoring");
         assert_eq!(rows[0].proxy_host_id, Some(2));
         assert_eq!(rows[0].sort_order, 10);
+        assert!(!rows[0].admin_only);
         assert!(rows[0].created_at > 0);
         let original_created_at = rows[0].created_at;
 
@@ -1023,12 +1044,14 @@ mod tests {
             "uptime-kuma",
             Some(2),
             false,
+            true,
             10,
             false,
         )
         .unwrap();
         let rows_after = load_all_tiles(&pool).unwrap();
         assert_eq!(rows_after[0].display_name, "Monitoring v2");
+        assert!(rows_after[0].admin_only);
         assert_eq!(rows_after[0].created_at, 1700000000);
         assert_ne!(original_created_at, 0);
 

@@ -2,6 +2,15 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.15]
+- **Per-app admin-only access control (`admin_only`)**:
+  - Adds `admin_only` column to `app_tiles` with idempotent migration (`backend/src/db.rs`; defaults to `0` so all apps remain visible to both admins and regular users by default).
+  - Adds `is_request_admin` (`backend/src/auth.rs`), persists `admin_only` on create/update, and enforces visibility filtering server-side on `GET /api/apps` and `GET /api/homepage/apps` (`backend/src/apps.rs`).
+  - Adds a **Restrict to administrators only** checkbox in the Add/Edit App modal and an amber **Admin** badge visible only to admins (`frontend/src/pages/Apps.tsx`, `frontend/src/types.ts`).
+- **Plain usernames allowed for admin/user accounts (super-admin email required)**:
+  - Enforces a valid email address in `POST /api/auth/setup` (`superadmin`, used for SSL certificates) via `is_valid_email`, while allowing plain usernames without email (3–128 chars, no spaces/control chars) in `POST /api/users` (`backend/src/auth.rs`), with unit tests and integration test `app_admin_only_visibility_and_plain_usernames` (`backend/src/integration_tests.rs`).
+  - Updates user creation (`frontend/src/pages/Settings.tsx`) and initial setup/sign-in (`frontend/src/App.tsx`) labels, placeholders, and hints across all 5 locales (`en`, `fr`, `es`, `it`, `de`; `1170 / 1170` keys).
+
 ## [v0.9.14]
 - **Fix borrow lifetime in `apply_app_category_renames`** (`backend/src/settings.rs`): binds the collected `Vec` before dropping `stmt` (fixes `E0597` from `v0.9.13` CI build). Includes all `v0.9.13` changes (right-aligned Apps sort selector, **Uncategorized** / **Sans catégorie** label, and inline category renaming in Settings).
 

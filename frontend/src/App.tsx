@@ -602,16 +602,26 @@ export default function App() {
           <div className="space-y-3">
             <div>
               <label className="mb-1 block text-xs text-slate-400">
-                {t('shell.auth.username')}
+                {auth.initialized ? t('shell.auth.username') : t('shell.auth.setupEmailLabel')}
               </label>
               <input
                 required
+                type={auth.initialized ? 'text' : 'email'}
                 autoComplete="username"
-                placeholder={t('shell.auth.usernamePlaceholder')}
+                placeholder={
+                  auth.initialized
+                    ? t('shell.auth.usernamePlaceholder')
+                    : t('shell.auth.setupEmailPlaceholder')
+                }
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
               />
+              {!auth.initialized && (
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {t('shell.auth.setupEmailHelp')}
+                </p>
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs text-slate-400">

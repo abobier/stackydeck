@@ -481,6 +481,7 @@ export interface AppTile {
   running_containers: number;
   total_containers: number;
   hidden: boolean;
+  admin_only?: boolean;
   sort_order: number;
   is_custom: boolean;
   customized: boolean;

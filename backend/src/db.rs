@@ -92,6 +92,7 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             stack_name TEXT NOT NULL DEFAULT '',
             proxy_host_id INTEGER,
             hidden INTEGER NOT NULL DEFAULT 0,
+            admin_only INTEGER NOT NULL DEFAULT 0,
             sort_order INTEGER NOT NULL DEFAULT 0,
             is_custom INTEGER NOT NULL DEFAULT 0,
             created_at INTEGER NOT NULL DEFAULT 0,
@@ -138,6 +139,10 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
     );
     let _ = conn.execute(
         "UPDATE app_tiles SET created_at = updated_at WHERE created_at = 0 AND updated_at > 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE app_tiles ADD COLUMN admin_only INTEGER NOT NULL DEFAULT 0",
         [],
     );
 
