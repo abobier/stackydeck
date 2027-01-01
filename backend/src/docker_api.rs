@@ -1116,25 +1116,63 @@ pub async fn check_container_updates(
         .into_response()
 }
 
-pub async fn update_container(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Response {
-    let Some(docker) = state.docker.as_ref() else {
-        return docker_error("Docker daemon unavailable.");
-    };
+#[derive(Deserialize, Debug, Clone)]
+pub struct BulkContainerActionPayload {
+    pub ids: Vec<String>,
+    pub action: String,
+}
 
-    if BULK_UPDATE_IN_PROGRESS.load(Ordering::SeqCst) {
-        return (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({
-                "error": "A bulk container update is currently in progress."
-            })),
-        )
-            .into_response();
+fn normalize_bulk_container_ids(ids: &[String]) -> Result<Vec<String>, String> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for raw in ids {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if seen.insert(trimmed.to_string()) {
+            out.push(trimmed.to_string());
+        }
     }
+    if out.is_empty() {
+        return Err("Select at least one container.".to_string());
+    }
+    if out.len() > 200 {
+        return Err("Too many containers selected (max 200).".to_string());
+    }
+    Ok(out)
+}
 
-    let inspect = match docker.inspect_container(&id, None).await {
+fn validate_bulk_container_action(raw: &str) -> Result<&'static str, String> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "start" => Ok("start"),
+        "stop" => Ok("stop"),
+        "restart" => Ok("restart"),
+        "update" => Ok("update"),
+        "delete" => Ok("delete"),
+        other => Err(format!(
+            "Invalid bulk container action '{other}'. Expected start, stop, restart, update, or delete."
+        )),
+    }
+}
+
+struct SingleUpdateResult {
+    ok: bool,
+    name: String,
+    image: String,
+    mode: &'static str,
+    command: String,
+    lines: Vec<String>,
+    http_status: Option<StatusCode>,
+    error: Option<String>,
+}
+
+async fn update_single_container_internal(
+    state: &AppState,
+    docker: &bollard::Docker,
+    id: &str,
+) -> SingleUpdateResult {
+    let inspect = match docker.inspect_container(id, None).await {
         Ok(i) => i,
         Err(e) => {
             let msg = e.to_string();
@@ -1143,19 +1181,25 @@ pub async fn update_container(
             } else {
                 StatusCode::BAD_GATEWAY
             };
-            return (
-                status,
-                Json(serde_json::json!({ "error": format!("Failed to inspect container: {msg}") })),
-            )
-                .into_response();
+            let err = format!("Failed to inspect container: {msg}");
+            return SingleUpdateResult {
+                ok: false,
+                name: id.to_string(),
+                image: String::new(),
+                mode: "unknown",
+                command: String::new(),
+                lines: vec![format!("ERROR: {err}")],
+                http_status: Some(status),
+                error: Some(err),
+            };
         }
     };
 
-    let canonical_id = inspect.id.clone().unwrap_or_else(|| id.clone());
+    let canonical_id = inspect.id.clone().unwrap_or_else(|| id.to_string());
     let name = inspect
         .name
         .as_deref()
-        .unwrap_or(&id)
+        .unwrap_or(id)
         .trim_start_matches('/')
         .to_string();
     let labels = inspect
@@ -1175,15 +1219,19 @@ pub async fn update_container(
         .unwrap_or_default();
 
     if is_system_container(&name, stack.as_deref(), &state.config) {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(serde_json::json!({
-                "error": format!(
-                    "Container '{name}' is a protected StackyDeck system container and cannot be updated here."
-                )
-            })),
-        )
-            .into_response();
+        let err = format!(
+            "Container '{name}' is a protected StackyDeck system container and cannot be updated here."
+        );
+        return SingleUpdateResult {
+            ok: false,
+            name,
+            image,
+            mode: "protected",
+            command: String::new(),
+            lines: vec![format!("ERROR: {err}")],
+            http_status: Some(StatusCode::FORBIDDEN),
+            error: Some(err),
+        };
     }
 
     {
@@ -1192,16 +1240,32 @@ pub async fn update_container(
             .lock()
         {
             Ok(g) => g,
-            Err(_) => return docker_error("Internal lock error."),
+            Err(_) => {
+                let err = "Internal lock error.".to_string();
+                return SingleUpdateResult {
+                    ok: false,
+                    name,
+                    image,
+                    mode: "unknown",
+                    command: String::new(),
+                    lines: vec![format!("ERROR: {err}")],
+                    http_status: Some(StatusCode::BAD_GATEWAY),
+                    error: Some(err),
+                };
+            }
         };
         if !set.insert(canonical_id.clone()) {
-            return (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({
-                    "error": format!("Container '{name}' is already being updated.")
-                })),
-            )
-                .into_response();
+            let err = format!("Container '{name}' is already being updated.");
+            return SingleUpdateResult {
+                ok: false,
+                name,
+                image,
+                mode: "busy",
+                command: String::new(),
+                lines: vec![format!("ERROR: {err}")],
+                http_status: Some(StatusCode::CONFLICT),
+                error: Some(err),
+            };
         }
     }
     let _guard = ContainerUpdateGuard(canonical_id.clone());
@@ -1212,7 +1276,7 @@ pub async fn update_container(
                 && !crate::stacks::is_system_stack(s)
                 && is_valid_compose_service_name(svc) =>
         {
-            let dir = crate::settings::effective_stacks_dir(&state).join(s);
+            let dir = crate::settings::effective_stacks_dir(state).join(s);
             if crate::stacks::find_compose_file(&dir).is_some() {
                 Some((s.to_string(), svc.to_string(), dir))
             } else {
@@ -1228,7 +1292,7 @@ pub async fn update_container(
             "docker compose -p {stack_name} pull {svc_name} && docker compose -p {stack_name} up -d --no-deps {svc_name}"
         );
         lines.push(format!("=== Stack: {stack_name} / Service: {svc_name} ==="));
-        match crate::stacks::run_compose_cmd(&state, &stack_dir, &stack_name, &["pull", &svc_name])
+        match crate::stacks::run_compose_cmd(state, &stack_dir, &stack_name, &["pull", &svc_name])
             .await
         {
             Ok(out) => {
@@ -1236,7 +1300,7 @@ pub async fn update_container(
                     lines.push(out);
                 }
                 match crate::stacks::run_compose_cmd(
-                    &state,
+                    state,
                     &stack_dir,
                     &stack_name,
                     &["up", "-d", "--no-deps", &svc_name],
@@ -1327,14 +1391,287 @@ pub async fn update_container(
         }
     };
 
+    SingleUpdateResult {
+        ok,
+        name,
+        image,
+        mode,
+        command,
+        lines,
+        http_status: None,
+        error: None,
+    }
+}
+
+pub async fn update_container(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Response {
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    if BULK_UPDATE_IN_PROGRESS.load(Ordering::SeqCst) {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({
+                "error": "A bulk container update is currently in progress."
+            })),
+        )
+            .into_response();
+    }
+
+    let res = update_single_container_internal(&state, docker, &id).await;
+    if let Some(status) = res.http_status {
+        return (
+            status,
+            Json(serde_json::json!({
+                "error": res.error.unwrap_or_else(|| "Container update failed.".to_string())
+            })),
+        )
+            .into_response();
+    }
+
     invalidate_container_updates_cache();
 
     Json(serde_json::json!({
-        "ok": ok,
-        "container": name,
-        "image": image,
-        "mode": mode,
+        "ok": res.ok,
+        "container": res.name,
+        "image": res.image,
+        "mode": res.mode,
+        "command": res.command,
+        "output": res.lines.join("\n"),
+    }))
+    .into_response()
+}
+
+pub async fn bulk_container_action(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkContainerActionPayload>,
+) -> Response {
+    let action = match validate_bulk_container_action(&payload.action) {
+        Ok(a) => a,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+    let ids = match normalize_bulk_container_ids(&payload.ids) {
+        Ok(v) => v,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    let Some(docker) = state.docker.as_ref() else {
+        return docker_error("Docker daemon unavailable.");
+    };
+
+    let count = ids.len();
+    let command = match action {
+        "start" => format!("docker start <{count} container(s)>"),
+        "stop" => format!("docker stop <{count} container(s)>"),
+        "restart" => format!("docker restart <{count} container(s)>"),
+        "delete" => format!("docker rm -f <{count} container(s)>"),
+        "update" => format!("docker compose pull/up & docker pull/restart ({count} container(s))"),
+        _ => String::new(),
+    };
+
+    let mut lines: Vec<String> = Vec::new();
+    let mut succeeded: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    if action == "update" {
+        if BULK_UPDATE_IN_PROGRESS
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({
+                    "error": "A bulk container update is already in progress."
+                })),
+            )
+                .into_response();
+        }
+        let _guard = FlagGuard(&BULK_UPDATE_IN_PROGRESS);
+
+        for id in &ids {
+            let res = update_single_container_internal(&state, docker, id).await;
+            lines.extend(res.lines);
+            if res.ok {
+                succeeded.push(res.name);
+            } else {
+                errors.push(
+                    res.error
+                        .unwrap_or_else(|| format!("Failed to update container '{}'.", res.name)),
+                );
+            }
+        }
+        invalidate_container_updates_cache();
+    } else {
+        let config = &state.config;
+        let results: Vec<(Option<String>, Option<String>, Option<String>, Vec<String>)> =
+            stream::iter(ids.into_iter())
+                .map(|id| {
+                    let docker = docker.clone();
+                    async move {
+                        let mut item_lines = Vec::new();
+                        let inspect = match docker.inspect_container(&id, None).await {
+                            Ok(i) => i,
+                            Err(e) => {
+                                let msg = format!("[{id}] inspect failed: {e}");
+                                item_lines.push(format!("ERROR: {msg}"));
+                                return (None, None, Some(msg), item_lines);
+                            }
+                        };
+                        let name = inspect
+                            .name
+                            .as_deref()
+                            .unwrap_or(&id)
+                            .trim_start_matches('/')
+                            .to_string();
+                        let stack = inspect
+                            .config
+                            .as_ref()
+                            .and_then(|c| c.labels.as_ref())
+                            .and_then(|l| l.get("com.docker.compose.project"))
+                            .map(String::as_str);
+                        if is_system_container(&name, stack, config) {
+                            let msg = format!(
+                                "Container '{name}' is a protected StackyDeck system container (skipped)."
+                            );
+                            item_lines.push(format!("SKIPPED: {msg}"));
+                            return (None, None, Some(msg), item_lines);
+                        }
+                        let running = inspect
+                            .state
+                            .as_ref()
+                            .and_then(|s| s.running)
+                            .unwrap_or(false);
+                        match action {
+                            "start" => {
+                                if running {
+                                    item_lines.push(format!("[{name}] Already running (skipped)."));
+                                    (None, Some(name), None, item_lines)
+                                } else {
+                                    match docker.start_container::<String>(&id, None).await {
+                                        Ok(_) => {
+                                            item_lines.push(format!("[{name}] Started."));
+                                            (Some(name), None, None, item_lines)
+                                        }
+                                        Err(e) => {
+                                            let msg = format!("[{name}] start failed: {e}");
+                                            item_lines.push(format!("ERROR: {msg}"));
+                                            (None, None, Some(msg), item_lines)
+                                        }
+                                    }
+                                }
+                            }
+                            "stop" => {
+                                if !running {
+                                    item_lines.push(format!("[{name}] Already stopped (skipped)."));
+                                    (None, Some(name), None, item_lines)
+                                } else {
+                                    match docker
+                                        .stop_container(&id, Some(StopContainerOptions { t: 10 }))
+                                        .await
+                                    {
+                                        Ok(_) => {
+                                            item_lines.push(format!("[{name}] Stopped."));
+                                            (Some(name), None, None, item_lines)
+                                        }
+                                        Err(e) => {
+                                            let msg = format!("[{name}] stop failed: {e}");
+                                            item_lines.push(format!("ERROR: {msg}"));
+                                            (None, None, Some(msg), item_lines)
+                                        }
+                                    }
+                                }
+                            }
+                            "restart" => {
+                                match docker
+                                    .restart_container(&id, Some(RestartContainerOptions { t: 10 }))
+                                    .await
+                                {
+                                    Ok(_) => {
+                                        item_lines.push(format!("[{name}] Restarted."));
+                                        (Some(name), None, None, item_lines)
+                                    }
+                                    Err(e) => {
+                                        let msg = format!("[{name}] restart failed: {e}");
+                                        item_lines.push(format!("ERROR: {msg}"));
+                                        (None, None, Some(msg), item_lines)
+                                    }
+                                }
+                            }
+                            "delete" => {
+                                match docker
+                                    .remove_container(
+                                        &id,
+                                        Some(RemoveContainerOptions {
+                                            force: true,
+                                            ..Default::default()
+                                        }),
+                                    )
+                                    .await
+                                {
+                                    Ok(_) => {
+                                        item_lines.push(format!("[{name}] Removed."));
+                                        (Some(name), None, None, item_lines)
+                                    }
+                                    Err(e) => {
+                                        let msg = format!("[{name}] delete failed: {e}");
+                                        item_lines.push(format!("ERROR: {msg}"));
+                                        (None, None, Some(msg), item_lines)
+                                    }
+                                }
+                            }
+                            _ => (None, None, Some("Unsupported action.".to_string()), item_lines),
+                        }
+                    }
+                })
+                .buffered(4)
+                .collect()
+                .await;
+
+        for (ok_name, skip_name, err_msg, item_lines) in results {
+            lines.extend(item_lines);
+            if let Some(n) = ok_name {
+                succeeded.push(n);
+            }
+            if let Some(n) = skip_name {
+                skipped.push(n);
+            }
+            if let Some(e) = err_msg {
+                errors.push(e);
+            }
+        }
+    }
+
+    lines.push(String::new());
+    lines.push(format!(
+        "Summary: Succeeded: {} | Skipped: {} | Errors: {}",
+        succeeded.len(),
+        skipped.len(),
+        errors.len()
+    ));
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "action": action,
         "command": command,
+        "succeeded": succeeded,
+        "skipped": skipped,
+        "errors": errors,
         "output": lines.join("\n"),
     }))
     .into_response()
@@ -2022,5 +2359,29 @@ mod tests {
         assert!(!err_status.update_available);
         assert_eq!(err_status.status, "unknown");
         assert_eq!(err_status.error.as_deref(), Some("unauthorized"));
+    }
+
+    #[test]
+    fn validates_bulk_container_payloads() {
+        assert_eq!(validate_bulk_container_action("START"), Ok("start"));
+        assert_eq!(validate_bulk_container_action(" stop "), Ok("stop"));
+        assert_eq!(validate_bulk_container_action("restart"), Ok("restart"));
+        assert_eq!(validate_bulk_container_action("update"), Ok("update"));
+        assert_eq!(validate_bulk_container_action("delete"), Ok("delete"));
+        assert!(validate_bulk_container_action("kill").is_err());
+
+        assert!(normalize_bulk_container_ids(&[]).is_err());
+        assert!(normalize_bulk_container_ids(&["   ".to_string()]).is_err());
+        let deduped = normalize_bulk_container_ids(&[
+            "abc".to_string(),
+            "def".to_string(),
+            " abc ".to_string(),
+            "".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(deduped, vec!["abc", "def"]);
+
+        let too_many: Vec<String> = (0..201).map(|i| format!("c{i}")).collect();
+        assert!(normalize_bulk_container_ids(&too_many).is_err());
     }
 }

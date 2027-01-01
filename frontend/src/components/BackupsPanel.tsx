@@ -12,9 +12,19 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, formatBytes } from '../api';
+import {
+  BulkActionBar,
+  BulkConfirmModal,
+  SelectAllCheckbox,
+} from './BulkActionBar';
 import LoadingSpinner from './LoadingSpinner';
 import { getDateLocale, useI18n } from '../i18n';
-import type { BackupRecord, BackupScheduleMode, BackupsOverviewResponse } from '../types';
+import type {
+  BackupRecord,
+  BackupScheduleMode,
+  BackupsOverviewResponse,
+  BulkDeleteBackupsResponse,
+} from '../types';
 
 export default function BackupsPanel() {
   const { locale, t } = useI18n();
@@ -36,6 +46,8 @@ export default function BackupsPanel() {
   // Restore modal state
   const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null);
   const [restoreRedeploy, setRestoreRedeploy] = useState(true);
+  const [selectedRecordIds, setSelectedRecordIds] = useState<Set<number>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<BackupRecord[] | null>(null);
 
   const loadBackups = async () => {
     setLoading(true);
@@ -163,6 +175,63 @@ export default function BackupsPanel() {
 
   const dateLocale = getDateLocale(locale);
   const fullRecords = data?.full_records ?? [];
+
+  useEffect(() => {
+    setSelectedRecordIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(fullRecords.map((r) => r.id));
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [data]);
+
+  const selectedRecords = fullRecords.filter((r) => selectedRecordIds.has(r.id));
+  const allFullSelected =
+    fullRecords.length > 0 && selectedRecords.length === fullRecords.length;
+  const someFullSelected =
+    selectedRecords.length > 0 && selectedRecords.length < fullRecords.length;
+
+  const toggleFullRecord = (id: number) => {
+    setSelectedRecordIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllFullRecords = () => {
+    if (allFullSelected) setSelectedRecordIds(new Set());
+    else setSelectedRecordIds(new Set(fullRecords.map((r) => r.id)));
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!confirmBulkDelete || confirmBulkDelete.length === 0) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<BulkDeleteBackupsResponse>('/api/backups/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: confirmBulkDelete.map((r) => r.id) }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: t('backups.bulkDeleted', { count: res.deleted_count }),
+      });
+      setSelectedRecordIds(new Set());
+      setConfirmBulkDelete(null);
+      await loadBackups();
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
   const weekdayOptions = [
     { value: 1, label: t('backups.weekday.1') },
     { value: 2, label: t('backups.weekday.2') },
@@ -421,6 +490,27 @@ export default function BackupsPanel() {
           {t('backups.fullHistoryTitle')} ({fullRecords.length})
         </div>
 
+        {selectedRecords.length > 0 && (
+          <div className="border-b border-slate-800 p-3">
+            <BulkActionBar
+              count={selectedRecords.length}
+              busy={busy}
+              onClear={() => setSelectedRecordIds(new Set())}
+            >
+              <button
+                type="button"
+                disabled={busy}
+                title={t('bulk.tooltip.delete')}
+                onClick={() => setConfirmBulkDelete(selectedRecords)}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t('bulk.action.delete')}
+              </button>
+            </BulkActionBar>
+          </div>
+        )}
+
         {loading && !data ? (
           <LoadingSpinner />
         ) : fullRecords.length === 0 ? (
@@ -429,12 +519,39 @@ export default function BackupsPanel() {
           <>
             {/* Mobile cards */}
             <div className="divide-y divide-slate-800/70 lg:hidden">
-              {fullRecords.map((r) => (
-                <div key={r.id} className="space-y-2 p-3.5 text-xs">
+              <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300">
+                <SelectAllCheckbox
+                  checked={allFullSelected}
+                  indeterminate={someFullSelected}
+                  disabled={busy}
+                  title={t('bulk.selectAll')}
+                  ariaLabel={t('bulk.selectAll')}
+                  onChange={toggleAllFullRecords}
+                />
+                <span>{t('bulk.selectAll')}</span>
+              </div>
+              {fullRecords.map((r) => {
+                const isSelected = selectedRecordIds.has(r.id);
+                return (
+                <div
+                  key={r.id}
+                  className={`space-y-2 p-3.5 text-xs ${isSelected ? 'bg-sky-500/10' : ''}`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="truncate font-mono font-semibold text-white">
-                      {r.filename}
-                    </span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={busy}
+                        title={t('bulk.selectItem', { name: r.filename })}
+                        aria-label={t('bulk.selectItem', { name: r.filename })}
+                        onChange={() => toggleFullRecord(r.id)}
+                        className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                      />
+                      <span className="truncate font-mono font-semibold text-white">
+                        {r.filename}
+                      </span>
+                    </div>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                         r.status === 'ok'
@@ -497,7 +614,8 @@ export default function BackupsPanel() {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Desktop table */}
@@ -505,6 +623,16 @@ export default function BackupsPanel() {
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 uppercase text-slate-400">
                   <tr>
+                    <th className="w-10 px-4 py-2.5">
+                      <SelectAllCheckbox
+                        checked={allFullSelected}
+                        indeterminate={someFullSelected}
+                        disabled={busy || fullRecords.length === 0}
+                        title={t('bulk.selectAll')}
+                        ariaLabel={t('bulk.selectAll')}
+                        onChange={toggleAllFullRecords}
+                      />
+                    </th>
                     <th className="px-4 py-2.5">{t('backups.colArchive')}</th>
                     <th className="px-4 py-2.5">{t('backups.colDate')}</th>
                     <th className="px-4 py-2.5">{t('backups.colTrigger')}</th>
@@ -514,8 +642,24 @@ export default function BackupsPanel() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {fullRecords.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-800/40">
+                  {fullRecords.map((r) => {
+                    const isSelected = selectedRecordIds.has(r.id);
+                    return (
+                    <tr
+                      key={r.id}
+                      className={isSelected ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-slate-800/40'}
+                    >
+                      <td className="w-10 px-4 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={busy}
+                          title={t('bulk.selectItem', { name: r.filename })}
+                          aria-label={t('bulk.selectItem', { name: r.filename })}
+                          onChange={() => toggleFullRecord(r.id)}
+                          className="h-4 w-4 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                        />
+                      </td>
                       <td className="px-4 py-2.5 font-mono font-semibold text-white">
                         {r.filename}
                       </td>
@@ -582,13 +726,27 @@ export default function BackupsPanel() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
           </>
         )}
       </div>
+
+      {confirmBulkDelete && (
+        <BulkConfirmModal
+          title={t('backups.bulkDeleteTitle', { count: confirmBulkDelete.length })}
+          description={t('backups.bulkDeleteDesc', { count: confirmBulkDelete.length })}
+          items={confirmBulkDelete.map((r) => r.filename)}
+          confirmLabel={t('backups.bulkDeleteConfirm', { count: confirmBulkDelete.length })}
+          confirmVariant="danger"
+          busy={busy}
+          onConfirm={handleConfirmBulkDelete}
+          onClose={() => setConfirmBulkDelete(null)}
+        />
+      )}
 
       {/* Full restore confirmation modal */}
       {restoreTarget && (

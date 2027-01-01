@@ -23,6 +23,11 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import DomainMigrationModal from '../components/DomainMigrationModal';
+import {
+  BulkActionBar,
+  BulkConfirmModal,
+  SelectAllCheckbox,
+} from '../components/BulkActionBar';
 import ExecutionOutputModal, {
   type ExecutionOutputState,
 } from '../components/ExecutionOutputModal';
@@ -30,6 +35,7 @@ import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
 import type {
   BaseDomainMigrationInfo,
+  BulkProxyActionResponse,
   ContainerInfo,
   ProxyFail2banInfo,
   ProxyHost,
@@ -253,6 +259,41 @@ export default function Proxy({
   const [fail2banInfo, setFail2banInfo] = useState<ProxyFail2banInfo | null>(null);
   const [showFail2banModal, setShowFail2banModal] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [selectedHostIds, setSelectedHostIds] = useState<Set<number>>(new Set());
+  const [selectedRedirectIds, setSelectedRedirectIds] = useState<Set<number>>(new Set());
+  const [confirmBulkHostsDelete, setConfirmBulkHostsDelete] = useState<ProxyHost[] | null>(null);
+  const [confirmBulkRedirectsDelete, setConfirmBulkRedirectsDelete] = useState<
+    RedirectHost[] | null
+  >(null);
+
+  useEffect(() => {
+    setSelectedHostIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(hosts.filter((h) => !h.is_protected).map((h) => h.id));
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [hosts]);
+
+  useEffect(() => {
+    setSelectedRedirectIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(redirects.map((r) => r.id));
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [redirects]);
 
   const copySnippet = async (key: string, text: string) => {
     try {
@@ -673,14 +714,147 @@ export default function Proxy({
   const userHosts = hosts.filter((h) => !h.is_protected);
   const protectedHosts = hosts.filter((h) => h.is_protected);
 
-  const renderHostMobileCards = (list: ProxyHost[]) => (
+  const selectedUserHosts = userHosts.filter((h) => selectedHostIds.has(h.id));
+  const allUserHostsSelected =
+    userHosts.length > 0 && selectedUserHosts.length === userHosts.length;
+  const someUserHostsSelected =
+    selectedUserHosts.length > 0 && selectedUserHosts.length < userHosts.length;
+
+  const selectedRedirects = redirects.filter((r) => selectedRedirectIds.has(r.id));
+  const allRedirectsSelected =
+    redirects.length > 0 && selectedRedirects.length === redirects.length;
+  const someRedirectsSelected =
+    selectedRedirects.length > 0 && selectedRedirects.length < redirects.length;
+
+  const toggleSelectHost = (id: number) => {
+    setSelectedHostIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllHosts = () => {
+    if (allUserHostsSelected) setSelectedHostIds(new Set());
+    else setSelectedHostIds(new Set(userHosts.map((h) => h.id)));
+  };
+
+  const toggleSelectRedirect = (id: number) => {
+    setSelectedRedirectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllRedirects = () => {
+    if (allRedirectsSelected) setSelectedRedirectIds(new Set());
+    else setSelectedRedirectIds(new Set(redirects.map((r) => r.id)));
+  };
+
+  const handleBulkHostsAction = async (
+    action: 'enable' | 'disable' | 'delete',
+    targets: ProxyHost[]
+  ) => {
+    if (targets.length === 0) return;
+    setConfirmBulkHostsDelete(null);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<BulkProxyActionResponse>('/api/proxy/hosts/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ ids: targets.map((h) => h.id), action }),
+      });
+      const baseMsg =
+        action === 'enable'
+          ? t('proxy.bulk.enabledOk', { count: res.count })
+          : action === 'disable'
+            ? t('proxy.bulk.disabledOk', { count: res.count })
+            : t('proxy.bulk.deletedOk', { count: res.count });
+      setFeedback({
+        type: res.errors.length > 0 ? 'err' : 'ok',
+        text: res.errors.length > 0 ? `${baseMsg}\n${res.errors.join('\n')}` : baseMsg,
+      });
+      if (action === 'delete') setSelectedHostIds(new Set());
+      await loadAll();
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkRedirectsAction = async (
+    action: 'enable' | 'disable' | 'delete',
+    targets: RedirectHost[]
+  ) => {
+    if (targets.length === 0) return;
+    setConfirmBulkRedirectsDelete(null);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<BulkProxyActionResponse>('/api/proxy/redirects/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ ids: targets.map((r) => r.id), action }),
+      });
+      const baseMsg =
+        action === 'enable'
+          ? t('proxy.bulk.enabledOk', { count: res.count })
+          : action === 'disable'
+            ? t('proxy.bulk.disabledOk', { count: res.count })
+            : t('proxy.bulk.deletedOk', { count: res.count });
+      setFeedback({
+        type: res.errors.length > 0 ? 'err' : 'ok',
+        text: res.errors.length > 0 ? `${baseMsg}\n${res.errors.join('\n')}` : baseMsg,
+      });
+      if (action === 'delete') setSelectedRedirectIds(new Set());
+      await loadAll();
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderHostMobileCards = (list: ProxyHost[], selectable = false) => (
     <div className="divide-y divide-slate-800/70 lg:hidden">
+      {selectable && list.length > 0 && (
+        <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300">
+          <SelectAllCheckbox
+            checked={allUserHostsSelected}
+            indeterminate={someUserHostsSelected}
+            disabled={busy}
+            title={t('bulk.selectAll')}
+            ariaLabel={t('bulk.selectAll')}
+            onChange={toggleSelectAllHosts}
+          />
+          <span>{t('bulk.selectAll')}</span>
+        </div>
+      )}
       {list.map((h) => {
         const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
+        const isSelected = selectable && selectedHostIds.has(h.id);
         return (
-          <div key={h.id} className="space-y-2.5 p-3.5 text-xs">
+          <div
+            key={h.id}
+            className={`space-y-2.5 p-3.5 text-xs ${isSelected ? 'bg-sky-500/10' : ''}`}
+          >
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="flex min-w-0 flex-wrap gap-1.5">
+              <div className="flex min-w-0 items-start gap-2">
+                {selectable && (
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    disabled={busy}
+                    title={t('bulk.selectItem', { name: h.domains.join(', ') })}
+                    aria-label={t('bulk.selectItem', { name: h.domains.join(', ') })}
+                    onChange={() => toggleSelectHost(h.id)}
+                    className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                )}
+                <div className="flex min-w-0 flex-wrap gap-1.5">
                 {h.domains.map((d) => (
                   <a
                     key={d}
@@ -701,6 +875,7 @@ export default function Proxy({
                     {t('proxy.protectedBadge')}
                   </span>
                 )}
+                </div>
               </div>
               <span
                 className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] ${
@@ -791,11 +966,23 @@ export default function Proxy({
     </div>
   );
 
-  const renderHostTable = (list: ProxyHost[]) => (
+  const renderHostTable = (list: ProxyHost[], selectable = false) => (
     <div className="hidden overflow-x-auto lg:block">
       <table className="w-full text-left text-sm">
         <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
           <tr>
+            {selectable && (
+              <th className="w-10 px-4 py-3">
+                <SelectAllCheckbox
+                  checked={allUserHostsSelected}
+                  indeterminate={someUserHostsSelected}
+                  disabled={busy || list.length === 0}
+                  title={t('bulk.selectAll')}
+                  ariaLabel={t('bulk.selectAll')}
+                  onChange={toggleSelectAllHosts}
+                />
+              </th>
+            )}
             <th className="px-4 py-3">{t('proxy.colDomains')}</th>
             <th className="px-4 py-3">{t('proxy.colDestination')}</th>
             <th className="px-4 py-3">{t('proxy.colSsl')}</th>
@@ -806,8 +993,25 @@ export default function Proxy({
         <tbody className="divide-y divide-slate-800/70">
           {list.map((h) => {
             const proto = h.ssl_enabled && h.cert_exists ? 'https' : 'http';
+            const isSelected = selectable && selectedHostIds.has(h.id);
             return (
-              <tr key={h.id} className="hover:bg-slate-800/40">
+              <tr
+                key={h.id}
+                className={isSelected ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-slate-800/40'}
+              >
+                {selectable && (
+                  <td className="w-10 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      disabled={busy}
+                      title={t('bulk.selectItem', { name: h.domains.join(', ') })}
+                      aria-label={t('bulk.selectItem', { name: h.domains.join(', ') })}
+                      onChange={() => toggleSelectHost(h.id)}
+                      className="h-4 w-4 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                    />
+                  </td>
+                )}
                 <td className="px-4 py-3">
                   <div className="flex flex-wrap gap-1.5">
                     {h.domains.map((d) => (
@@ -1211,6 +1415,42 @@ export default function Proxy({
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
                 {t('proxy.section.user')} ({userHosts.length})
               </h3>
+              <BulkActionBar
+                count={selectedUserHosts.length}
+                busy={busy}
+                onClear={() => setSelectedHostIds(new Set())}
+              >
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('bulk.tooltip.enable')}
+                  onClick={() => handleBulkHostsAction('enable', selectedUserHosts)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {t('bulk.action.enable')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('bulk.tooltip.disable')}
+                  onClick={() => handleBulkHostsAction('disable', selectedUserHosts)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  {t('bulk.action.disable')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('bulk.tooltip.delete')}
+                  onClick={() => setConfirmBulkHostsDelete(selectedUserHosts)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {t('bulk.action.delete')}
+                </button>
+              </BulkActionBar>
               <div className="rounded-xl border border-slate-800 bg-slate-900/70">
                 {hosts.length === 0 ? (
                   <div className="p-8 text-center text-sm text-slate-500">{t('proxy.empty')}</div>
@@ -1220,8 +1460,8 @@ export default function Proxy({
                   </div>
                 ) : (
                   <>
-                    {renderHostMobileCards(userHosts)}
-                    {renderHostTable(userHosts)}
+                    {renderHostMobileCards(userHosts, true)}
+                    {renderHostTable(userHosts, true)}
                   </>
                 )}
               </div>
@@ -1248,6 +1488,43 @@ export default function Proxy({
           </div>
         )
       ) : (
+        <div className="space-y-3">
+          <BulkActionBar
+            count={selectedRedirects.length}
+            busy={busy}
+            onClear={() => setSelectedRedirectIds(new Set())}
+          >
+            <button
+              type="button"
+              disabled={busy}
+              title={t('bulk.tooltip.enable')}
+              onClick={() => handleBulkRedirectsAction('enable', selectedRedirects)}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" />
+              {t('bulk.action.enable')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              title={t('bulk.tooltip.disable')}
+              onClick={() => handleBulkRedirectsAction('disable', selectedRedirects)}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+            >
+              <X className="h-3.5 w-3.5" />
+              {t('bulk.action.disable')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              title={t('bulk.tooltip.delete')}
+              onClick={() => setConfirmBulkRedirectsDelete(selectedRedirects)}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {t('bulk.action.delete')}
+            </button>
+          </BulkActionBar>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70">
           {loading && redirects.length === 0 ? (
             <LoadingSpinner />
@@ -1258,12 +1535,37 @@ export default function Proxy({
           ) : (
             <>
               <div className="divide-y divide-slate-800/70 lg:hidden">
+                <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300">
+                  <SelectAllCheckbox
+                    checked={allRedirectsSelected}
+                    indeterminate={someRedirectsSelected}
+                    disabled={busy}
+                    title={t('bulk.selectAll')}
+                    ariaLabel={t('bulk.selectAll')}
+                    onChange={toggleSelectAllRedirects}
+                  />
+                  <span>{t('bulk.selectAll')}</span>
+                </div>
                 {redirects.map((r) => {
                   const proto = r.ssl_enabled && r.cert_exists ? 'https' : 'http';
                   const destUrl = `${r.forward_scheme}://${r.forward_domain}${r.preserve_path ? '$request_uri' : ''}`;
+                  const isSelected = selectedRedirectIds.has(r.id);
                   return (
-                    <div key={r.id} className="space-y-2.5 p-3.5 text-xs">
-                      <div className="flex flex-wrap gap-1.5">
+                    <div
+                      key={r.id}
+                      className={`space-y-2.5 p-3.5 text-xs ${isSelected ? 'bg-sky-500/10' : ''}`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={busy}
+                          title={t('bulk.selectItem', { name: r.domains.join(', ') })}
+                          aria-label={t('bulk.selectItem', { name: r.domains.join(', ') })}
+                          onChange={() => toggleSelectRedirect(r.id)}
+                          className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                        />
+                        <div className="flex flex-wrap gap-1.5">
                         {r.domains.map((d) => (
                           <a
                             key={d}
@@ -1278,6 +1580,7 @@ export default function Proxy({
                             <ExternalLink className="h-2.5 w-2.5 shrink-0 opacity-60" />
                           </a>
                         ))}
+                        </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-300">
                         <span className="rounded bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-300">
@@ -1349,6 +1652,16 @@ export default function Proxy({
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                     <tr>
+                      <th className="w-10 px-4 py-3">
+                        <SelectAllCheckbox
+                          checked={allRedirectsSelected}
+                          indeterminate={someRedirectsSelected}
+                          disabled={busy || redirects.length === 0}
+                          title={t('bulk.selectAll')}
+                          ariaLabel={t('bulk.selectAll')}
+                          onChange={toggleSelectAllRedirects}
+                        />
+                      </th>
                       <th className="px-4 py-3">{t('proxy.colDomains')}</th>
                       <th className="px-4 py-3">{t('proxy.redirects.colDestination')}</th>
                       <th className="px-4 py-3">{t('proxy.colSsl')}</th>
@@ -1360,8 +1673,23 @@ export default function Proxy({
                     {redirects.map((r) => {
                       const proto = r.ssl_enabled && r.cert_exists ? 'https' : 'http';
                       const destUrl = `${r.forward_scheme}://${r.forward_domain}${r.preserve_path ? '$request_uri' : ''}`;
+                      const isSelected = selectedRedirectIds.has(r.id);
                       return (
-                        <tr key={r.id} className="hover:bg-slate-800/40">
+                        <tr
+                          key={r.id}
+                          className={isSelected ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-slate-800/40'}
+                        >
+                          <td className="w-10 px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              disabled={busy}
+                              title={t('bulk.selectItem', { name: r.domains.join(', ') })}
+                              aria-label={t('bulk.selectItem', { name: r.domains.join(', ') })}
+                              onChange={() => toggleSelectRedirect(r.id)}
+                              className="h-4 w-4 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                            />
+                          </td>
                           <td className="px-4 py-3">
                             <div className="flex flex-wrap gap-1.5">
                               {r.domains.map((d) => (
@@ -1464,6 +1792,7 @@ export default function Proxy({
               </div>
             </>
           )}
+        </div>
         </div>
       )}
 
@@ -2268,6 +2597,38 @@ export default function Proxy({
             </div>
           </div>
         </div>
+      )}
+
+      {confirmBulkHostsDelete && (
+        <BulkConfirmModal
+          title={t('proxy.bulk.deleteTitle', { count: confirmBulkHostsDelete.length })}
+          description={t('proxy.bulk.deleteDesc', { count: confirmBulkHostsDelete.length })}
+          items={confirmBulkHostsDelete.map((h) => h.domains.join(', '))}
+          confirmLabel={t('proxy.bulk.deleteConfirm', { count: confirmBulkHostsDelete.length })}
+          confirmVariant="danger"
+          busy={busy}
+          onConfirm={() => handleBulkHostsAction('delete', confirmBulkHostsDelete)}
+          onClose={() => setConfirmBulkHostsDelete(null)}
+        />
+      )}
+
+      {confirmBulkRedirectsDelete && (
+        <BulkConfirmModal
+          title={t('proxy.redirects.bulk.deleteTitle', {
+            count: confirmBulkRedirectsDelete.length,
+          })}
+          description={t('proxy.redirects.bulk.deleteDesc', {
+            count: confirmBulkRedirectsDelete.length,
+          })}
+          items={confirmBulkRedirectsDelete.map((r) => r.domains.join(', '))}
+          confirmLabel={t('proxy.bulk.deleteConfirm', {
+            count: confirmBulkRedirectsDelete.length,
+          })}
+          confirmVariant="danger"
+          busy={busy}
+          onConfirm={() => handleBulkRedirectsAction('delete', confirmBulkRedirectsDelete)}
+          onClose={() => setConfirmBulkRedirectsDelete(null)}
+        />
       )}
 
       {execModal && (

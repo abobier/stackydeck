@@ -2436,6 +2436,134 @@ pub async fn delete_host(State(state): State<AppState>, Path(id): Path<i64>) -> 
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
+#[derive(Deserialize)]
+pub struct BulkProxyActionPayload {
+    pub ids: Vec<i64>,
+    pub action: String, // enable | disable | delete
+}
+
+fn normalize_bulk_proxy_payload(
+    payload: &BulkProxyActionPayload,
+) -> Result<(&'static str, Vec<i64>), String> {
+    let action = match payload.action.trim().to_ascii_lowercase().as_str() {
+        "enable" => "enable",
+        "disable" => "disable",
+        "delete" => "delete",
+        other => {
+            return Err(format!(
+                "Invalid bulk action '{other}'. Expected enable, disable, or delete."
+            ));
+        }
+    };
+    let mut seen = HashSet::new();
+    let mut ids = Vec::new();
+    for &id in &payload.ids {
+        if id > 0 && seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err("Select at least one item.".to_string());
+    }
+    if ids.len() > 200 {
+        return Err("Too many items selected (max 200).".to_string());
+    }
+    Ok((action, ids))
+}
+
+pub async fn bulk_hosts_action(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkProxyActionPayload>,
+) -> Response {
+    let (action, ids) = match normalize_bulk_proxy_payload(&payload) {
+        Ok(v) => v,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut backups: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut db_ids: Vec<i64> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    for id in ids {
+        match load_host_by_id(&state, id) {
+            Ok(Some(mut host)) => {
+                if host.is_protected {
+                    errors.push(format!(
+                        "Host #{id} is protected and cannot be modified in bulk."
+                    ));
+                    continue;
+                }
+                let path = conf_path(&state.config.nginx_conf_dir, id);
+                let prev = fs::read_to_string(&path).ok();
+                if action == "delete" {
+                    let _ = fs::remove_file(&path);
+                    backups.push((path, prev));
+                    db_ids.push(id);
+                } else {
+                    host.enabled = action == "enable";
+                    if let Err(e) = fs::write(&path, render_nginx_config(&host)) {
+                        errors.push(format!("Host #{id}: failed to write Nginx config: {e}"));
+                        continue;
+                    }
+                    backups.push((path, prev));
+                    db_ids.push(id);
+                }
+            }
+            Ok(None) => errors.push(format!("Host #{id} not found.")),
+            Err(e) => errors.push(format!("Host #{id}: {e}")),
+        }
+    }
+
+    if !db_ids.is_empty() {
+        if let Err(err) = test_and_reload_nginx(&state).await {
+            for (path, prev) in backups {
+                match prev {
+                    Some(old) => {
+                        let _ = fs::write(&path, old);
+                    }
+                    None => {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+            }
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response();
+        }
+
+        let now = Utc::now().timestamp();
+        if let Ok(conn) = state.db.lock() {
+            for id in &db_ids {
+                if action == "delete" {
+                    let _ = conn.execute("DELETE FROM proxy_hosts WHERE id = ?1", [id]);
+                } else {
+                    let enabled_val = if action == "enable" { 1 } else { 0 };
+                    let _ = conn.execute(
+                        "UPDATE proxy_hosts SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+                        rusqlite::params![enabled_val, now, id],
+                    );
+                }
+            }
+        }
+    }
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "action": action,
+        "count": db_ids.len(),
+        "errors": errors,
+    }))
+    .into_response()
+}
+
 pub async fn issue_ssl(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -2766,6 +2894,93 @@ pub async fn delete_redirect(State(state): State<AppState>, Path(id): Path<i64>)
     let _ = test_and_reload_nginx(&state).await;
 
     Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+pub async fn bulk_redirects_action(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkProxyActionPayload>,
+) -> Response {
+    let (action, ids) = match normalize_bulk_proxy_payload(&payload) {
+        Ok(v) => v,
+        Err(msg) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": msg })),
+            )
+                .into_response();
+        }
+    };
+
+    let mut backups: Vec<(PathBuf, Option<String>)> = Vec::new();
+    let mut db_ids: Vec<i64> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    for id in ids {
+        match load_redirect_by_id(&state, id) {
+            Ok(Some(mut redir)) => {
+                let path = redirect_conf_path(&state.config.nginx_conf_dir, id);
+                let prev = fs::read_to_string(&path).ok();
+                if action == "delete" {
+                    let _ = fs::remove_file(&path);
+                    backups.push((path, prev));
+                    db_ids.push(id);
+                } else {
+                    redir.enabled = action == "enable";
+                    if let Err(e) = fs::write(&path, render_redirect_nginx_config(&redir)) {
+                        errors.push(format!("Redirect #{id}: failed to write Nginx config: {e}"));
+                        continue;
+                    }
+                    backups.push((path, prev));
+                    db_ids.push(id);
+                }
+            }
+            Ok(None) => errors.push(format!("Redirect #{id} not found.")),
+            Err(e) => errors.push(format!("Redirect #{id}: {e}")),
+        }
+    }
+
+    if !db_ids.is_empty() {
+        if let Err(err) = test_and_reload_nginx(&state).await {
+            for (path, prev) in backups {
+                match prev {
+                    Some(old) => {
+                        let _ = fs::write(&path, old);
+                    }
+                    None => {
+                        let _ = fs::remove_file(&path);
+                    }
+                }
+            }
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response();
+        }
+
+        let now = Utc::now().timestamp();
+        if let Ok(conn) = state.db.lock() {
+            for id in &db_ids {
+                if action == "delete" {
+                    let _ = conn.execute("DELETE FROM redirect_hosts WHERE id = ?1", [id]);
+                } else {
+                    let enabled_val = if action == "enable" { 1 } else { 0 };
+                    let _ = conn.execute(
+                        "UPDATE redirect_hosts SET enabled = ?1, updated_at = ?2 WHERE id = ?3",
+                        rusqlite::params![enabled_val, now, id],
+                    );
+                }
+            }
+        }
+    }
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "action": action,
+        "count": db_ids.len(),
+        "errors": errors,
+    }))
+    .into_response()
 }
 
 pub async fn issue_redirect_ssl(

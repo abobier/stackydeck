@@ -11,11 +11,18 @@ import {
   X,
 } from 'lucide-react';
 import { AUTH_REQUIRED_EVENT, apiRequest, formatBytes } from '../api';
+import {
+  BulkActionBar,
+  BulkConfirmModal,
+  SelectAllCheckbox,
+} from './BulkActionBar';
 import LoadingSpinner from './LoadingSpinner';
 import { getDateLocale, useI18n } from '../i18n';
 import type {
   BackupRecord,
   BackupsOverviewResponse,
+  BulkDeleteBackupsResponse,
+  ExportBatchResponse,
   ImportInspectResponse,
   StackSummary,
 } from '../types';
@@ -33,9 +40,11 @@ export default function StackTransferPanel({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  // Export state
-  const [exportTarget, setExportTarget] = useState('');
+  // Export state (multi-stack)
+  const [selectedExportStacks, setSelectedExportStacks] = useState<Set<string>>(new Set());
   const [historyFilter, setHistoryFilter] = useState('__all__');
+  const [selectedRecordIds, setSelectedRecordIds] = useState<Set<number>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState<BackupRecord[] | null>(null);
 
   // Import state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -68,27 +77,89 @@ export default function StackTransferPanel({
   }, []);
 
   useEffect(() => {
-    if (!exportTarget && stacks.length > 0) {
-      setExportTarget(stacks[0].name);
-    }
-  }, [stacks, exportTarget]);
+    setSelectedExportStacks((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(stacks.map((s) => s.name));
+      let changed = false;
+      const next = new Set<string>();
+      for (const name of prev) {
+        if (valid.has(name)) next.add(name);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [stacks]);
+
+  useEffect(() => {
+    setSelectedRecordIds((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set((data?.export_records ?? []).map((r) => r.id));
+      let changed = false;
+      const next = new Set<number>();
+      for (const id of prev) {
+        if (valid.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [data]);
 
   const handleExport = async () => {
-    if (!exportTarget) return;
+    const chosen = stacks
+      .filter((s) => selectedExportStacks.has(s.name))
+      .map((s) => s.name);
+    if (chosen.length === 0) return;
     setBusy(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<{ ok: boolean; record: BackupRecord }>('/api/backups/export', {
+      const res = await apiRequest<ExportBatchResponse>('/api/backups/export-batch', {
         method: 'POST',
-        body: JSON.stringify({ stack: exportTarget }),
+        body: JSON.stringify({ stacks: chosen }),
+      });
+      if (res.errors.length > 0) {
+        setFeedback({
+          type: 'err',
+          text: t('transfer.exportBatchPartial', {
+            okCount: res.records.length,
+            errors: res.errors.join('\n'),
+          }),
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text:
+            res.records.length === 1
+              ? t('transfer.exportSuccess', {
+                  stack: res.records[0].stack_name,
+                  filename: res.records[0].filename,
+                })
+              : t('transfer.exportBatchSuccess', { count: res.records.length }),
+        });
+        setSelectedExportStacks(new Set());
+      }
+      await loadExports();
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmBulkDelete = async () => {
+    if (!confirmBulkDelete || confirmBulkDelete.length === 0) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<BulkDeleteBackupsResponse>('/api/backups/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: confirmBulkDelete.map((r) => r.id) }),
       });
       setFeedback({
         type: 'ok',
-        text: t('transfer.exportSuccess', {
-          stack: exportTarget,
-          filename: res.record.filename,
-        }),
+        text: t('backups.bulkDeleted', { count: res.deleted_count }),
       });
+      setSelectedRecordIds(new Set());
+      setConfirmBulkDelete(null);
       await loadExports();
     } catch (e: any) {
       setFeedback({ type: 'err', text: e?.message || String(e) });
@@ -256,6 +327,56 @@ export default function StackTransferPanel({
     new Set([...stacks.map((s) => s.name), ...exportsList.map((r) => r.stack_name)])
   ).sort();
 
+  const allExportStacksSelected =
+    stacks.length > 0 && selectedExportStacks.size === stacks.length;
+  const someExportStacksSelected =
+    selectedExportStacks.size > 0 && selectedExportStacks.size < stacks.length;
+
+  const toggleExportStack = (name: string) => {
+    setSelectedExportStacks((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const toggleAllExportStacks = () => {
+    if (allExportStacksSelected) {
+      setSelectedExportStacks(new Set());
+    } else {
+      setSelectedExportStacks(new Set(stacks.map((s) => s.name)));
+    }
+  };
+
+  const selectedRecords = exportsList.filter((r) => selectedRecordIds.has(r.id));
+  const visibleSelectedRecords = filteredExports.filter((r) => selectedRecordIds.has(r.id)).length;
+  const allVisibleRecordsSelected =
+    filteredExports.length > 0 && visibleSelectedRecords === filteredExports.length;
+  const someVisibleRecordsSelected =
+    visibleSelectedRecords > 0 && visibleSelectedRecords < filteredExports.length;
+
+  const toggleRecord = (id: number) => {
+    setSelectedRecordIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAllVisibleRecords = () => {
+    setSelectedRecordIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleRecordsSelected) {
+        for (const r of filteredExports) next.delete(r.id);
+      } else {
+        for (const r of filteredExports) next.add(r.id);
+      }
+      return next;
+    });
+  };
+
   const formatTimestamp = (ts: number) =>
     new Date(ts * 1000).toLocaleString(dateLocale, {
       dateStyle: 'short',
@@ -295,37 +416,78 @@ export default function StackTransferPanel({
             </h3>
             <p className="mt-0.5 text-[11px] text-slate-400">{t('transfer.exportSubtitle')}</p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={exportTarget}
-              onChange={(e) => setExportTarget(e.target.value)}
-              disabled={busy || stacks.length === 0}
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
-            >
-              {stacks.length === 0 ? (
-                <option value="">{t('transfer.noStacks')}</option>
-              ) : (
-                stacks.map((s) => (
-                  <option key={s.name} value={s.name}>
-                    {s.name}
-                  </option>
-                ))
-              )}
-            </select>
-            <button
-              type="button"
-              disabled={busy || !exportTarget}
-              title={t('transfer.tooltip.exportBtn')}
-              onClick={handleExport}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-            >
-              {busy ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              {t('transfer.exportBtn')}
-            </button>
+          <div className="space-y-2.5">
+            {stacks.length === 0 ? (
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-4 text-center text-xs text-slate-500">
+                {t('transfer.noStacks')}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-slate-800 bg-slate-950/70">
+                <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2 text-[11px] text-slate-400">
+                  <label className="inline-flex cursor-pointer items-center gap-2">
+                    <SelectAllCheckbox
+                      checked={allExportStacksSelected}
+                      indeterminate={someExportStacksSelected}
+                      disabled={busy}
+                      title={t('transfer.exportSelectAll')}
+                      ariaLabel={t('transfer.exportSelectAll')}
+                      onChange={toggleAllExportStacks}
+                    />
+                    <span>{t('transfer.exportSelectAll')}</span>
+                  </label>
+                  <span className="font-mono text-[10px]">
+                    {selectedExportStacks.size} / {stacks.length}
+                  </span>
+                </div>
+                <div className="max-h-44 divide-y divide-slate-800/60 overflow-y-auto">
+                  {stacks.map((s) => {
+                    const checked = selectedExportStacks.has(s.name);
+                    return (
+                      <label
+                        key={s.name}
+                        className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-xs ${
+                          checked ? 'bg-emerald-500/10 text-emerald-200' : 'text-slate-200 hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            disabled={busy}
+                            title={t('bulk.selectItem', { name: s.name })}
+                            aria-label={t('bulk.selectItem', { name: s.name })}
+                            onChange={() => toggleExportStack(s.name)}
+                            className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-emerald-500 focus:ring-emerald-500"
+                          />
+                          <span className="truncate font-mono">{s.name}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[10px] text-slate-400">
+                          {s.running_containers}/{s.total_containers}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={busy || selectedExportStacks.size === 0}
+                title={t('transfer.tooltip.exportBtn')}
+                onClick={handleExport}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {busy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                {selectedExportStacks.size > 1
+                  ? t('transfer.exportSelectedBtn', { count: selectedExportStacks.size })
+                  : t('transfer.exportBtn')}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -398,6 +560,27 @@ export default function StackTransferPanel({
           </div>
         </div>
 
+        {selectedRecords.length > 0 && (
+          <div className="border-b border-slate-800 p-3">
+            <BulkActionBar
+              count={selectedRecords.length}
+              busy={busy}
+              onClear={() => setSelectedRecordIds(new Set())}
+            >
+              <button
+                type="button"
+                disabled={busy}
+                title={t('bulk.tooltip.delete')}
+                onClick={() => setConfirmBulkDelete(selectedRecords)}
+                className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                {t('bulk.action.delete')}
+              </button>
+            </BulkActionBar>
+          </div>
+        )}
+
         {loading && !data ? (
           <LoadingSpinner />
         ) : filteredExports.length === 0 ? (
@@ -405,10 +588,37 @@ export default function StackTransferPanel({
         ) : (
           <>
             <div className="divide-y divide-slate-800/70 lg:hidden">
-              {filteredExports.map((r) => (
-                <div key={r.id} className="space-y-2 p-3.5 text-xs">
+              <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300">
+                <SelectAllCheckbox
+                  checked={allVisibleRecordsSelected}
+                  indeterminate={someVisibleRecordsSelected}
+                  disabled={busy}
+                  title={t('bulk.selectAll')}
+                  ariaLabel={t('bulk.selectAll')}
+                  onChange={toggleAllVisibleRecords}
+                />
+                <span>{t('bulk.selectAll')}</span>
+              </div>
+              {filteredExports.map((r) => {
+                const isSelected = selectedRecordIds.has(r.id);
+                return (
+                <div
+                  key={r.id}
+                  className={`space-y-2 p-3.5 text-xs ${isSelected ? 'bg-sky-500/10' : ''}`}
+                >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-white">{r.stack_name}</span>
+                    <div className="flex min-w-0 items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        disabled={busy}
+                        title={t('bulk.selectItem', { name: r.filename })}
+                        aria-label={t('bulk.selectItem', { name: r.filename })}
+                        onChange={() => toggleRecord(r.id)}
+                        className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                      />
+                      <span className="truncate font-mono font-semibold text-white">{r.stack_name}</span>
+                    </div>
                     <span className="font-mono text-sky-300">
                       {r.status === 'ok' ? formatBytes(r.size_bytes, locale) : '—'}
                     </span>
@@ -453,13 +663,24 @@ export default function StackTransferPanel({
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <div className="hidden overflow-x-auto lg:block">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-slate-800 uppercase text-slate-400">
                   <tr>
+                    <th className="w-10 px-4 py-2.5">
+                      <SelectAllCheckbox
+                        checked={allVisibleRecordsSelected}
+                        indeterminate={someVisibleRecordsSelected}
+                        disabled={busy || filteredExports.length === 0}
+                        title={t('bulk.selectAll')}
+                        ariaLabel={t('bulk.selectAll')}
+                        onChange={toggleAllVisibleRecords}
+                      />
+                    </th>
                     <th className="px-4 py-2.5">{t('backups.colStack')}</th>
                     <th className="px-4 py-2.5">{t('backups.colDate')}</th>
                     <th className="px-4 py-2.5">{t('backups.colSize')}</th>
@@ -468,8 +689,24 @@ export default function StackTransferPanel({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {filteredExports.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-800/40">
+                  {filteredExports.map((r) => {
+                    const isSelected = selectedRecordIds.has(r.id);
+                    return (
+                    <tr
+                      key={r.id}
+                      className={isSelected ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-slate-800/40'}
+                    >
+                      <td className="w-10 px-4 py-2.5">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={busy}
+                          title={t('bulk.selectItem', { name: r.filename })}
+                          aria-label={t('bulk.selectItem', { name: r.filename })}
+                          onChange={() => toggleRecord(r.id)}
+                          className="h-4 w-4 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                        />
+                      </td>
                       <td className="px-4 py-2.5">
                         <div className="font-mono font-semibold text-white">{r.stack_name}</div>
                         <div className="truncate font-mono text-[10px] text-slate-500">
@@ -532,7 +769,8 @@ export default function StackTransferPanel({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -698,6 +936,19 @@ export default function StackTransferPanel({
             </div>
           </form>
         </div>
+      )}
+
+      {confirmBulkDelete && (
+        <BulkConfirmModal
+          title={t('backups.bulkDeleteTitle', { count: confirmBulkDelete.length })}
+          description={t('backups.bulkDeleteDesc', { count: confirmBulkDelete.length })}
+          items={confirmBulkDelete.map((r) => r.filename)}
+          confirmLabel={t('backups.bulkDeleteConfirm', { count: confirmBulkDelete.length })}
+          confirmVariant="danger"
+          busy={busy}
+          onConfirm={handleConfirmBulkDelete}
+          onClose={() => setConfirmBulkDelete(null)}
+        />
       )}
 
       {/* Restore export confirmation modal */}

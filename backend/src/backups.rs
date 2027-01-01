@@ -973,6 +973,59 @@ pub async fn export_stack(
 }
 
 #[derive(Deserialize)]
+pub struct ExportBatchPayload {
+    pub stacks: Vec<String>,
+}
+
+pub async fn export_stacks_batch(
+    State(state): State<AppState>,
+    Json(payload): Json<ExportBatchPayload>,
+) -> Response {
+    let mut seen = BTreeSet::new();
+    let mut stack_names = Vec::new();
+    for raw in &payload.stacks {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !is_valid_stack_name(trimmed) {
+            return api_error(
+                StatusCode::BAD_REQUEST,
+                format!("Invalid stack name: '{trimmed}'."),
+            );
+        }
+        if seen.insert(trimmed.to_string()) {
+            stack_names.push(trimmed.to_string());
+        }
+    }
+    if stack_names.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "Select at least one stack to export.");
+    }
+    if stack_names.len() > 100 {
+        return api_error(StatusCode::BAD_REQUEST, "Too many stacks selected (max 100).");
+    }
+
+    let _guard = backup_lock().lock().await;
+    BACKUP_RUNNING.store(true, Ordering::SeqCst);
+    let mut records = Vec::new();
+    let mut errors = Vec::new();
+    for name in &stack_names {
+        match create_stack_export(&state, name).await {
+            Ok(rec) => records.push(rec),
+            Err(e) => errors.push(format!("{name}: {e}")),
+        }
+    }
+    BACKUP_RUNNING.store(false, Ordering::SeqCst);
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "records": records,
+        "errors": errors,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
 pub struct RunBackupPayload {
     pub stack: Option<String>,
 }
@@ -1416,6 +1469,56 @@ pub async fn delete_backup(State(state): State<AppState>, Path(id): Path<i64>) -
         let _ = conn.execute("DELETE FROM backup_records WHERE id = ?1", [id]);
     }
     Json(serde_json::json!({ "ok": true, "deleted": id })).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct BulkDeleteBackupsPayload {
+    pub ids: Vec<i64>,
+}
+
+pub async fn delete_backups_bulk(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkDeleteBackupsPayload>,
+) -> Response {
+    let mut seen = BTreeSet::new();
+    let mut ids = Vec::new();
+    for id in payload.ids {
+        if id > 0 && seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "Select at least one backup archive.");
+    }
+    if ids.len() > 500 {
+        return api_error(StatusCode::BAD_REQUEST, "Too many archives selected (max 500).");
+    }
+
+    let mut deleted_ids = Vec::new();
+    let mut missing_ids = Vec::new();
+    for id in ids {
+        match load_record_by_id(&state, id) {
+            Ok(Some(rec)) => {
+                if !rec.file_path.is_empty() {
+                    let _ = fs::remove_file(&rec.file_path);
+                }
+                if let Ok(conn) = state.db.lock() {
+                    let _ = conn.execute("DELETE FROM backup_records WHERE id = ?1", [id]);
+                }
+                deleted_ids.push(id);
+            }
+            Ok(None) => missing_ids.push(id),
+            Err(e) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        }
+    }
+
+    Json(serde_json::json!({
+        "ok": true,
+        "deleted_count": deleted_ids.len(),
+        "deleted_ids": deleted_ids,
+        "missing_ids": missing_ids,
+    }))
+    .into_response()
 }
 
 // ============================================================================

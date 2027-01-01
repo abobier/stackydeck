@@ -2,6 +2,12 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.6]
+- **Multi-selection & bulk actions across operational menus**:
+  - **Bulk API endpoints (`backend/src/{docker_api.rs, stacks.rs, backups.rs, proxy.rs, security_admin.rs, main.rs, integration_tests.rs}`)**: adds `POST /api/containers/bulk` (`start`, `stop`, `restart`, `update`, `delete` with bounded concurrency, sequential Compose updates, and system container protection), `POST /api/stacks/bulk` (`up`, `down`, `restart`, `update`, `delete` with `403` protection for `stackydeck`), `POST /api/backups/export-batch` & `POST /api/backups/bulk-delete`, `POST /api/proxy/hosts/bulk` & `POST /api/proxy/redirects/bulk` (`enable`, `disable`, `delete` with single `nginx -t && nginx -s reload` and rollback), and `POST /api/security/fail2ban/unban-bulk` & `POST /api/security/firewall/rules/bulk-delete` (descending UFW deletion + protected-port guard), plus unit and integration tests.
+  - **Shared UI & multi-select panels (`frontend/src/components/BulkActionBar.tsx`, `frontend/src/pages/{Containers,Stacks,Proxy,Security}.tsx`, `frontend/src/components/{StackTransferPanel,BackupsPanel}.tsx`, `frontend/src/types.ts`)**: adds reusable `SelectAllCheckbox`, `BulkActionBar`, and `BulkConfirmModal` components and wires multi-selection (desktop tables + mobile cards) into **Containers**, **Stacks Compose**, **Import/Export**, **Settings → Backups**, **Nginx Proxy & SSL** (hosts & redirections, excluding protected domains), and **Security** (Fail2ban banned IPs & UFW rules).
+  - **Label & translations**: renames `stacks.tabs.transfer` to **Import/Export** (**Importer/Exporter** in French, **Importar/Exportar** in Spanish, **Importa/Esporta** in Italian) and adds all bulk action translations across `en`, `fr`, `es`, `it`, and `de` (`1128 / 1128` keys).
+
 ## [v0.9.5]
 - **Full-stack backups moved to Settings & Stack Transfer (Import/Export) in Stacks Compose**:
   - **Settings → Backups (single full `.tar.gz` archive)**: moves automatic backup scheduling (`hourly`, `daily`, `weekly`, `cron`), keep-last-N retention, manual backup trigger, download, and full restore to **Settings → Backups**. Scheduled and manual full backups archive all stacks in `STACKS_DIR` into one `.tar.gz` file under `<backup_dir>/full/` with atomic rollback on restore and isolated retention that preserves per-stack exports (`backend/src/backups.rs`, `frontend/src/components/BackupsPanel.tsx`, `frontend/src/pages/Settings.tsx`).

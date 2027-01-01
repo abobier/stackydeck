@@ -2308,3 +2308,345 @@ async fn stack_backups_crud_download_restore_retention_and_schedule() {
     assert_eq!(st, StatusCode::OK);
     assert!(!std::path::Path::new(&export_path).exists());
 }
+
+#[tokio::test]
+async fn bulk_actions_endpoints_enforce_validation_rbac_and_protection() {
+    let (app, _state, dirs) = test_app("bulk_actions");
+    let sa_cookie = setup_superadmin(&app).await;
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/users",
+        Some(&sa_cookie),
+        Some(json!({
+            "username": "viewer-bulk@example.be",
+            "password": "ViewerPassword123",
+            "role": "user"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let user_cookie = login_cookie(&app, "viewer-bulk@example.be", "ViewerPassword123").await;
+
+    // Non-admin receives 403 on all bulk routes
+    for (path, body) in [
+        ("/api/containers/bulk", json!({ "ids": ["a"], "action": "stop" })),
+        ("/api/stacks/bulk", json!({ "names": ["demo"], "action": "down" })),
+        ("/api/backups/export-batch", json!({ "stacks": ["demo"] })),
+        ("/api/backups/bulk-delete", json!({ "ids": [1] })),
+        ("/api/proxy/hosts/bulk", json!({ "ids": [1], "action": "disable" })),
+        ("/api/proxy/redirects/bulk", json!({ "ids": [1], "action": "disable" })),
+        (
+            "/api/security/fail2ban/unban-bulk",
+            json!({ "items": [{ "jail": "sshd", "ip": "1.2.3.4" }] }),
+        ),
+        (
+            "/api/security/firewall/rules/bulk-delete",
+            json!({ "nums": [1], "force": false }),
+        ),
+    ] {
+        let (st, _, _) = send_req(&app, Method::POST, path, Some(&user_cookie), Some(body)).await;
+        assert_eq!(st, StatusCode::FORBIDDEN, "expected 403 for {path}");
+    }
+
+    // 1. Containers bulk validation
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [], "action": "stop" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/containers/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": ["abc"], "action": "nuke" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    // 2. Backups export-batch & bulk-delete
+    let demo_dir = dirs.stacks_dir.join("demo");
+    let notes_dir = dirs.stacks_dir.join("notes");
+    fs::create_dir_all(&demo_dir).unwrap();
+    fs::create_dir_all(&notes_dir).unwrap();
+    fs::write(demo_dir.join("compose.yaml"), "services:\n  web:\n    image: nginx:alpine\n").unwrap();
+    fs::write(notes_dir.join("compose.yaml"), "services:\n  app:\n    image: nginx:alpine\n").unwrap();
+
+    let (st, _, batch_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/export-batch",
+        Some(&sa_cookie),
+        Some(json!({ "stacks": ["demo", "notes", "demo"] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(batch_res["ok"], true);
+    let recs = batch_res["records"].as_array().unwrap();
+    assert_eq!(recs.len(), 2);
+    let id1 = recs[0]["id"].as_i64().unwrap();
+    let id2 = recs[1]["id"].as_i64().unwrap();
+    let path1 = recs[0]["file_path"].as_str().unwrap().to_string();
+    let path2 = recs[1]["file_path"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&path1).is_file());
+    assert!(std::path::Path::new(&path2).is_file());
+
+    let (st, _, del_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/backups/bulk-delete",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [id1, id2, 99999] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(del_res["deleted_count"], 2);
+    assert_eq!(del_res["missing_ids"].as_array().unwrap().len(), 1);
+    assert!(!std::path::Path::new(&path1).exists());
+    assert!(!std::path::Path::new(&path2).exists());
+
+    // 3. Stacks bulk validation & delete
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "names": ["stackydeck"], "action": "delete" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "names": ["demo"], "action": "invalid" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, stk_del) = send_req(
+        &app,
+        Method::POST,
+        "/api/stacks/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "names": ["demo", "notes"], "action": "delete" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(stk_del["ok"], true);
+    assert_eq!(stk_del["succeeded"].as_array().unwrap().len(), 2);
+    assert!(!demo_dir.exists());
+    assert!(!notes_dir.exists());
+
+    // 4. Proxy hosts & redirects bulk enable / disable / delete
+    let (st, _, h1) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["one.example.be"],
+            "scheme": "http",
+            "forward_host": "app1",
+            "forward_port": 8080
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let h1_id = h1["id"].as_i64().unwrap();
+
+    let (st, _, h2) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["two.example.be"],
+            "scheme": "http",
+            "forward_host": "app2",
+            "forward_port": 8081
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let h2_id = h2["id"].as_i64().unwrap();
+
+    let (st, _, prot) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["deck-test.example.be"],
+            "scheme": "http",
+            "forward_host": "stackydeck",
+            "forward_port": 3001
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let prot_id = prot["id"].as_i64().unwrap();
+
+    // Disable both user hosts + attempt protected host (protected skipped with error)
+    let (st, _, dis_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [h1_id, h2_id, prot_id], "action": "disable" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(dis_res["ok"], false);
+    assert_eq!(dis_res["count"], 2);
+    assert_eq!(dis_res["errors"].as_array().unwrap().len(), 1);
+
+    let (st, _, en_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [h1_id, h2_id], "action": "enable" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(en_res["ok"], true);
+    assert_eq!(en_res["count"], 2);
+
+    let (st, _, rm_res) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/hosts/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [h1_id, h2_id], "action": "delete" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(rm_res["count"], 2);
+
+    // Redirect hosts bulk
+    let (st, _, r1) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/redirects",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["old1.example.be"],
+            "forward_scheme": "https",
+            "forward_domain": "new1.example.be",
+            "http_code": 301
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let r1_id = r1["id"].as_i64().unwrap();
+
+    let (st, _, r2) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/redirects",
+        Some(&sa_cookie),
+        Some(json!({
+            "domains": ["old2.example.be"],
+            "forward_scheme": "https",
+            "forward_domain": "new2.example.be",
+            "http_code": 302
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let r2_id = r2["id"].as_i64().unwrap();
+
+    let (st, _, r_dis) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/redirects/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [r1_id, r2_id], "action": "disable" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(r_dis["count"], 2);
+
+    let (st, _, r_del) = send_req(
+        &app,
+        Method::POST,
+        "/api/proxy/redirects/bulk",
+        Some(&sa_cookie),
+        Some(json!({ "ids": [r1_id, r2_id], "action": "delete" })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(r_del["count"], 2);
+
+    // 5. Security bulk endpoints (management disabled -> 403)
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "security_management_enabled": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/fail2ban/unban-bulk",
+        Some(&sa_cookie),
+        Some(json!({ "items": [{ "jail": "sshd", "ip": "1.2.3.4" }] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/firewall/rules/bulk-delete",
+        Some(&sa_cookie),
+        Some(json!({ "nums": [1], "force": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN);
+
+    // Re-enable management -> empty/invalid payloads return 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&sa_cookie),
+        Some(json!({ "security_management_enabled": true })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/fail2ban/unban-bulk",
+        Some(&sa_cookie),
+        Some(json!({ "items": [] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+
+    let (st, _, _) = send_req(
+        &app,
+        Method::POST,
+        "/api/security/firewall/rules/bulk-delete",
+        Some(&sa_cookie),
+        Some(json!({ "nums": [0], "force": false })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}

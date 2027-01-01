@@ -116,6 +116,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
             post(docker_api::update_all_containers),
         )
         .route("/api/containers/prune", post(docker_api::prune_docker))
+        .route("/api/containers/bulk", post(docker_api::bulk_container_action))
         .route(
             "/api/containers/:id/update",
             post(docker_api::update_container),
@@ -137,6 +138,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/stacks", get(stacks::list_stacks).post(stacks::create_stack))
         .route("/api/stacks/convert-run", post(stacks::convert_run_endpoint))
         .route("/api/stacks/parse-wizard", post(stacks::parse_wizard_endpoint))
+        .route("/api/stacks/bulk", post(stacks::bulk_stack_action))
         .route(
             "/api/stacks/:name",
             get(stacks::get_stack)
@@ -151,6 +153,8 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/backups/run", post(backups::run_backup))
         .route("/api/backups/full/run", post(backups::run_full_backup))
         .route("/api/backups/export", post(backups::export_stack))
+        .route("/api/backups/export-batch", post(backups::export_stacks_batch))
+        .route("/api/backups/bulk-delete", post(backups::delete_backups_bulk))
         .route("/api/backups/schedule", put(backups::update_schedule))
         .route(
             "/api/backups/import/inspect",
@@ -166,6 +170,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/backups/:id", delete(backups::delete_backup))
         // Nginx Proxy & SSL
         .route("/api/proxy/hosts", get(proxy::list_hosts).post(proxy::create_host))
+        .route("/api/proxy/hosts/bulk", post(proxy::bulk_hosts_action))
         .route(
             "/api/proxy/hosts/:id",
             put(proxy::update_host).delete(proxy::delete_host),
@@ -175,6 +180,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
             "/api/proxy/redirects",
             get(proxy::list_redirects).post(proxy::create_redirect),
         )
+        .route("/api/proxy/redirects/bulk", post(proxy::bulk_redirects_action))
         .route(
             "/api/proxy/redirects/:id",
             put(proxy::update_redirect).delete(proxy::delete_redirect),
@@ -199,6 +205,10 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route("/api/security/fail2ban/ban", post(security_admin::fail2ban_ban))
         .route("/api/security/fail2ban/unban", post(security_admin::fail2ban_unban))
         .route(
+            "/api/security/fail2ban/unban-bulk",
+            post(security_admin::fail2ban_unban_bulk),
+        )
+        .route(
             "/api/security/fail2ban/jails/:name",
             put(security_admin::fail2ban_update_jail),
         )
@@ -221,6 +231,10 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         .route(
             "/api/security/firewall/rules",
             post(security_admin::firewall_add_rule),
+        )
+        .route(
+            "/api/security/firewall/rules/bulk-delete",
+            post(security_admin::firewall_delete_rules_bulk),
         )
         .route(
             "/api/security/firewall/rules/:num",

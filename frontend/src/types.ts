@@ -530,3 +530,42 @@ export interface ImportInspectResponse {
   size_bytes: number;
   has_compose_file: boolean;
 }
+
+export interface BulkContainerActionResponse {
+  ok: boolean;
+  action: 'start' | 'stop' | 'restart' | 'update' | 'delete' | string;
+  command: string;
+  succeeded: string[];
+  skipped: string[];
+  errors: string[];
+  output: string;
+}
+
+export interface BulkStackActionResponse {
+  ok: boolean;
+  action: 'up' | 'down' | 'restart' | 'update' | 'delete' | string;
+  command: string;
+  succeeded: string[];
+  errors: string[];
+  output: string;
+}
+
+export interface ExportBatchResponse {
+  ok: boolean;
+  records: BackupRecord[];
+  errors: string[];
+}
+
+export interface BulkDeleteBackupsResponse {
+  ok: boolean;
+  deleted_count: number;
+  deleted_ids: number[];
+  missing_ids: number[];
+}
+
+export interface BulkProxyActionResponse {
+  ok: boolean;
+  action: 'enable' | 'disable' | 'delete' | string;
+  count: number;
+  errors: string[];
+}

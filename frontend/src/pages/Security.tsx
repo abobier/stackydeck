@@ -16,6 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import {
+  BulkActionBar,
+  BulkConfirmModal,
+  SelectAllCheckbox,
+} from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { useI18n } from '../i18n';
 import type { Fail2banLiveJail, SecurityLiveConfig, SecurityStats, UfwNumberedRule } from '../types';
@@ -109,6 +114,43 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
   const [showRuleModal, setShowRuleModal] = useState(false);
   const [ruleForm, setRuleForm] = useState<RuleForm>(EMPTY_RULE_FORM);
 
+  const [selectedBanKeys, setSelectedBanKeys] = useState<Set<string>>(new Set());
+  const [confirmBulkUnban, setConfirmBulkUnban] = useState<{ jail: string; ip: string }[] | null>(
+    null
+  );
+  const [selectedRuleNums, setSelectedRuleNums] = useState<Set<number>>(new Set());
+  const [confirmBulkRulesDelete, setConfirmBulkRulesDelete] = useState<UfwNumberedRule[] | null>(
+    null
+  );
+
+  useEffect(() => {
+    setSelectedBanKeys((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set<string>();
+      for (const j of config?.fail2ban.jails ?? []) {
+        for (const ip of j.banned_ips) valid.add(`${j.name}::${ip}`);
+      }
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (valid.has(k)) next.add(k);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setSelectedRuleNums((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set((config?.firewall.rules ?? []).map((r) => r.num));
+      let changed = false;
+      const next = new Set<number>();
+      for (const n of prev) {
+        if (valid.has(n)) next.add(n);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [config]);
+
   const loadAll = async () => {
     setLoading(true);
     try {
@@ -152,6 +194,102 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
       bannedEntries.push({ jail: j.name, ip });
     }
   }
+
+  const selectedBans = bannedEntries.filter((e) => selectedBanKeys.has(`${e.jail}::${e.ip}`));
+  const allBansSelected =
+    bannedEntries.length > 0 && selectedBans.length === bannedEntries.length;
+  const someBansSelected = selectedBans.length > 0 && selectedBans.length < bannedEntries.length;
+
+  const fwRules = config?.firewall.rules ?? [];
+  const selectedRules = fwRules.filter((r) => selectedRuleNums.has(r.num));
+  const allRulesSelected = fwRules.length > 0 && selectedRules.length === fwRules.length;
+  const someRulesSelected = selectedRules.length > 0 && selectedRules.length < fwRules.length;
+
+  const toggleBan = (key: string) => {
+    setSelectedBanKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const toggleAllBans = () => {
+    if (allBansSelected) setSelectedBanKeys(new Set());
+    else setSelectedBanKeys(new Set(bannedEntries.map((e) => `${e.jail}::${e.ip}`)));
+  };
+
+  const toggleRule = (num: number) => {
+    setSelectedRuleNums((prev) => {
+      const next = new Set(prev);
+      if (next.has(num)) next.delete(num);
+      else next.add(num);
+      return next;
+    });
+  };
+
+  const toggleAllRules = () => {
+    if (allRulesSelected) setSelectedRuleNums(new Set());
+    else setSelectedRuleNums(new Set(fwRules.map((r) => r.num)));
+  };
+
+  const handleConfirmBulkUnban = async () => {
+    if (!confirmBulkUnban || confirmBulkUnban.length === 0) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; unbanned: number; errors: string[] }>(
+        '/api/security/fail2ban/unban-bulk',
+        {
+          method: 'POST',
+          body: JSON.stringify({ items: confirmBulkUnban }),
+        }
+      );
+      const base = t('security.f2b.bulk.unbannedOk', { count: res.unbanned });
+      setFeedback({
+        type: res.errors.length > 0 ? 'err' : 'ok',
+        text: res.errors.length > 0 ? `${base}\n${res.errors.join('\n')}` : base,
+      });
+      setSelectedBanKeys(new Set());
+      setConfirmBulkUnban(null);
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmBulkRulesDelete = async () => {
+    if (!confirmBulkRulesDelete || confirmBulkRulesDelete.length === 0) return;
+    const hasProtected = confirmBulkRulesDelete.some((r) => r.is_protected);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; deleted: number[]; errors: string[] }>(
+        '/api/security/firewall/rules/bulk-delete',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            nums: confirmBulkRulesDelete.map((r) => r.num),
+            force: hasProtected,
+          }),
+        }
+      );
+      const base = t('security.fw.bulk.deletedOk', { count: res.deleted.length });
+      setFeedback({
+        type: res.errors.length > 0 ? 'err' : 'ok',
+        text: res.errors.length > 0 ? `${base}\n${res.errors.join('\n')}` : base,
+      });
+      setSelectedRuleNums(new Set());
+      setConfirmBulkRulesDelete(null);
+      await loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err?.message || String(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const openEditJail = (j: Fail2banLiveJail) => {
     setEditingJail(j);
@@ -741,21 +879,71 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
 
           {/* Active Banned IPs */}
           <div className="rounded-xl border border-slate-800 bg-slate-900/70">
-            <div className="border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-300">
-              {t('security.f2b.bannedIpsTitle')} ({bannedEntries.length})
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-300">
+              <div className="flex items-center gap-2.5">
+                {!readOnly && !hostUnavailable && bannedEntries.length > 0 && (
+                  <SelectAllCheckbox
+                    checked={allBansSelected}
+                    indeterminate={someBansSelected}
+                    disabled={actionsDisabled}
+                    title={t('bulk.selectAll')}
+                    ariaLabel={t('bulk.selectAll')}
+                    onChange={toggleAllBans}
+                  />
+                )}
+                <span>
+                  {t('security.f2b.bannedIpsTitle')} ({bannedEntries.length})
+                </span>
+              </div>
             </div>
+            {!readOnly && !hostUnavailable && selectedBans.length > 0 && (
+              <div className="border-b border-slate-800 p-3">
+                <BulkActionBar
+                  count={selectedBans.length}
+                  busy={actionsDisabled}
+                  onClear={() => setSelectedBanKeys(new Set())}
+                >
+                  <button
+                    type="button"
+                    disabled={actionsDisabled}
+                    title={t('security.f2b.bulk.tooltip.unban')}
+                    onClick={() => setConfirmBulkUnban(selectedBans)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <Unlock className="h-3.5 w-3.5" />
+                    {t('security.f2b.bulk.unbanBtn')}
+                  </button>
+                </BulkActionBar>
+              </div>
+            )}
             {bannedEntries.length === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
                 {t('security.f2b.noBannedIps')}
               </div>
             ) : (
               <div className="divide-y divide-slate-800/70">
-                {bannedEntries.map((item) => (
+                {bannedEntries.map((item) => {
+                  const key = `${item.jail}::${item.ip}`;
+                  const isSelected = selectedBanKeys.has(key);
+                  return (
                   <div
                     key={`${item.jail}-${item.ip}`}
-                    className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                    className={`flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs ${
+                      isSelected ? 'bg-sky-500/10' : ''
+                    }`}
                   >
                     <div className="flex items-center gap-2 font-mono">
+                      {!readOnly && !hostUnavailable && (
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          disabled={actionsDisabled}
+                          title={t('bulk.selectItem', { name: `${item.ip} (${item.jail})` })}
+                          aria-label={t('bulk.selectItem', { name: `${item.ip} (${item.jail})` })}
+                          onChange={() => toggleBan(key)}
+                          className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                        />
+                      )}
                       <span className="font-semibold text-rose-300">{item.ip}</span>
                       <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
                         {item.jail}
@@ -772,7 +960,8 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                       {t('security.f2b.unbanBtn')}
                     </button>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
@@ -954,6 +1143,26 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
             <div className="border-b border-slate-800 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-slate-300">
               {t('security.fw.rulesTitle')} ({config?.firewall.rules.length ?? 0})
             </div>
+            {!readOnly && !hostUnavailable && selectedRules.length > 0 && (
+              <div className="border-b border-slate-800 p-3">
+                <BulkActionBar
+                  count={selectedRules.length}
+                  busy={actionsDisabled}
+                  onClear={() => setSelectedRuleNums(new Set())}
+                >
+                  <button
+                    type="button"
+                    disabled={actionsDisabled}
+                    title={t('bulk.tooltip.delete')}
+                    onClick={() => setConfirmBulkRulesDelete(selectedRules)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t('bulk.action.delete')}
+                  </button>
+                </BulkActionBar>
+              </div>
+            )}
             {(config?.firewall.rules.length ?? 0) === 0 ? (
               <div className="p-6 text-center text-xs text-slate-500">
                 {t('security.fw.noRules')}
@@ -961,10 +1170,39 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
             ) : (
               <>
                 <div className="divide-y divide-slate-800/70 lg:hidden">
-                  {config?.firewall.rules.map((r) => (
-                    <div key={r.num} className="space-y-2 p-3.5 text-xs">
+                  {!readOnly && !hostUnavailable && (
+                    <div className="flex items-center gap-2 px-3.5 py-2 text-xs text-slate-300">
+                      <SelectAllCheckbox
+                        checked={allRulesSelected}
+                        indeterminate={someRulesSelected}
+                        disabled={actionsDisabled}
+                        title={t('bulk.selectAll')}
+                        ariaLabel={t('bulk.selectAll')}
+                        onChange={toggleAllRules}
+                      />
+                      <span>{t('bulk.selectAll')}</span>
+                    </div>
+                  )}
+                  {config?.firewall.rules.map((r) => {
+                    const isSelected = selectedRuleNums.has(r.num);
+                    return (
+                    <div
+                      key={r.num}
+                      className={`space-y-2 p-3.5 text-xs ${isSelected ? 'bg-sky-500/10' : ''}`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {!readOnly && !hostUnavailable && (
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              disabled={actionsDisabled}
+                              title={t('bulk.selectItem', { name: `#${r.num} ${r.to}` })}
+                              aria-label={t('bulk.selectItem', { name: `#${r.num} ${r.to}` })}
+                              onChange={() => toggleRule(r.num)}
+                              className="h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                            />
+                          )}
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
                             #{r.num}
                           </span>
@@ -1000,12 +1238,25 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
                 <div className="hidden overflow-x-auto lg:block">
                   <table className="w-full text-left text-xs">
                     <thead className="border-b border-slate-800 uppercase text-slate-400">
                       <tr>
+                        {!readOnly && !hostUnavailable && (
+                          <th className="w-10 px-4 py-2.5">
+                            <SelectAllCheckbox
+                              checked={allRulesSelected}
+                              indeterminate={someRulesSelected}
+                              disabled={actionsDisabled || fwRules.length === 0}
+                              title={t('bulk.selectAll')}
+                              ariaLabel={t('bulk.selectAll')}
+                              onChange={toggleAllRules}
+                            />
+                          </th>
+                        )}
                         <th className="px-4 py-2.5">#</th>
                         <th className="px-4 py-2.5">{t('security.fw.colTo')}</th>
                         <th className="px-4 py-2.5">{t('security.fw.colAction')}</th>
@@ -1015,8 +1266,26 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/70">
-                      {config?.firewall.rules.map((r) => (
-                        <tr key={r.num} className="hover:bg-slate-800/40">
+                      {config?.firewall.rules.map((r) => {
+                        const isSelected = selectedRuleNums.has(r.num);
+                        return (
+                        <tr
+                          key={r.num}
+                          className={isSelected ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-slate-800/40'}
+                        >
+                          {!readOnly && !hostUnavailable && (
+                            <td className="w-10 px-4 py-2.5">
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                disabled={actionsDisabled}
+                                title={t('bulk.selectItem', { name: `#${r.num} ${r.to}` })}
+                                aria-label={t('bulk.selectItem', { name: `#${r.num} ${r.to}` })}
+                                onChange={() => toggleRule(r.num)}
+                                className="h-4 w-4 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                              />
+                            </td>
+                          )}
                           <td className="px-4 py-2.5 font-mono text-slate-400">{r.num}</td>
                           <td className="px-4 py-2.5">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -1052,7 +1321,8 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
                             </button>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -1401,6 +1671,38 @@ export default function Security({ onOpenSettings }: { onOpenSettings?: () => vo
             </div>
           </form>
         </div>
+      )}
+      {confirmBulkUnban && (
+        <BulkConfirmModal
+          title={t('security.f2b.bulk.unbanTitle', { count: confirmBulkUnban.length })}
+          description={t('security.f2b.bulk.unbanDesc', { count: confirmBulkUnban.length })}
+          items={confirmBulkUnban.map((i) => `${i.ip} (${i.jail})`)}
+          confirmLabel={t('security.f2b.bulk.unbanConfirm', { count: confirmBulkUnban.length })}
+          confirmVariant="primary"
+          busy={busy}
+          onConfirm={handleConfirmBulkUnban}
+          onClose={() => setConfirmBulkUnban(null)}
+        />
+      )}
+
+      {confirmBulkRulesDelete && (
+        <BulkConfirmModal
+          title={t('security.fw.bulk.deleteTitle', { count: confirmBulkRulesDelete.length })}
+          description={t('security.fw.bulk.deleteDesc', { count: confirmBulkRulesDelete.length })}
+          warning={
+            confirmBulkRulesDelete.some((r) => r.is_protected)
+              ? t('security.fw.bulk.deleteProtectedWarn')
+              : undefined
+          }
+          items={confirmBulkRulesDelete.map((r) => `#${r.num} — ${r.action} ${r.to} (${r.from})`)}
+          confirmLabel={t('security.fw.bulk.deleteConfirm', {
+            count: confirmBulkRulesDelete.length,
+          })}
+          confirmVariant="danger"
+          busy={busy}
+          onConfirm={handleConfirmBulkRulesDelete}
+          onClose={() => setConfirmBulkRulesDelete(null)}
+        />
       )}
     </div>
   );

@@ -22,7 +22,14 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import StackTransferPanel from '../components/StackTransferPanel';
-import ExecutionOutputModal from '../components/ExecutionOutputModal';
+import ExecutionOutputModal, {
+  type ExecutionOutputState,
+} from '../components/ExecutionOutputModal';
+import {
+  BulkActionBar,
+  BulkConfirmModal,
+  SelectAllCheckbox,
+} from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
   DEFAULT_DOWN_OPTIONS,
@@ -39,7 +46,13 @@ import {
   type StackUpOptions,
 } from '../composeActions';
 import { useI18n } from '../i18n';
-import type { AppSettings, StackDetail, StackSummary } from '../types';
+import type {
+  AppSettings,
+  BulkStackActionResponse,
+  ExportBatchResponse,
+  StackDetail,
+  StackSummary,
+} from '../types';
 import NewStackModal, {
   type EditStackInitial,
   type NewStackMode,
@@ -76,6 +89,26 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
 
   const [optionsModal, setOptionsModal] = useState<'up' | 'down' | null>(null);
   const [execModal, setExecModal] = useState<ExecModalState | null>(null);
+  const [bulkExecModal, setBulkExecModal] = useState<ExecutionOutputState | null>(null);
+  const [selectedStackNames, setSelectedStackNames] = useState<Set<string>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState<{
+    action: 'update' | 'delete';
+    names: string[];
+  } | null>(null);
+
+  useEffect(() => {
+    setSelectedStackNames((prev) => {
+      if (prev.size === 0) return prev;
+      const valid = new Set(stacks.map((s) => s.name));
+      let changed = false;
+      const next = new Set<string>();
+      for (const name of prev) {
+        if (valid.has(name)) next.add(name);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [stacks]);
 
   const [newModalMode, setNewModalMode] = useState<NewStackMode | null>(null);
   const [editWizardData, setEditWizardData] = useState<EditStackInitial | null>(null);
@@ -359,6 +392,116 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
     }
   };
 
+  const selectedNamesList = stacks
+    .filter((s) => selectedStackNames.has(s.name))
+    .map((s) => s.name);
+  const allStacksSelected = stacks.length > 0 && selectedNamesList.length === stacks.length;
+  const someStacksSelected =
+    selectedNamesList.length > 0 && selectedNamesList.length < stacks.length;
+
+  const toggleSelectStack = (name: string) => {
+    setSelectedStackNames((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  const toggleSelectAllStacks = () => {
+    if (allStacksSelected) {
+      setSelectedStackNames(new Set());
+    } else {
+      setSelectedStackNames(new Set(stacks.map((s) => s.name)));
+    }
+  };
+
+  const handleBulkStackAction = async (
+    action: 'up' | 'down' | 'restart' | 'update' | 'delete',
+    names: string[]
+  ) => {
+    if (names.length === 0) return;
+    const title =
+      action === 'delete'
+        ? t('stacks.bulk.modal.deleteTitle', { count: names.length })
+        : action === 'update'
+          ? t('stacks.bulk.modal.updateTitle', { count: names.length })
+          : `${t(`stacks.action.${action}`)} (${names.length})`;
+    const commandPreview =
+      action === 'delete'
+        ? `docker compose down --remove-orphans && rm -rf <${names.length} stack(s)>`
+        : `docker compose ${action} <${names.length} stack(s)>`;
+
+    setBulkConfirm(null);
+    setBusy(true);
+    setBulkExecModal({
+      title,
+      command: commandPreview,
+      status: 'running',
+      output: '',
+      runningHint: t('stacks.bulk.runningHint'),
+    });
+    try {
+      const res = await apiRequest<BulkStackActionResponse>('/api/stacks/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ names, action }),
+      });
+      setBulkExecModal({
+        title,
+        command: res.command || commandPreview,
+        status: res.ok ? 'ok' : 'err',
+        output: res.output || '',
+      });
+      if (action === 'delete') {
+        setSelectedStackNames(new Set());
+        if (selectedName && names.includes(selectedName)) {
+          setSelectedName(null);
+          setDetail(null);
+        }
+      }
+      await loadStacks();
+    } catch (e: any) {
+      setBulkExecModal({
+        title,
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBulkExportStacks = async (names: string[]) => {
+    if (names.length === 0) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<ExportBatchResponse>('/api/backups/export-batch', {
+        method: 'POST',
+        body: JSON.stringify({ stacks: names }),
+      });
+      if (res.errors.length > 0) {
+        setFeedback({
+          type: 'err',
+          text: t('transfer.exportBatchPartial', {
+            okCount: res.records.length,
+            errors: res.errors.join('\n'),
+          }),
+        });
+      } else {
+        setFeedback({
+          type: 'ok',
+          text: t('transfer.exportBatchSuccess', { count: res.records.length }),
+        });
+      }
+    } catch (e: any) {
+      setFeedback({ type: 'err', text: e?.message || String(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -459,6 +602,73 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
         </div>
       )}
 
+      <BulkActionBar
+        count={selectedNamesList.length}
+        busy={busy}
+        onClear={() => setSelectedStackNames(new Set())}
+      >
+        <button
+          type="button"
+          disabled={busy}
+          title={t('stacks.bulk.tooltip.up')}
+          onClick={() => handleBulkStackAction('up', selectedNamesList)}
+          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+        >
+          <Play className="h-3.5 w-3.5" />
+          {t('stacks.action.up')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          title={t('stacks.bulk.tooltip.down')}
+          onClick={() => handleBulkStackAction('down', selectedNamesList)}
+          className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+        >
+          <Square className="h-3.5 w-3.5" />
+          {t('stacks.action.down')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          title={t('stacks.bulk.tooltip.update')}
+          onClick={() => setBulkConfirm({ action: 'update', names: selectedNamesList })}
+          className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" />
+          {t('stacks.action.update')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          title={t('stacks.bulk.tooltip.restart')}
+          onClick={() => handleBulkStackAction('restart', selectedNamesList)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+        >
+          <RotateCw className="h-3.5 w-3.5" />
+          {t('stacks.action.restart')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          title={t('stacks.bulk.tooltip.export')}
+          onClick={() => handleBulkExportStacks(selectedNamesList)}
+          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
+        >
+          <Archive className="h-3.5 w-3.5" />
+          {t('stacks.action.export')}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          title={t('stacks.bulk.tooltip.delete')}
+          onClick={() => setBulkConfirm({ action: 'delete', names: selectedNamesList })}
+          className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          {t('bulk.action.delete')}
+        </button>
+      </BulkActionBar>
+
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Left: Stack list */}
         <div className="space-y-3 lg:col-span-3">
@@ -473,42 +683,80 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
               {t('stacks.emptyListSuffix')}
             </p>
           ) : (
-            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 lg:flex-col lg:gap-1 lg:overflow-x-visible lg:pb-0">
-              {stacks.map((s) => {
-                const statusLabel = getStackStatusLabel(s.status, t);
-                const dotColor =
-                  s.status === 'running'
-                    ? 'bg-emerald-400'
-                    : s.status === 'partial'
-                      ? 'bg-amber-400'
-                      : s.status === 'stopped'
-                        ? 'bg-rose-400'
-                        : 'bg-slate-500';
-                return (
-                  <button
-                    key={s.name}
-                    type="button"
-                    title={`${s.name} — ${statusLabel} (${s.running_containers}/${s.total_containers})`}
-                    onClick={() => setSelectedName(s.name)}
-                    className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition lg:w-full lg:shrink lg:py-2.5 ${
-                      selectedName === s.name
-                        ? 'bg-sky-500/15 text-sky-300 ring-1 ring-sky-500/30'
-                        : 'text-slate-300 hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
-                      <Layers className="h-4 w-4 shrink-0 text-slate-400" />
-                      <span className="truncate font-medium">{s.name}</span>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between border-b border-slate-800/80 px-2 pb-1.5 text-[11px] text-slate-400">
+                <label className="inline-flex cursor-pointer items-center gap-2">
+                  <SelectAllCheckbox
+                    checked={allStacksSelected}
+                    indeterminate={someStacksSelected}
+                    disabled={busy}
+                    title={t('bulk.selectAll')}
+                    ariaLabel={t('bulk.selectAll')}
+                    onChange={toggleSelectAllStacks}
+                  />
+                  <span>{t('bulk.selectAll')}</span>
+                </label>
+                <span className="font-mono text-[10px]">
+                  {selectedNamesList.length > 0
+                    ? `${selectedNamesList.length}/${stacks.length}`
+                    : stacks.length}
+                </span>
+              </div>
+              <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5 lg:flex-col lg:gap-1 lg:overflow-x-visible lg:pb-0">
+                {stacks.map((s) => {
+                  const statusLabel = getStackStatusLabel(s.status, t);
+                  const isChecked = selectedStackNames.has(s.name);
+                  const dotColor =
+                    s.status === 'running'
+                      ? 'bg-emerald-400'
+                      : s.status === 'partial'
+                        ? 'bg-amber-400'
+                        : s.status === 'stopped'
+                          ? 'bg-rose-400'
+                          : 'bg-slate-500';
+                  return (
+                    <div
+                      key={s.name}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-lg pl-2 transition lg:w-full lg:shrink ${
+                        selectedName === s.name
+                          ? 'bg-sky-500/15 ring-1 ring-sky-500/30'
+                          : isChecked
+                            ? 'bg-sky-500/10'
+                            : 'hover:bg-slate-800/80'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isChecked}
+                        disabled={busy}
+                        title={t('bulk.selectItem', { name: s.name })}
+                        aria-label={t('bulk.selectItem', { name: s.name })}
+                        onChange={() => toggleSelectStack(s.name)}
+                        className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                      />
+                      <button
+                        type="button"
+                        title={`${s.name} — ${statusLabel} (${s.running_containers}/${s.total_containers})`}
+                        onClick={() => setSelectedName(s.name)}
+                        className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-r-lg py-2 pr-2.5 pl-1 text-left text-sm transition lg:py-2.5 ${
+                          selectedName === s.name ? 'text-sky-300' : 'text-slate-300'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`} />
+                          <Layers className="h-4 w-4 shrink-0 text-slate-400" />
+                          <span className="truncate font-medium">{s.name}</span>
+                        </div>
+                        <StatusPill
+                          status={s.status}
+                          running={s.running_containers}
+                          total={s.total_containers}
+                        />
+                      </button>
                     </div>
-                    <StatusPill
-                      status={s.status}
-                      running={s.running_containers}
-                      total={s.total_containers}
-                    />
-                  </button>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
@@ -918,6 +1166,48 @@ export default function Stacks({ baseDomain }: { baseDomain?: string }) {
           stackName={selectedName}
           onClose={() => setOptionsModal(null)}
           onExecute={(opts) => handleAction(optionsModal, opts)}
+        />
+      )}
+
+      {bulkConfirm && (
+        <BulkConfirmModal
+          title={t(
+            bulkConfirm.action === 'delete'
+              ? 'stacks.bulk.modal.deleteTitle'
+              : 'stacks.bulk.modal.updateTitle',
+            { count: bulkConfirm.names.length }
+          )}
+          description={t(
+            bulkConfirm.action === 'delete'
+              ? 'stacks.bulk.modal.deleteDesc'
+              : 'stacks.bulk.modal.updateDesc',
+            { count: bulkConfirm.names.length }
+          )}
+          warning={
+            bulkConfirm.action === 'delete' ? t('stacks.bulk.modal.deleteWarn') : undefined
+          }
+          items={bulkConfirm.names}
+          confirmLabel={t(
+            bulkConfirm.action === 'delete'
+              ? 'stacks.bulk.modal.deleteConfirm'
+              : 'stacks.bulk.modal.updateConfirm',
+            { count: bulkConfirm.names.length }
+          )}
+          confirmVariant={bulkConfirm.action === 'delete' ? 'danger' : 'primary'}
+          busy={busy}
+          onConfirm={() => handleBulkStackAction(bulkConfirm.action, bulkConfirm.names)}
+          onClose={() => setBulkConfirm(null)}
+        />
+      )}
+
+      {bulkExecModal && (
+        <ExecutionOutputModal
+          state={bulkExecModal}
+          onClose={() => {
+            if (bulkExecModal.status !== 'running') {
+              setBulkExecModal(null);
+            }
+          }}
         />
       )}
 

@@ -1110,6 +1110,72 @@ pub async fn fail2ban_unban(
 }
 
 #[derive(Deserialize)]
+pub struct BulkUnbanPayload {
+    pub items: Vec<Fail2banIpPayload>,
+}
+
+pub async fn fail2ban_unban_bulk(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkUnbanPayload>,
+) -> Response {
+    if let Some(resp) = ensure_management_enabled(&state) {
+        return resp;
+    }
+    if payload.items.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "Select at least one banned IP.");
+    }
+    if payload.items.len() > 200 {
+        return api_error(StatusCode::BAD_REQUEST, "Too many items selected (max 200).");
+    }
+
+    let mut seen = BTreeSet::new();
+    let mut pairs = Vec::new();
+    for item in &payload.items {
+        let jail = match validate_jail_name(&item.jail) {
+            Ok(v) => v,
+            Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+        };
+        let ip = match validate_ip(&item.ip) {
+            Ok(v) => v,
+            Err(e) => return api_error(StatusCode::BAD_REQUEST, e),
+        };
+        if seen.insert((jail.clone(), ip.clone())) {
+            pairs.push((jail, ip));
+        }
+    }
+
+    let _guard = security_op_lock().lock().await;
+    let mut unbanned = 0usize;
+    let mut errors = Vec::new();
+    for (jail, ip) in pairs {
+        match run_host_cmd(
+            &state,
+            vec![
+                "fail2ban-client".into(),
+                "set".into(),
+                jail.clone(),
+                "unbanip".into(),
+                ip.clone(),
+            ],
+        )
+        .await
+        {
+            Ok((0, _)) => unbanned += 1,
+            Ok((_, out)) => errors.push(format!("{ip} ({jail}): {}", out.trim())),
+            Err(e) => errors.push(format!("{ip} ({jail}): {e}")),
+        }
+    }
+    invalidate_security_cache();
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "unbanned": unbanned,
+        "errors": errors,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
 pub struct UpdateJailPayload {
     pub enabled: Option<bool>,
     pub maxretry: u32,
@@ -1477,6 +1543,92 @@ pub async fn firewall_delete_rule(
         Ok((_, out)) => api_error(StatusCode::BAD_REQUEST, out.trim()),
         Err(e) => api_error(StatusCode::BAD_GATEWAY, e),
     }
+}
+
+#[derive(Deserialize)]
+pub struct BulkDeleteFirewallRulesPayload {
+    pub nums: Vec<u32>,
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub async fn firewall_delete_rules_bulk(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkDeleteFirewallRulesPayload>,
+) -> Response {
+    if let Some(resp) = ensure_management_enabled(&state) {
+        return resp;
+    }
+    if payload.nums.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "Select at least one firewall rule.");
+    }
+    if payload.nums.len() > 200 {
+        return api_error(StatusCode::BAD_REQUEST, "Too many rules selected (max 200).");
+    }
+    let mut unique = BTreeSet::new();
+    for num in payload.nums {
+        if num == 0 {
+            return api_error(StatusCode::BAD_REQUEST, "Rule number must be >= 1.");
+        }
+        unique.insert(num);
+    }
+    // Always delete from highest rule number to lowest so indices don't shift under us.
+    let mut nums: Vec<u32> = unique.into_iter().collect();
+    nums.sort_unstable_by(|a, b| b.cmp(a));
+
+    let protected_ports =
+        parse_protected_ports(&settings::effective_security_protected_ports(&state));
+    let _guard = security_op_lock().lock().await;
+    if !payload.force && !protected_ports.is_empty() {
+        if let Ok((0, out)) =
+            run_host_cmd(&state, vec!["ufw".into(), "status".into(), "numbered".into()]).await
+        {
+            let rules = parse_ufw_status_numbered(&out, &protected_ports);
+            let hit: Vec<String> = nums
+                .iter()
+                .filter_map(|n| rules.iter().find(|r| r.num == *n && r.is_protected))
+                .map(|r| format!("#{} ({})", r.num, r.to))
+                .collect();
+            if !hit.is_empty() {
+                return api_error(
+                    StatusCode::CONFLICT,
+                    format!(
+                        "Selected rule(s) touch protected ports: {}. Confirm force deletion if you are certain.",
+                        hit.join(", ")
+                    ),
+                );
+            }
+        }
+    }
+
+    let mut deleted: Vec<u32> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    for num in nums {
+        match run_host_cmd(
+            &state,
+            vec!["ufw".into(), "--force".into(), "delete".into(), num.to_string()],
+        )
+        .await
+        {
+            Ok((0, _)) => deleted.push(num),
+            Ok((_, out)) => {
+                errors.push(format!("Rule #{num}: {}", out.trim()));
+                break;
+            }
+            Err(e) => {
+                errors.push(format!("Rule #{num}: {e}"));
+                break;
+            }
+        }
+    }
+    invalidate_security_cache();
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "deleted": deleted,
+        "errors": errors,
+    }))
+    .into_response()
 }
 
 pub async fn firewall_reload(State(state): State<AppState>) -> Response {

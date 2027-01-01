@@ -795,6 +795,155 @@ pub async fn stack_action(
     .into_response()
 }
 
+#[derive(Deserialize)]
+pub struct BulkStackActionPayload {
+    pub names: Vec<String>,
+    pub action: String, // up | down | restart | update | delete
+}
+
+fn normalize_bulk_stack_names(names: &[String]) -> Result<Vec<String>, String> {
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for raw in names {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if !stack_name_regex().is_match(trimmed) {
+            return Err(format!("Invalid stack name: '{trimmed}'."));
+        }
+        if is_system_stack(trimmed) {
+            return Err(format!(
+                "Stack '{trimmed}' is a protected StackyDeck system stack."
+            ));
+        }
+        if seen.insert(trimmed.to_string()) {
+            out.push(trimmed.to_string());
+        }
+    }
+    if out.is_empty() {
+        return Err("Select at least one stack.".to_string());
+    }
+    if out.len() > 100 {
+        return Err("Too many stacks selected (max 100).".to_string());
+    }
+    Ok(out)
+}
+
+pub async fn bulk_stack_action(
+    State(state): State<AppState>,
+    Json(payload): Json<BulkStackActionPayload>,
+) -> Response {
+    let action = payload.action.trim().to_ascii_lowercase();
+    if !matches!(action.as_str(), "up" | "down" | "restart" | "update" | "delete") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": format!("Invalid bulk stack action '{action}'. Expected up, down, restart, update, or delete.")
+            })),
+        )
+            .into_response();
+    }
+
+    let names = match normalize_bulk_stack_names(&payload.names) {
+        Ok(v) => v,
+        Err(msg) => {
+            let status = if msg.contains("protected StackyDeck system stack") {
+                StatusCode::FORBIDDEN
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            return (status, Json(serde_json::json!({ "error": msg }))).into_response();
+        }
+    };
+
+    let stacks_root = crate::settings::effective_stacks_dir(&state);
+    let command = if action == "delete" {
+        format!("docker compose down --remove-orphans && rm -rf <{} stack(s)>", names.len())
+    } else {
+        format!("docker compose {action} <{} stack(s)>", names.len())
+    };
+
+    let mut succeeded: Vec<String> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+
+    for name in &names {
+        let dir = stacks_root.join(name);
+        if !dir.is_dir() {
+            let msg = format!("[stack:{name}] Stack directory not found.");
+            lines.push(format!("ERROR: {msg}"));
+            errors.push(msg);
+            continue;
+        }
+        lines.push(format!("=== Stack: {name} ==="));
+        if action == "delete" {
+            let _ = run_compose_cmd(&state, &dir, name, &["down", "--remove-orphans"]).await;
+            match fs::remove_dir_all(&dir) {
+                Ok(_) => {
+                    lines.push(format!("[stack:{name}] Deleted."));
+                    succeeded.push(name.clone());
+                }
+                Err(e) => {
+                    let msg = format!("[stack:{name}] Failed to remove directory: {e}");
+                    lines.push(format!("ERROR: {msg}"));
+                    errors.push(msg);
+                }
+            }
+            continue;
+        }
+
+        let steps = match build_compose_args(&action, &StackActionOptions::default()) {
+            Ok(s) => s,
+            Err(err) => {
+                let msg = format!("[stack:{name}] {err}");
+                lines.push(format!("ERROR: {msg}"));
+                errors.push(msg);
+                continue;
+            }
+        };
+        let mut stack_ok = true;
+        for step in &steps {
+            let arg_refs: Vec<&str> = step.iter().map(String::as_str).collect();
+            match run_compose_cmd(&state, &dir, name, &arg_refs).await {
+                Ok(out) => {
+                    if !out.trim().is_empty() {
+                        lines.push(out);
+                    }
+                }
+                Err(err) => {
+                    let msg = format!("[stack:{name}] {err}");
+                    lines.push(format!("ERROR: {msg}"));
+                    errors.push(msg);
+                    stack_ok = false;
+                    break;
+                }
+            }
+        }
+        if stack_ok {
+            lines.push(format!("[stack:{name}] Action '{action}' completed."));
+            succeeded.push(name.clone());
+        }
+    }
+
+    lines.push(String::new());
+    lines.push(format!(
+        "Summary: Succeeded: {} | Errors: {}",
+        succeeded.len(),
+        errors.len()
+    ));
+
+    Json(serde_json::json!({
+        "ok": errors.is_empty(),
+        "action": action,
+        "command": command,
+        "succeeded": succeeded,
+        "errors": errors,
+        "output": lines.join("\n"),
+    }))
+    .into_response()
+}
+
 pub async fn convert_run_endpoint(Json(payload): Json<ConvertRunPayload>) -> Response {
     match convert_docker_run(&payload.command) {
         Ok(res) => Json(serde_json::json!({

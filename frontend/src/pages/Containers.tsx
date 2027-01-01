@@ -20,6 +20,11 @@ import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { apiRequest, formatBytes, wsUrl } from '../api';
 import ExecutionOutputModal, { type ExecutionOutputState } from '../components/ExecutionOutputModal';
+import {
+  BulkActionBar,
+  BulkConfirmModal,
+  SelectAllCheckbox,
+} from '../components/BulkActionBar';
 import LoadingSpinner from '../components/LoadingSpinner';
 import {
   DEFAULT_STACK_LOGS_REFRESH_SECS,
@@ -29,6 +34,7 @@ import {
 import { useI18n } from '../i18n';
 import type {
   AppSettings,
+  BulkContainerActionResponse,
   ContainerInfo,
   ContainerUpdatesResponse,
   ContainerUpdateStatus,
@@ -124,6 +130,29 @@ export default function Containers() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [updateTarget, setUpdateTarget] = useState<ContainerInfo | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState<{
+    action: 'update' | 'delete';
+    targets: ContainerInfo[];
+  } | null>(null);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const validIds = new Set(containers.filter((c) => !c.is_system).map((c) => c.id));
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (validIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [containers]);
 
   const loadContainerUpdates = async (force = false) => {
     setCheckingUpdates(true);
@@ -295,6 +324,97 @@ export default function Containers() {
   const userContainers = filtered.filter((c) => !c.is_system);
   const systemContainers = filtered.filter((c) => c.is_system);
 
+  const selectedContainers = containers.filter((c) => !c.is_system && selectedIds.has(c.id));
+  const visibleSelectedCount = userContainers.filter((c) => selectedIds.has(c.id)).length;
+  const allVisibleSelected =
+    userContainers.length > 0 && visibleSelectedCount === userContainers.length;
+  const someVisibleSelected =
+    visibleSelectedCount > 0 && visibleSelectedCount < userContainers.length;
+
+  const toggleSelectContainer = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllContainers = () => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const c of userContainers) next.delete(c.id);
+      } else {
+        for (const c of userContainers) next.add(c.id);
+      }
+      return next;
+    });
+  };
+
+  const handleBulkContainerAction = async (
+    action: 'start' | 'stop' | 'restart' | 'update' | 'delete',
+    targets: ContainerInfo[]
+  ) => {
+    if (targets.length === 0) return;
+    const ids = targets.map((c) => c.id);
+    const titleKey =
+      action === 'start'
+        ? 'containers.bulk.modal.startTitle'
+        : action === 'stop'
+          ? 'containers.bulk.modal.stopTitle'
+          : action === 'restart'
+            ? 'containers.bulk.modal.restartTitle'
+            : action === 'update'
+              ? 'containers.bulk.modal.updateTitle'
+              : 'containers.bulk.modal.deleteTitle';
+    const title = t(titleKey, { count: targets.length });
+    const commandPreview =
+      action === 'delete'
+        ? `docker rm -f <${targets.length} container(s)>`
+        : action === 'update'
+          ? `docker compose pull/up & docker pull/restart (${targets.length} container(s))`
+          : `docker ${action} <${targets.length} container(s)>`;
+
+    setBulkConfirm(null);
+    setBulkBusy(true);
+    setExecModal({
+      title,
+      command: commandPreview,
+      status: 'running',
+      output: '',
+      runningHint: t('containers.bulk.runningHint'),
+    });
+    try {
+      const res = await apiRequest<BulkContainerActionResponse>('/api/containers/bulk', {
+        method: 'POST',
+        body: JSON.stringify({ ids, action }),
+      });
+      setExecModal({
+        title,
+        command: res.command || commandPreview,
+        status: res.ok ? 'ok' : 'err',
+        output: res.output || '',
+      });
+      if (action === 'delete') {
+        setSelectedIds(new Set());
+      }
+      await loadContainers(true);
+      if (action === 'update') {
+        await loadContainerUpdates(true);
+      }
+    } catch (e: any) {
+      setExecModal({
+        title,
+        command: commandPreview,
+        status: 'err',
+        output: e?.message || String(e),
+      });
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
   const renderUpdateBadge = (c: ContainerInfo, isProtected: boolean) => {
     if (isProtected) return null;
     const info = updatesMap[c.id];
@@ -345,8 +465,25 @@ export default function Containers() {
       const running = c.state === 'running';
       const updateInfo = updatesMap[c.id];
       const hasUpdate = Boolean(!isProtected && updateInfo?.update_available);
+      const isSelected = !isProtected && selectedIds.has(c.id);
       return (
-        <tr key={c.id} className="hover:bg-slate-800/40">
+        <tr
+          key={c.id}
+          className={isSelected ? 'bg-sky-500/10 hover:bg-sky-500/15' : 'hover:bg-slate-800/40'}
+        >
+          {!isProtected && (
+            <td className="w-10 px-4 py-3">
+              <input
+                type="checkbox"
+                checked={isSelected}
+                disabled={bulkBusy}
+                title={t('bulk.selectItem', { name: c.name })}
+                aria-label={t('bulk.selectItem', { name: c.name })}
+                onChange={() => toggleSelectContainer(c.id)}
+                className="h-4 w-4 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+              />
+            </td>
+          )}
           <td className="px-4 py-3">
             <div className="flex items-center gap-2">
               <span className="font-medium text-white">{c.name}</span>
@@ -493,21 +630,49 @@ export default function Containers() {
 
   const renderMobileCards = (list: ContainerInfo[], isProtected: boolean) => (
     <div className="space-y-2.5 lg:hidden">
+      {!isProtected && list.length > 0 && (
+        <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-900/70 px-3 py-2 text-xs text-slate-300">
+          <SelectAllCheckbox
+            checked={allVisibleSelected}
+            indeterminate={someVisibleSelected}
+            disabled={bulkBusy}
+            title={t('bulk.selectAll')}
+            ariaLabel={t('bulk.selectAll')}
+            onChange={toggleSelectAllContainers}
+          />
+          <span>{t('bulk.selectAll')}</span>
+        </label>
+      )}
       {list.map((c) => {
         const running = c.state === 'running';
         const updateInfo = updatesMap[c.id];
         const hasUpdate = Boolean(!isProtected && updateInfo?.update_available);
+        const isSelected = !isProtected && selectedIds.has(c.id);
         return (
           <div
             key={c.id}
             className={`rounded-xl border p-3.5 text-xs ${
               isProtected
                 ? 'border-amber-500/20 bg-slate-900/60'
-                : 'border-slate-800 bg-slate-900/70'
+                : isSelected
+                  ? 'border-sky-500/45 bg-sky-500/10'
+                  : 'border-slate-800 bg-slate-900/70'
             }`}
           >
             <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+              <div className="flex min-w-0 items-start gap-2.5">
+                {!isProtected && (
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    disabled={bulkBusy}
+                    title={t('bulk.selectItem', { name: c.name })}
+                    aria-label={t('bulk.selectItem', { name: c.name })}
+                    onChange={() => toggleSelectContainer(c.id)}
+                    className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+                  />
+                )}
+                <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="truncate text-sm font-medium text-white">{c.name}</span>
                   {isProtected && (
@@ -523,6 +688,7 @@ export default function Containers() {
                 {renderUpdateBadge(c, isProtected)}
                 <div className="text-[11px] text-slate-500">
                   {c.short_id} {c.stack ? `• stack: ${c.stack}` : ''}
+                </div>
                 </div>
               </div>
               <span
@@ -725,6 +891,62 @@ export default function Containers() {
           )}
           {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />}
         </h3>
+        <BulkActionBar
+          count={selectedContainers.length}
+          busy={bulkBusy}
+          onClear={() => setSelectedIds(new Set())}
+        >
+          <button
+            type="button"
+            disabled={bulkBusy}
+            title={t('containers.bulk.tooltip.start')}
+            onClick={() => handleBulkContainerAction('start', selectedContainers)}
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {t('containers.bulk.start')}
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            title={t('containers.bulk.tooltip.stop')}
+            onClick={() => handleBulkContainerAction('stop', selectedContainers)}
+            className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/25 disabled:opacity-50"
+          >
+            <Square className="h-3.5 w-3.5" />
+            {t('containers.bulk.stop')}
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            title={t('containers.bulk.tooltip.restart')}
+            onClick={() => handleBulkContainerAction('restart', selectedContainers)}
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            <RotateCw className="h-3.5 w-3.5" />
+            {t('containers.bulk.restart')}
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            title={t('containers.bulk.tooltip.update')}
+            onClick={() => setBulkConfirm({ action: 'update', targets: selectedContainers })}
+            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+          >
+            <ArrowUpCircle className="h-3.5 w-3.5" />
+            {t('containers.bulk.update')}
+          </button>
+          <button
+            type="button"
+            disabled={bulkBusy}
+            title={t('containers.bulk.tooltip.delete')}
+            onClick={() => setBulkConfirm({ action: 'delete', targets: selectedContainers })}
+            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-rose-500 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {t('containers.bulk.delete')}
+          </button>
+        </BulkActionBar>
         {userContainers.length > 0 ? (
           renderMobileCards(userContainers, false)
         ) : (
@@ -736,6 +958,16 @@ export default function Containers() {
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
               <tr>
+                <th className="w-10 px-4 py-3">
+                  <SelectAllCheckbox
+                    checked={allVisibleSelected}
+                    indeterminate={someVisibleSelected}
+                    disabled={bulkBusy || userContainers.length === 0}
+                    title={t('bulk.selectAll')}
+                    ariaLabel={t('bulk.selectAll')}
+                    onChange={toggleSelectAllContainers}
+                  />
+                </th>
                 <th className="px-4 py-3">{t('containers.colContainer')}</th>
                 <th className="px-4 py-3">{t('containers.colImage')}</th>
                 <th className="px-4 py-3">{t('containers.colState')}</th>
@@ -749,7 +981,7 @@ export default function Containers() {
                 renderRows(userContainers, false)
               ) : (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-500">
+                  <td colSpan={7} className="px-4 py-6 text-center text-xs text-slate-500">
                     {t('containers.section.userEmpty')}
                   </td>
                 </tr>
@@ -812,6 +1044,36 @@ export default function Containers() {
           onChange={setPruneOpts}
           onConfirm={handleRunPrune}
           onClose={() => setShowPruneModal(false)}
+        />
+      )}
+      {bulkConfirm && (
+        <BulkConfirmModal
+          title={t(
+            bulkConfirm.action === 'delete'
+              ? 'containers.bulk.modal.deleteTitle'
+              : 'containers.bulk.modal.updateTitle',
+            { count: bulkConfirm.targets.length }
+          )}
+          description={t(
+            bulkConfirm.action === 'delete'
+              ? 'containers.bulk.modal.deleteDesc'
+              : 'containers.bulk.modal.updateDesc',
+            { count: bulkConfirm.targets.length }
+          )}
+          warning={
+            bulkConfirm.action === 'delete' ? t('containers.bulk.modal.deleteWarn') : undefined
+          }
+          items={bulkConfirm.targets.map((c) => `${c.name} — ${c.image}`)}
+          confirmLabel={t(
+            bulkConfirm.action === 'delete'
+              ? 'containers.bulk.modal.deleteConfirm'
+              : 'containers.bulk.modal.updateConfirm',
+            { count: bulkConfirm.targets.length }
+          )}
+          confirmVariant={bulkConfirm.action === 'delete' ? 'danger' : 'primary'}
+          busy={bulkBusy}
+          onConfirm={() => handleBulkContainerAction(bulkConfirm.action, bulkConfirm.targets)}
+          onClose={() => setBulkConfirm(null)}
         />
       )}
       {execModal && <ExecutionOutputModal state={execModal} onClose={() => setExecModal(null)} />}
