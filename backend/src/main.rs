@@ -87,6 +87,7 @@ pub(crate) fn build_app(app_state: AppState) -> Router {
         // Read-only containers list for Dashboard & apps launcher list
         .route("/api/containers", get(docker_api::list_containers))
         .route("/api/apps", get(apps::list_apps))
+        .route("/api/apps/categories", get(apps::list_app_categories))
         .layer(middleware::from_fn_with_state(
             app_state.clone(),
             auth::require_auth,

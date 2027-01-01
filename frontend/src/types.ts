@@ -16,6 +16,7 @@ export interface AuthStatus {
   homepage_url?: string | null;
   login_hostname?: string | null;
   default_page?: string;
+  app_categories?: string[];
   not_found_mode?: boolean;
   not_found_title?: string | null;
   not_found_message?: string | null;
@@ -217,6 +218,7 @@ export interface AppSettings {
   detected_os: string;
   login_show_hostname?: boolean;
   default_page?: string;
+  app_categories?: string[];
   base_domain: string;
   effective_base_domain: string | null;
   ssl_email: string;
@@ -482,6 +484,7 @@ export interface AppTile {
   sort_order: number;
   is_custom: boolean;
   customized: boolean;
+  created_at?: number;
 }
 
 export type BackupScheduleMode = 'hourly' | 'daily' | 'weekly' | 'cron';

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AppWindow,
+  ArrowUpDown,
   Box,
   Cloud,
   Code2,
@@ -233,24 +234,52 @@ interface EditFormState {
   hidden: boolean;
 }
 
+type AppSortMode = 'default' | 'name_asc' | 'name_desc' | 'created_desc' | 'created_asc';
+const APPS_SORT_STORAGE_KEY = 'stackydeck.apps.sort';
+const VALID_APP_SORT_MODES: readonly AppSortMode[] = [
+  'default',
+  'name_asc',
+  'name_desc',
+  'created_desc',
+  'created_asc',
+];
+
+function readSavedAppSortMode(): AppSortMode {
+  try {
+    const raw = window.localStorage.getItem(APPS_SORT_STORAGE_KEY);
+    if (raw && (VALID_APP_SORT_MODES as readonly string[]).includes(raw)) {
+      return raw as AppSortMode;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 'default';
+}
+
 export default function Apps({
   canManage = true,
   endpoint = '/api/apps',
   standalone = false,
+  initialCategories = [],
 }: {
   canManage?: boolean;
   endpoint?: string;
   standalone?: boolean;
+  initialCategories?: string[];
 }) {
   const { t } = useI18n();
   const [tiles, setTiles] = useState<AppTile[]>([]);
   const [proxyHosts, setProxyHosts] = useState<ProxyHost[]>([]);
+  const [configuredCategories, setConfiguredCategories] = useState<string[]>(initialCategories);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [sortMode, setSortMode] = useState<AppSortMode>(() => readSavedAppSortMode());
   const [category, setCategory] = useState<string>('__all__');
   const [showHidden, setShowHidden] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [form, setForm] = useState<EditFormState | null>(null);
+  const [addingCategory, setAddingCategory] = useState(false);
+  const [newCategoryValue, setNewCategoryValue] = useState('');
   const [saving, setSaving] = useState(false);
   const [modalErr, setModalErr] = useState<string | null>(null);
   const [iconCatalog, setIconCatalog] = useState<DashboardIconEntry[]>([]);
@@ -258,6 +287,14 @@ export default function Apps({
   const [iconSearch, setIconSearch] = useState('');
   const [iconSearchTouched, setIconSearchTouched] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const initialCategoriesKey = initialCategories.join('\0');
+  useEffect(() => {
+    if (initialCategories.length > 0) {
+      setConfiguredCategories(initialCategories);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialCategoriesKey]);
 
   useEffect(() => {
     let active = true;
@@ -271,17 +308,33 @@ export default function Apps({
     };
   }, []);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(APPS_SORT_STORAGE_KEY, sortMode);
+    } catch {
+      // ignore storage errors
+    }
+  }, [sortMode]);
+
   const loadData = async () => {
     setLoading(true);
     try {
-      const [appsData, hostsData] = await Promise.all([
+      const [appsData, hostsData, catsData] = await Promise.all([
         apiRequest<AppTile[]>(endpoint, { cache: 'no-store' }),
         canManage
           ? apiRequest<ProxyHost[]>('/api/proxy/hosts').catch(() => [] as ProxyHost[])
           : Promise.resolve([] as ProxyHost[]),
+        !standalone
+          ? apiRequest<string[]>('/api/apps/categories', { cache: 'no-store' }).catch(
+              () => null as string[] | null
+            )
+          : Promise.resolve(null as string[] | null),
       ]);
       setTiles(appsData);
       setProxyHosts(hostsData.filter((h) => !h.is_protected));
+      if (Array.isArray(catsData)) {
+        setConfiguredCategories(catsData);
+      }
     } catch (e: any) {
       setFeedback({ type: 'err', text: e?.message || String(e) });
     } finally {
@@ -291,23 +344,40 @@ export default function Apps({
 
   useEffect(() => {
     loadData();
-  }, [canManage, endpoint]);
+  }, [canManage, endpoint, standalone]);
 
-  const categories = useMemo(() => {
-    const set = new Set<string>();
-    for (const tile of tiles) {
-      if (tile.category.trim()) set.add(tile.category.trim());
+  const availableCategories = useMemo(() => {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const c of configuredCategories) {
+      const t = c.trim();
+      if (!t) continue;
+      const lower = t.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        ordered.push(t);
+      }
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [tiles]);
+    const extras: string[] = [];
+    for (const tile of tiles) {
+      const t = tile.category.trim();
+      if (!t) continue;
+      const lower = t.toLowerCase();
+      if (!seen.has(lower)) {
+        seen.add(lower);
+        extras.push(t);
+      }
+    }
+    extras.sort((a, b) => a.localeCompare(b));
+    return [...ordered, ...extras];
+  }, [configuredCategories, tiles]);
 
   const hiddenCount = useMemo(() => tiles.filter((tile) => tile.hidden).length, [tiles]);
 
-  const filteredTiles = useMemo(() => {
+  const searchFilteredTiles = useMemo(() => {
     const q = search.trim().toLowerCase();
     return tiles.filter((tile) => {
       if ((!canManage || !showHidden) && tile.hidden) return false;
-      if (category !== '__all__' && tile.category.trim() !== category) return false;
       if (!q) return true;
       return (
         tile.display_name.toLowerCase().includes(q) ||
@@ -317,12 +387,88 @@ export default function Apps({
         tile.category.toLowerCase().includes(q)
       );
     });
-  }, [tiles, showHidden, category, search]);
+  }, [tiles, canManage, showHidden, search]);
+
+  const categoryCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    let uncategorized = 0;
+    for (const tile of searchFilteredTiles) {
+      const cat = tile.category.trim();
+      if (!cat) {
+        uncategorized += 1;
+      } else {
+        const lower = cat.toLowerCase();
+        map.set(lower, (map.get(lower) ?? 0) + 1);
+      }
+    }
+    return { map, uncategorized };
+  }, [searchFilteredTiles]);
+
+  const filterCategories = useMemo(
+    () =>
+      availableCategories.filter(
+        (cat) =>
+          (categoryCounts.map.get(cat.toLowerCase()) ?? 0) > 0 ||
+          cat.toLowerCase() === category.toLowerCase()
+      ),
+    [availableCategories, categoryCounts.map, category]
+  );
+
+  const filteredTiles = useMemo(() => {
+    let list: AppTile[];
+    if (category === '__all__') {
+      list = searchFilteredTiles;
+    } else if (category === '__uncategorized__') {
+      list = searchFilteredTiles.filter((tile) => !tile.category.trim());
+    } else {
+      const targetLower = category.toLowerCase();
+      list = searchFilteredTiles.filter(
+        (tile) => tile.category.trim().toLowerCase() === targetLower
+      );
+    }
+    if (sortMode === 'default') return list;
+    const compareNameAsc = (a: AppTile, b: AppTile) =>
+      a.display_name.localeCompare(b.display_name, undefined, { sensitivity: 'base' });
+    return [...list].sort((a, b) => {
+      if (sortMode === 'name_asc') return compareNameAsc(a, b);
+      if (sortMode === 'name_desc') return compareNameAsc(b, a);
+      if (sortMode === 'created_desc') {
+        const diff = (b.created_at ?? 0) - (a.created_at ?? 0);
+        return diff !== 0 ? diff : compareNameAsc(a, b);
+      }
+      const diff = (a.created_at ?? 0) - (b.created_at ?? 0);
+      return diff !== 0 ? diff : compareNameAsc(a, b);
+    });
+  }, [searchFilteredTiles, category, sortMode]);
+
+  const uncategorizedTiles = useMemo(
+    () => filteredTiles.filter((tile) => !tile.category.trim()),
+    [filteredTiles]
+  );
+
+  const categorizedSections = useMemo(() => {
+    const sections: { name: string; tiles: AppTile[] }[] = [];
+    for (const catName of availableCategories) {
+      const lower = catName.toLowerCase();
+      const matching = filteredTiles.filter((tile) => tile.category.trim().toLowerCase() === lower);
+      if (matching.length > 0) {
+        sections.push({ name: catName, tiles: matching });
+      }
+    }
+    return sections;
+  }, [availableCategories, filteredTiles]);
+
+  const showSectionHeaders =
+    categorizedSections.length > 0 ||
+    (uncategorizedTiles.length > 0 &&
+      (configuredCategories.length > 0 || category === '__uncategorized__'));
 
   const openCreateModal = () => {
     setModalErr(null);
     setIconSearch('');
     setIconSearchTouched(false);
+    setAddingCategory(false);
+    setNewCategoryValue('');
     setForm({
       tile_key: null,
       default_name: '',
@@ -346,6 +492,8 @@ export default function Apps({
     setModalErr(null);
     setIconSearch(tile.display_name || tile.default_name);
     setIconSearchTouched(false);
+    setAddingCategory(false);
+    setNewCategoryValue('');
     setForm({
       tile_key: tile.tile_key,
       default_name: tile.default_name,
@@ -414,10 +562,11 @@ export default function Apps({
     if (!form) return;
     setSaving(true);
     setModalErr(null);
+    const effectiveCategory = (addingCategory ? newCategoryValue : form.category).trim();
     const payload = {
       display_name: form.display_name.trim(),
       description: form.description.trim(),
-      category: form.category.trim(),
+      category: effectiveCategory,
       proxy_host_id: form.proxy_host_id ? Number(form.proxy_host_id) : null,
       url: form.url.trim(),
       icon_url: form.icon_url.trim(),
@@ -442,6 +591,8 @@ export default function Apps({
         setFeedback({ type: 'ok', text: t('apps.saved') });
       }
       setForm(null);
+      setAddingCategory(false);
+      setNewCategoryValue('');
       await loadData();
     } catch (err: any) {
       setModalErr(err?.message || String(err));
@@ -467,6 +618,8 @@ export default function Apps({
         text: form.is_custom ? t('apps.deleted') : t('apps.reset'),
       });
       setForm(null);
+      setAddingCategory(false);
+      setNewCategoryValue('');
       await loadData();
     } catch (err: any) {
       setModalErr(err?.message || String(err));
@@ -513,6 +666,145 @@ export default function Apps({
     );
   };
 
+  const renderTileCard = (tile: AppTile) => {
+    const cardInner = (
+      <div
+        className={`group relative flex h-full flex-col justify-between gap-3 rounded-2xl border bg-slate-900/75 p-4 transition ${
+          tile.hidden
+            ? 'border-dashed border-slate-700 opacity-65'
+            : 'border-slate-800 hover:border-sky-500/40 hover:bg-slate-900'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <TileIcon
+            iconUrl={tile.icon_url}
+            autoUrls={buildAutoIconUrls(
+              [tile.display_name, tile.stack_name, tile.domain?.split('.')[0]],
+              iconCatalog
+            )}
+            iconName={tile.icon_name}
+            accent={tile.accent}
+            name={tile.display_name}
+          />
+          <div className="flex items-center gap-1.5">
+            {statusBadge(tile)}
+            {canManage && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openEditModal(tile);
+                }}
+                title={t('apps.editTile')}
+                aria-label={t('apps.editTile')}
+                className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-800 hover:text-white"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-sm font-semibold text-white">
+              {tile.display_name}
+            </h3>
+            {tile.hidden && (
+              <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                {t('apps.hiddenBadge')}
+              </span>
+            )}
+          </div>
+          {tile.description && (
+            <p className="line-clamp-2 text-xs text-slate-400">{tile.description}</p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
+          {tile.url ? (
+            <span
+              className={`inline-flex max-w-full items-center gap-1 truncate font-mono ${
+                tile.url.startsWith('https://') ? 'text-emerald-400' : 'text-amber-300'
+              }`}
+            >
+              {tile.url.startsWith('https://') ? (
+                <Lock className="h-3 w-3 shrink-0" />
+              ) : (
+                <Globe className="h-3 w-3 shrink-0" />
+              )}
+              <span className="truncate">
+                {tile.url.replace(/^https?:\/\//i, '').replace(/\/$/, '')}
+              </span>
+              <ExternalLink className="h-3 w-3 shrink-0 opacity-60 transition group-hover:opacity-100" />
+            </span>
+          ) : (
+            <span className="text-slate-500">{t('apps.noProxyLink')}</span>
+          )}
+
+          <div className="flex items-center gap-1">
+            {tile.category && (
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
+                {tile.category}
+              </span>
+            )}
+            {tile.stack_name && (
+              <span
+                className="inline-flex items-center gap-1 rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-400"
+                title={tile.stack_name}
+              >
+                <Box className="h-2.5 w-2.5" />
+                {tile.stack_name}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+
+    if (tile.url) {
+      return (
+        <a
+          key={tile.tile_key}
+          href={tile.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          title={t('apps.tooltip.openApp', { name: tile.display_name, url: tile.url })}
+          className="block rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+        >
+          {cardInner}
+        </a>
+      );
+    }
+
+    if (!canManage) {
+      return (
+        <div key={tile.tile_key} className="block rounded-2xl">
+          {cardInner}
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={tile.tile_key}
+        role="button"
+        tabIndex={0}
+        onClick={() => openEditModal(tile)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openEditModal(tile);
+          }
+        }}
+        className="block cursor-pointer rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+      >
+        {cardInner}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <StickyPageHeader className="space-y-3" withDivider disabled={standalone}>
@@ -550,6 +842,118 @@ export default function Apps({
           )}
         </div>
       </div>
+
+      {/* Filters */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('apps.searchPlaceholder')}
+            className="w-full rounded-lg border border-slate-800 bg-slate-900 py-2 pl-8 pr-8 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+          />
+          {search && (
+            <button
+              type="button"
+              title={t('common.close')}
+              aria-label={t('common.close')}
+              onClick={() => setSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="relative flex shrink-0 items-center">
+          <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-500" />
+          <select
+            value={sortMode}
+            onChange={(e) => setSortMode(e.target.value as AppSortMode)}
+            aria-label={t('apps.sort.label')}
+            title={t('apps.sort.tooltip')}
+            className="cursor-pointer rounded-lg border border-slate-800 bg-slate-900 py-2 pl-8 pr-7 text-xs text-slate-200 focus:border-sky-500 focus:outline-none"
+          >
+            <option value="default">{t('apps.sort.default')}</option>
+            <option value="name_asc">{t('apps.sort.nameAsc')}</option>
+            <option value="name_desc">{t('apps.sort.nameDesc')}</option>
+            <option value="created_desc">{t('apps.sort.createdDesc')}</option>
+            <option value="created_asc">{t('apps.sort.createdAsc')}</option>
+          </select>
+        </div>
+
+        {filterCategories.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              title={t('apps.tooltip.filterCategory', { category: t('apps.allCategories') })}
+              onClick={() => setCategory('__all__')}
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                category === '__all__'
+                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                  : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+              }`}
+            >
+              <span>{t('apps.allCategories')}</span>
+              <span className="font-mono text-[10px] opacity-75">{searchFilteredTiles.length}</span>
+            </button>
+            {(categoryCounts.uncategorized > 0 || category === '__uncategorized__') && (
+              <button
+                type="button"
+                title={t('apps.tooltip.filterCategory', {
+                  category: t('apps.uncategorizedSection'),
+                })}
+                onClick={() => setCategory('__uncategorized__')}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  category === '__uncategorized__'
+                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                    : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                }`}
+              >
+                <span>{t('apps.uncategorizedSection')}</span>
+                <span className="font-mono text-[10px] opacity-75">
+                  {categoryCounts.uncategorized}
+                </span>
+              </button>
+            )}
+            {filterCategories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                title={t('apps.tooltip.filterCategory', { category: cat })}
+                onClick={() => setCategory(cat)}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
+                  category.toLowerCase() === cat.toLowerCase()
+                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
+                    : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
+                }`}
+              >
+                <span>{cat}</span>
+                <span className="font-mono text-[10px] opacity-75">
+                  {categoryCounts.map.get(cat.toLowerCase()) ?? 0}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {canManage && hiddenCount > 0 && (
+          <button
+            type="button"
+            title={
+              showHidden ? t('apps.hideHidden') : t('apps.showHidden', { count: hiddenCount })
+            }
+            onClick={() => setShowHidden((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
+          >
+            {showHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {showHidden
+              ? t('apps.hideHidden')
+              : t('apps.showHidden', { count: hiddenCount })}
+          </button>
+        )}
+      </div>
       </StickyPageHeader>
 
       {feedback && (
@@ -573,68 +977,7 @@ export default function Apps({
         </div>
       )}
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('apps.searchPlaceholder')}
-            className="w-full rounded-lg border border-slate-800 bg-slate-900 py-2 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-          />
-        </div>
-
-        {categories.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1">
-            <button
-              type="button"
-              title={t('apps.tooltip.filterCategory', { category: t('apps.allCategories') })}
-              onClick={() => setCategory('__all__')}
-              className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                category === '__all__'
-                  ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                  : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-              }`}
-            >
-              {t('apps.allCategories')}
-            </button>
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                title={t('apps.tooltip.filterCategory', { category: cat })}
-                onClick={() => setCategory(cat)}
-                className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
-                  category === cat
-                    ? 'bg-sky-500/20 text-sky-300 ring-1 ring-sky-500/40'
-                    : 'bg-slate-900 text-slate-400 hover:bg-slate-800 hover:text-slate-200'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        )}
-
-        {canManage && hiddenCount > 0 && (
-          <button
-            type="button"
-            title={
-              showHidden ? t('apps.hideHidden') : t('apps.showHidden', { count: hiddenCount })
-            }
-            onClick={() => setShowHidden((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:bg-slate-800"
-          >
-            {showHidden ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            {showHidden
-              ? t('apps.hideHidden')
-              : t('apps.showHidden', { count: hiddenCount })}
-          </button>
-        )}
-      </div>
-
-      {/* Tiles Grid */}
+      {/* Tiles Grid (grouped by category with Generic section at top) */}
       {loading && tiles.length === 0 ? (
         <div className="rounded-xl border border-slate-800 bg-slate-900/50">
           <LoadingSpinner />
@@ -659,148 +1002,46 @@ export default function Apps({
         <div className="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
           {t('apps.noMatches')}
         </div>
+      ) : showSectionHeaders ? (
+        <div className="space-y-6">
+          {uncategorizedTiles.length > 0 && (
+            <section className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Layers className="h-3.5 w-3.5 text-slate-400" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  {t('apps.uncategorizedSection')}
+                </h3>
+                <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                  {uncategorizedTiles.length}
+                </span>
+                <div className="h-px flex-1 bg-slate-800/80" />
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {uncategorizedTiles.map(renderTileCard)}
+              </div>
+            </section>
+          )}
+          {categorizedSections.map((section) => (
+            <section key={section.name} className="space-y-3">
+              <div className="flex items-center gap-2">
+                <Folder className="h-3.5 w-3.5 text-sky-400" />
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+                  {section.name}
+                </h3>
+                <span className="rounded-full bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                  {section.tiles.length}
+                </span>
+                <div className="h-px flex-1 bg-slate-800/80" />
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {section.tiles.map(renderTileCard)}
+              </div>
+            </section>
+          ))}
+        </div>
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredTiles.map((tile) => {
-            const cardInner = (
-              <div
-                className={`group relative flex h-full flex-col justify-between gap-3 rounded-2xl border bg-slate-900/75 p-4 transition ${
-                  tile.hidden
-                    ? 'border-dashed border-slate-700 opacity-65'
-                    : 'border-slate-800 hover:border-sky-500/40 hover:bg-slate-900'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <TileIcon
-                    iconUrl={tile.icon_url}
-                    autoUrls={buildAutoIconUrls(
-                      [tile.display_name, tile.stack_name, tile.domain?.split('.')[0]],
-                      iconCatalog
-                    )}
-                    iconName={tile.icon_name}
-                    accent={tile.accent}
-                    name={tile.display_name}
-                  />
-                  <div className="flex items-center gap-1.5">
-                    {statusBadge(tile)}
-                    {canManage && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openEditModal(tile);
-                        }}
-                        title={t('apps.editTile')}
-                        aria-label={t('apps.editTile')}
-                        className="rounded-lg p-1.5 text-slate-500 transition hover:bg-slate-800 hover:text-white"
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="truncate text-sm font-semibold text-white">
-                      {tile.display_name}
-                    </h3>
-                    {tile.hidden && (
-                      <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                        {t('apps.hiddenBadge')}
-                      </span>
-                    )}
-                  </div>
-                  {tile.description && (
-                    <p className="line-clamp-2 text-xs text-slate-400">{tile.description}</p>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
-                  {tile.url ? (
-                    <span
-                      className={`inline-flex max-w-full items-center gap-1 truncate font-mono ${
-                        tile.url.startsWith('https://')
-                          ? 'text-emerald-400'
-                          : 'text-amber-300'
-                      }`}
-                    >
-                      {tile.url.startsWith('https://') ? (
-                        <Lock className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <Globe className="h-3 w-3 shrink-0" />
-                      )}
-                      <span className="truncate">
-                        {tile.url.replace(/^https?:\/\//i, '').replace(/\/$/, '')}
-                      </span>
-                      <ExternalLink className="h-3 w-3 shrink-0 opacity-60 transition group-hover:opacity-100" />
-                    </span>
-                  ) : (
-                    <span className="text-slate-500">{t('apps.noProxyLink')}</span>
-                  )}
-
-                  <div className="flex items-center gap-1">
-                    {tile.category && (
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                        {tile.category}
-                      </span>
-                    )}
-                    {tile.stack_name && (
-                      <span
-                        className="inline-flex items-center gap-1 rounded bg-slate-800/80 px-1.5 py-0.5 text-[10px] text-slate-400"
-                        title={tile.stack_name}
-                      >
-                        <Box className="h-2.5 w-2.5" />
-                        {tile.stack_name}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-
-            if (tile.url) {
-              return (
-                <a
-                  key={tile.tile_key}
-                  href={tile.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={t('apps.tooltip.openApp', { name: tile.display_name, url: tile.url })}
-                  className="block rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-                >
-                  {cardInner}
-                </a>
-              );
-            }
-
-            if (!canManage) {
-              return (
-                <div key={tile.tile_key} className="block rounded-2xl">
-                  {cardInner}
-                </div>
-              );
-            }
-
-            return (
-              <div
-                key={tile.tile_key}
-                role="button"
-                tabIndex={0}
-                onClick={() => openEditModal(tile)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    openEditModal(tile);
-                  }
-                }}
-                className="block cursor-pointer rounded-2xl focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-              >
-                {cardInner}
-              </div>
-            );
-          })}
+          {filteredTiles.map(renderTileCard)}
         </div>
       )}
 
@@ -887,13 +1128,56 @@ export default function Apps({
                 <label className="mb-1 block text-xs text-slate-300">
                   {t('apps.modal.categoryLabel')}
                 </label>
-                <input
-                  maxLength={32}
-                  value={form.category}
-                  onChange={(e) => setForm({ ...form, category: e.target.value })}
-                  placeholder={t('apps.modal.categoryPlaceholder')}
-                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
-                />
+                {!addingCategory ? (
+                  <select
+                    value={form.category}
+                    onChange={(e) => {
+                      if (e.target.value === '__new__') {
+                        setAddingCategory(true);
+                        setNewCategoryValue('');
+                      } else {
+                        setForm({ ...form, category: e.target.value });
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none"
+                  >
+                    <option value="">{t('apps.modal.categoryNone')}</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    <option value="__new__">{t('apps.modal.categoryAddNew')}</option>
+                  </select>
+                ) : (
+                  <div className="space-y-1">
+                    <div className="flex gap-1.5">
+                      <input
+                        autoFocus
+                        maxLength={32}
+                        value={newCategoryValue}
+                        onChange={(e) => setNewCategoryValue(e.target.value)}
+                        placeholder={t('apps.modal.categoryNewPlaceholder')}
+                        className="min-w-0 flex-1 rounded-lg border border-sky-500 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-400 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        title={t('common.cancel')}
+                        aria-label={t('common.cancel')}
+                        onClick={() => {
+                          setAddingCategory(false);
+                          setNewCategoryValue('');
+                        }}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 text-slate-300 hover:bg-slate-700"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      {t('apps.modal.categoryNewHelp')}
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div>

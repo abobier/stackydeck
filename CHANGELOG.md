@@ -2,6 +2,18 @@
 
 All notable changes to StackyDeck are documented in this file.
 
+## [v0.9.11]
+- **Flush sticky page headers (zero top gap)**:
+  - Removes top padding on `<main>` on `md:` viewports (`md:px-6 md:pt-0 md:pb-6`, adding `md:first:mt-5` on optional top banners) in `frontend/src/App.tsx` and pins `StickyPageHeader` (`frontend/src/components/StickyPageHeader.tsx`) cleanly at `md:top-0 md:-mx-6 md:px-6 md:pt-5` so no content peeks above the pinned header.
+- **Configurable app categories, grouped sections & inline creation**:
+  - Adds ordered `app_categories` setting (`backend/src/settings.rs`, max 50 categories / 32 chars, case-insensitive deduplication) exposed in `GET/PUT /api/settings`, `GET /api/apps/categories` (`backend/src/apps.rs`, `backend/src/main.rs`), and `GET /api/auth/status` (`backend/src/auth.rs`) including standalone homepage mode.
+  - Auto-registers and canonicalizes any new category created while adding or editing an app tile (`POST /api/apps`, `PUT /api/apps/:key`), with unit tests and integration test `app_categories_settings_and_auto_registration` (`backend/src/integration_tests.rs`).
+  - Adds an **Application Categories** management card in **Settings → General** (`frontend/src/pages/Settings.tsx`) to add, reorder, and remove categories.
+  - Updates **Apps** and standalone **Homepage** (`frontend/src/pages/Apps.tsx`) to pin the filter bar inside `StickyPageHeader`, show **All**, **Generic**, and category pills with tile counts, display uncategorized apps in a top **Generic** section followed by ordered category sections, and replace the modal category text input with a `<select>` plus **`+ New category...`** inline creation.
+- **App sorting (name & creation date, ascending/descending)**:
+  - Adds `created_at` column to `app_tiles` with idempotent migration (`backend/src/db.rs`), preserves `created_at` on upsert, exposes `created_at` in `AppTileView` across Compose stacks, proxy hosts, and custom tiles (`backend/src/apps.rs`), and tests it in unit and integration tests.
+  - Adds a `localStorage`-persisted sort selector in the Apps filter bar (`Default order`, `Name A → Z`, `Name Z → A`, `Creation date newest`, `Creation date oldest`) applied consistently across the flat grid, **Generic**, and every category section, with full 5-locale i18n parity (`en`, `fr`, `es`, `it`, `de`; `1154 / 1154` keys).
+
 ## [v0.9.10]
 - **Sticky page headers (desktop/tablet, mobile-friendly)**:
   - Adds reusable `StickyPageHeader` component (`frontend/src/components/StickyPageHeader.tsx`) that pins page headers, descriptions, actions, and tabs cleanly to the top of `<main>` on `md:` viewports (theme-aware `bg-slate-950/95` + `backdrop-blur-md`) while flowing naturally on smartphones.

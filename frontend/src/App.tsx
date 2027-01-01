@@ -553,7 +553,12 @@ export default function App() {
           </div>
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-          <Apps canManage={false} endpoint="/api/homepage/apps" standalone />
+          <Apps
+            canManage={false}
+            endpoint="/api/homepage/apps"
+            standalone
+            initialCategories={auth.app_categories ?? []}
+          />
         </main>
       </div>
     );
@@ -930,13 +935,16 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main ref={mainRef} className="min-w-0 flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:p-6 md:pb-6">
+      <main
+        ref={mainRef}
+        className="min-w-0 flex-1 overflow-y-auto p-3 pb-24 sm:p-4 md:px-6 md:pt-0 md:pb-6"
+      >
         <div className="mx-auto max-w-7xl space-y-4">
           {isAdmin &&
             updateInfo?.update_available &&
             updateInfo.latest_version &&
             !updateDismissed && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 text-sm text-sky-200 md:first:mt-5">
               <div className="flex flex-wrap items-center gap-2">
                 <ArrowUpCircle className="h-4 w-4 shrink-0 text-sky-400" />
                 <span>
@@ -996,7 +1004,7 @@ export default function App() {
             </div>
           )}
           {auth.must_change_password && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200 md:first:mt-5">
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
                 <span>{t('shell.auth.defaultPasswordBanner')}</span>
@@ -1017,7 +1025,13 @@ export default function App() {
               onOpenSecurity={isAdmin ? () => setPage('security') : undefined}
             />
           )}
-          {page === 'apps' && <Apps key={pageRefreshKey} canManage={isAdmin} />}
+          {page === 'apps' && (
+            <Apps
+              key={pageRefreshKey}
+              canManage={isAdmin}
+              initialCategories={auth.app_categories ?? []}
+            />
+          )}
           {isAdmin && page === 'stacks' && (
             <Stacks key={pageRefreshKey} baseDomain={auth.base_domain ?? undefined} />
           )}

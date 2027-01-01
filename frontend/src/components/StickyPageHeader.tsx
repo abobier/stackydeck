@@ -17,7 +17,7 @@ export default function StickyPageHeader({
 
   return (
     <div
-      className={`md:sticky md:-top-3 md:z-20 md:-mx-3 md:-mt-6 md:bg-slate-950/95 md:px-3 md:pt-6 md:backdrop-blur-md ${
+      className={`md:sticky md:top-0 md:z-20 md:-mx-6 md:bg-slate-950/95 md:px-6 md:pt-5 md:backdrop-blur-md ${
         withDivider ? 'md:border-b md:border-slate-800/80 md:pb-3' : 'md:pb-0.5'
       } ${className}`}
     >

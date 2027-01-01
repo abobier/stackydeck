@@ -2832,3 +2832,124 @@ async fn settings_default_page_persists_and_exposes_in_auth_status() {
     assert_eq!(st, StatusCode::OK);
     assert_eq!(reset["default_page"], "dashboard");
 }
+
+#[tokio::test]
+async fn app_categories_settings_and_auto_registration() {
+    let (app, _state, _dirs) = test_app("app_categories");
+    let cookie = setup_superadmin(&app).await;
+
+    // Initially empty in settings and /api/apps/categories
+    let (st, _, initial) = send_req(&app, Method::GET, "/api/settings", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(initial["app_categories"], json!([]));
+
+    let (st, _, cats_init) =
+        send_req(&app, Method::GET, "/api/apps/categories", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cats_init, json!([]));
+
+    // Saving deduplicates case-insensitively and preserves order
+    let (st, _, updated) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "app_categories": ["Media", "Tools", "media", "  "] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["app_categories"], json!(["Media", "Tools"]));
+
+    let (st, _, auth_status) =
+        send_req(&app, Method::GET, "/api/auth/status", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(auth_status["app_categories"], json!(["Media", "Tools"]));
+
+    // Creating an app with a new category auto-registers it into app_categories
+    let (st, _, created) = send_req(
+        &app,
+        Method::POST,
+        "/api/apps",
+        Some(&cookie),
+        Some(json!({
+            "display_name": "Home Assistant",
+            "category": "Domotique",
+            "url": "https://ha.example.com"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CREATED);
+    let tile_key = created["tile_key"].as_str().unwrap().to_string();
+
+    let (st, _, cats_after) =
+        send_req(&app, Method::GET, "/api/apps/categories", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cats_after, json!(["Media", "Tools", "Domotique"]));
+
+    // Updating an app with existing category in different case canonicalizes without duplicating
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/apps/{tile_key}"),
+        Some(&cookie),
+        Some(json!({
+            "display_name": "Home Assistant",
+            "category": "media",
+            "url": "https://ha.example.com"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, cats_final) =
+        send_req(&app, Method::GET, "/api/apps/categories", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(cats_final, json!(["Media", "Tools", "Domotique"]));
+
+    let (st, _, apps_list) = send_req(&app, Method::GET, "/api/apps", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let tile = apps_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tile_key"] == tile_key)
+        .unwrap();
+    assert_eq!(tile["category"], "Media");
+    let created_at = tile["created_at"].as_i64().unwrap_or(0);
+    assert!(created_at > 0, "expected positive created_at on app tile");
+
+    // Re-updating the tile preserves its original created_at
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        &format!("/api/apps/{tile_key}"),
+        Some(&cookie),
+        Some(json!({
+            "display_name": "Home Assistant Updated",
+            "category": "Media",
+            "url": "https://ha.example.com"
+        })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let (st, _, apps_after) = send_req(&app, Method::GET, "/api/apps", Some(&cookie), None).await;
+    assert_eq!(st, StatusCode::OK);
+    let tile_after = apps_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["tile_key"] == tile_key)
+        .unwrap();
+    assert_eq!(tile_after["created_at"].as_i64(), Some(created_at));
+
+    // Overlong category is rejected with 400
+    let (st, _, _) = send_req(
+        &app,
+        Method::PUT,
+        "/api/settings",
+        Some(&cookie),
+        Some(json!({ "app_categories": ["x".repeat(33)] })),
+    )
+    .await;
+    assert_eq!(st, StatusCode::BAD_REQUEST);
+}

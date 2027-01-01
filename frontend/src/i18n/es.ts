@@ -392,6 +392,19 @@ export const es: Record<TranslationKey, string> = {
   'settings.server.defaultPageLabel': 'Página predeterminada',
   'settings.server.defaultPageHelp':
     'Página que se abre tras iniciar sesión y al hacer clic en el logotipo de StackyDeck arriba a la izquierda. Los usuarios no administradores vuelven al Panel si se selecciona una página de administración.',
+  'settings.appCategories.title': 'Categorías de aplicaciones',
+  'settings.appCategories.subtitle':
+    'Define y ordena las secciones de categorías mostradas en la página Apps y en la página de inicio independiente. Las nuevas categorías creadas al editar una app se añaden aquí automáticamente.',
+  'settings.appCategories.placeholder': 'ej. Media, Monitorización, Herramientas',
+  'settings.appCategories.addBtn': 'Añadir',
+  'settings.appCategories.empty':
+    'Aún no hay categorías configuradas. Las aplicaciones sin categoría aparecen en la sección Genérico superior.',
+  'settings.appCategories.help':
+    'Pulsa Guardar abajo para conservar los cambios. Eliminar una categoría aquí no elimina las aplicaciones existentes.',
+  'settings.appCategories.tooltip.add': 'Añadir categoría a la lista',
+  'settings.appCategories.tooltip.moveUp': 'Subir categoría',
+  'settings.appCategories.tooltip.moveDown': 'Bajar categoría',
+  'settings.appCategories.tooltip.remove': 'Quitar categoría de la lista',
   'settings.proxy.title': 'Valores predeterminados de Proxy & SSL',
   'settings.proxy.baseDomainLabel': 'Dominio base predeterminado',
   'settings.proxy.baseDomainHelp':
@@ -487,6 +500,14 @@ export const es: Record<TranslationKey, string> = {
     'Lanza tus stacks Compose y servicios con proxy con iconos, nombres y enlaces SSL personalizados.',
   'apps.searchPlaceholder': 'Buscar apps, dominios o stacks...',
   'apps.allCategories': 'Todas',
+  'apps.uncategorizedSection': 'Genérico',
+  'apps.sort.label': 'Ordenar aplicaciones',
+  'apps.sort.tooltip': 'Elegir cómo ordenar las aplicaciones en cada sección',
+  'apps.sort.default': 'Orden predeterminado',
+  'apps.sort.nameAsc': 'Nombre (A → Z)',
+  'apps.sort.nameDesc': 'Nombre (Z → A)',
+  'apps.sort.createdDesc': 'Fecha de creación (más reciente)',
+  'apps.sort.createdAsc': 'Fecha de creación (más antigua)',
   'apps.showHidden': 'Mostrar ocultas ({count})',
   'apps.hideHidden': 'Ocultar ocultas',
   'apps.addApp': 'Añadir app',
@@ -507,6 +528,11 @@ export const es: Record<TranslationKey, string> = {
   'apps.modal.descriptionPlaceholder': 'Nota breve bajo el título (opcional)',
   'apps.modal.categoryLabel': 'Categoría',
   'apps.modal.categoryPlaceholder': 'ej. Monitorización, Media, Herramientas',
+  'apps.modal.categoryNone': 'Genérico (sin categoría)',
+  'apps.modal.categoryAddNew': '+ Nueva categoría...',
+  'apps.modal.categoryNewPlaceholder': 'Nombre de la nueva categoría (ej. Media)',
+  'apps.modal.categoryNewHelp':
+    'Se añade automáticamente a la lista de categorías en Ajustes.',
   'apps.modal.sortOrderLabel': 'Orden',
   'apps.modal.proxyLabel': 'Host proxy Nginx vinculado',
   'apps.modal.proxyNone': 'Sin host proxy vinculado',

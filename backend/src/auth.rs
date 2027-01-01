@@ -44,6 +44,7 @@ pub struct AuthStatus {
     pub homepage_url: Option<String>,
     pub login_hostname: Option<String>,
     pub default_page: String,
+    pub app_categories: Vec<String>,
     pub not_found_mode: bool,
     pub not_found_title: Option<String>,
     pub not_found_message: Option<String>,
@@ -553,6 +554,7 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
             homepage_url: None,
             login_hostname: None,
             default_page: crate::settings::DEFAULT_PAGE_FALLBACK.to_string(),
+            app_categories: Vec::new(),
             not_found_mode: true,
             not_found_title: crate::settings::effective_fallback_404_title(&state),
             not_found_message: crate::settings::effective_fallback_404_message(&state),
@@ -648,6 +650,13 @@ pub async fn status(State(state): State<AppState>, headers: HeaderMap) -> Respon
             crate::settings::effective_default_page(&state)
         } else {
             crate::settings::DEFAULT_PAGE_FALLBACK.to_string()
+        },
+        app_categories: if (homepage_mode && (!homepage_require_auth || authenticated))
+            || (!homepage_mode && authenticated)
+        {
+            crate::settings::effective_app_categories(&state)
+        } else {
+            Vec::new()
         },
         not_found_mode: false,
         not_found_title: None,

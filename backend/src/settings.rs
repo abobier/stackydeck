@@ -248,6 +248,74 @@ pub fn effective_default_page(state: &AppState) -> String {
     DEFAULT_PAGE_FALLBACK.to_string()
 }
 
+pub const MAX_APP_CATEGORIES: usize = 50;
+pub const MAX_APP_CATEGORY_LEN: usize = 32;
+
+pub fn normalize_app_categories(raw: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for item in raw {
+        let trimmed = item.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.chars().count() > MAX_APP_CATEGORY_LEN
+            || trimmed.chars().any(|c| c.is_control())
+        {
+            return Err(format!(
+                "App category must be at most {MAX_APP_CATEGORY_LEN} characters without control characters."
+            ));
+        }
+        let lower = trimmed.to_lowercase();
+        if seen.insert(lower) {
+            out.push(trimmed.to_string());
+        }
+    }
+    if out.len() > MAX_APP_CATEGORIES {
+        return Err(format!(
+            "You can configure at most {MAX_APP_CATEGORIES} app categories."
+        ));
+    }
+    Ok(out)
+}
+
+fn read_app_categories_from_db(db: &DbPool) -> Vec<String> {
+    let Some(raw) = read_setting(db, "app_categories") else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<String>>(&raw)
+        .ok()
+        .and_then(|list| normalize_app_categories(&list).ok())
+        .unwrap_or_default()
+}
+
+pub fn effective_app_categories(state: &AppState) -> Vec<String> {
+    read_app_categories_from_db(&state.db)
+}
+
+pub fn canonicalize_and_register_app_category(db: &DbPool, category: &str) -> Result<String, String> {
+    let trimmed = category.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().count() > MAX_APP_CATEGORY_LEN || trimmed.chars().any(|c| c.is_control()) {
+        return Err(format!(
+            "Category must be at most {MAX_APP_CATEGORY_LEN} characters without control characters."
+        ));
+    }
+    let mut list = read_app_categories_from_db(db);
+    let target_lower = trimmed.to_lowercase();
+    if let Some(existing) = list.iter().find(|c| c.to_lowercase() == target_lower) {
+        return Ok(existing.clone());
+    }
+    if list.len() < MAX_APP_CATEGORIES {
+        list.push(trimmed.to_string());
+        let json = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+        write_setting(db, "app_categories", &json)?;
+    }
+    Ok(trimmed.to_string())
+}
+
 pub fn effective_server_name_for_state(state: &AppState) -> String {
     if let Some(custom) = read_setting(&state.db, "server_name") {
         let t = custom.trim();
@@ -654,6 +722,7 @@ pub struct SettingsResponse {
     pub detected_os: String,
     pub login_show_hostname: bool,
     pub default_page: String,
+    pub app_categories: Vec<String>,
     pub base_domain: String,
     pub effective_base_domain: Option<String>,
     pub ssl_email: String,
@@ -705,6 +774,7 @@ pub struct UpdateSettingsPayload {
     pub server_name: Option<String>,
     pub login_show_hostname: Option<bool>,
     pub default_page: Option<String>,
+    pub app_categories: Option<Vec<String>>,
     pub base_domain: Option<String>,
     pub ssl_email: Option<String>,
     pub metrics_retention_hours: Option<i64>,
@@ -782,6 +852,7 @@ fn build_response(
         detected_os,
         login_show_hostname: effective_login_show_hostname(state),
         default_page: effective_default_page(state),
+        app_categories: effective_app_categories(state),
         base_domain: read_setting(&state.db, "base_domain").unwrap_or_default(),
         effective_base_domain: effective_base_domain(state),
         ssl_email: read_setting(&state.db, "ssl_email").unwrap_or_default(),
@@ -846,6 +917,9 @@ pub fn validate_settings_payload(p: &UpdateSettingsPayload) -> Result<(), String
                     .to_string(),
             );
         }
+    }
+    if let Some(cats) = p.app_categories.as_ref() {
+        normalize_app_categories(cats)?;
     }
     if let Some(domain) = p.base_domain.as_deref() {
         let t = domain.trim();
@@ -1163,6 +1237,41 @@ pub async fn update_settings(
                 Json(serde_json::json!({ "error": e })),
             )
                 .into_response();
+        }
+    }
+
+    if let Some(cats) = payload.app_categories.as_ref() {
+        match normalize_app_categories(cats) {
+            Ok(normalized) => {
+                let stored = if normalized.is_empty() {
+                    String::new()
+                } else {
+                    match serde_json::to_string(&normalized) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(serde_json::json!({ "error": e.to_string() })),
+                            )
+                                .into_response();
+                        }
+                    }
+                };
+                if let Err(e) = write_setting(&state.db, "app_categories", &stored) {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({ "error": e })),
+                    )
+                        .into_response();
+                }
+            }
+            Err(e) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(serde_json::json!({ "error": e })),
+                )
+                    .into_response();
+            }
         }
     }
 
@@ -1843,5 +1952,49 @@ mod tests {
         assert_eq!(read_setting(&pool, "server_name"), Some("ovh-vps-1".to_string()));
         write_setting(&pool, "server_name", "").unwrap();
         assert_eq!(read_setting(&pool, "server_name"), None);
+    }
+
+    #[test]
+    fn normalizes_and_deduplicates_app_categories() {
+        let raw = vec![
+            "  Media  ".to_string(),
+            "".to_string(),
+            "Tools".to_string(),
+            "media".to_string(),
+            "Monitoring".to_string(),
+            "TOOLS".to_string(),
+        ];
+        let normalized = normalize_app_categories(&raw).unwrap();
+        assert_eq!(normalized, vec!["Media", "Tools", "Monitoring"]);
+
+        let too_long = vec!["a".repeat(MAX_APP_CATEGORY_LEN + 1)];
+        assert!(normalize_app_categories(&too_long).is_err());
+
+        let with_ctrl = vec!["bad\ncat".to_string()];
+        assert!(normalize_app_categories(&with_ctrl).is_err());
+
+        let too_many: Vec<String> = (0..=MAX_APP_CATEGORIES).map(|i| format!("Cat{i}")).collect();
+        assert!(normalize_app_categories(&too_many).is_err());
+    }
+
+    #[test]
+    fn canonicalizes_and_registers_new_app_categories() {
+        let pool = db::init_db(Path::new(":memory:")).expect("in-memory db");
+        assert_eq!(canonicalize_and_register_app_category(&pool, "   ").unwrap(), "");
+        assert!(read_app_categories_from_db(&pool).is_empty());
+
+        assert_eq!(
+            canonicalize_and_register_app_category(&pool, "Media").unwrap(),
+            "Media"
+        );
+        assert_eq!(
+            canonicalize_and_register_app_category(&pool, "media").unwrap(),
+            "Media"
+        );
+        assert_eq!(
+            canonicalize_and_register_app_category(&pool, "Tools").unwrap(),
+            "Tools"
+        );
+        assert_eq!(read_app_categories_from_db(&pool), vec!["Media", "Tools"]);
     }
 }

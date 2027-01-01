@@ -94,6 +94,7 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
             hidden INTEGER NOT NULL DEFAULT 0,
             sort_order INTEGER NOT NULL DEFAULT 0,
             is_custom INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER NOT NULL
         );
 
@@ -129,6 +130,14 @@ pub fn init_db(path: &Path) -> Result<DbPool> {
     );
     let _ = conn.execute(
         "ALTER TABLE proxy_hosts ADD COLUMN fail2ban_enabled INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "ALTER TABLE app_tiles ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0",
+        [],
+    );
+    let _ = conn.execute(
+        "UPDATE app_tiles SET created_at = updated_at WHERE created_at = 0 AND updated_at > 0",
         [],
     );
 

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AppWindow,
   Archive,
+  ChevronDown,
+  ChevronUp,
   Save,
   Server,
   Globe,
@@ -138,6 +141,8 @@ export default function Settings({
   const [serverName, setServerName] = useState('');
   const [loginShowHostname, setLoginShowHostname] = useState(false);
   const [defaultPage, setDefaultPage] = useState<string>('dashboard');
+  const [appCategories, setAppCategories] = useState<string[]>([]);
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [baseDomain, setBaseDomain] = useState('');
   const [sslEmail, setSslEmail] = useState('');
   const [retentionHours, setRetentionHours] = useState(168);
@@ -200,6 +205,7 @@ export default function Settings({
       setServerName(data.server_name);
       setLoginShowHostname(Boolean(data.login_show_hostname));
       setDefaultPage(data.default_page || 'dashboard');
+      setAppCategories(Array.isArray(data.app_categories) ? data.app_categories : []);
       setBaseDomain(data.base_domain);
       setSslEmail(data.ssl_email);
       setRetentionHours(data.metrics_retention_hours);
@@ -418,6 +424,7 @@ export default function Settings({
         server_name: serverName,
         login_show_hostname: loginShowHostname,
         default_page: defaultPage,
+        app_categories: appCategories,
         base_domain: baseDomain,
         ssl_email: sslEmail,
         metrics_retention_hours: Number(retentionHours),
@@ -455,6 +462,7 @@ export default function Settings({
       setServerName(updated.server_name);
       setLoginShowHostname(Boolean(updated.login_show_hostname));
       setDefaultPage(updated.default_page || 'dashboard');
+      setAppCategories(Array.isArray(updated.app_categories) ? updated.app_categories : []);
       setBaseDomain(updated.base_domain);
       setSslEmail(updated.ssl_email);
       setRetentionHours(updated.metrics_retention_hours);
@@ -568,6 +576,32 @@ export default function Settings({
     { hours: 336, label: t('settings.retention.336h') },
     { hours: 720, label: t('settings.retention.720h') },
   ];
+
+  const handleAddCategory = () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed || appCategories.length >= 50) return;
+    if (appCategories.some((c) => c.toLowerCase() === trimmed.toLowerCase())) {
+      setNewCategoryName('');
+      return;
+    }
+    setAppCategories((prev) => [...prev, trimmed]);
+    setNewCategoryName('');
+  };
+
+  const handleRemoveCategory = (idx: number) => {
+    setAppCategories((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleMoveCategory = (idx: number, dir: -1 | 1) => {
+    setAppCategories((prev) => {
+      const target = idx + dir;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
+  };
 
   return (
     <div className="space-y-5">
@@ -1669,6 +1703,97 @@ export default function Settings({
                 </div>
               );
             })()}
+          </div>
+
+          {/* Application Categories */}
+          <div className="space-y-3 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-2">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                <AppWindow className="h-4 w-4 text-sky-400" />
+                {t('settings.appCategories.title')}
+              </h3>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {t('settings.appCategories.subtitle')}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <input
+                value={newCategoryName}
+                onChange={(e) => setNewCategoryName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleAddCategory();
+                  }
+                }}
+                maxLength={32}
+                placeholder={t('settings.appCategories.placeholder')}
+                className="min-w-[200px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-sky-500 focus:outline-none sm:max-w-sm"
+              />
+              <button
+                type="button"
+                disabled={!newCategoryName.trim() || appCategories.length >= 50}
+                title={t('settings.appCategories.tooltip.add')}
+                onClick={handleAddCategory}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('settings.appCategories.addBtn')}
+              </button>
+            </div>
+            {appCategories.length === 0 ? (
+              <p className="rounded-lg border border-dashed border-slate-800 bg-slate-950/40 px-3 py-2.5 text-xs text-slate-400">
+                {t('settings.appCategories.empty')}
+              </p>
+            ) : (
+              <ul className="divide-y divide-slate-800/80 rounded-lg border border-slate-800 bg-slate-950/50">
+                {appCategories.map((cat, idx) => (
+                  <li
+                    key={cat}
+                    className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-slate-800 font-mono text-[10px] text-slate-400">
+                        {idx + 1}
+                      </span>
+                      <span className="truncate font-medium text-slate-200">{cat}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        title={t('settings.appCategories.tooltip.moveUp')}
+                        aria-label={t('settings.appCategories.tooltip.moveUp')}
+                        onClick={() => handleMoveCategory(idx, -1)}
+                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
+                      >
+                        <ChevronUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === appCategories.length - 1}
+                        title={t('settings.appCategories.tooltip.moveDown')}
+                        aria-label={t('settings.appCategories.tooltip.moveDown')}
+                        onClick={() => handleMoveCategory(idx, 1)}
+                        className="rounded-md border border-slate-700 bg-slate-800/80 p-1 text-slate-300 hover:bg-slate-700 disabled:opacity-35"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={t('settings.appCategories.tooltip.remove')}
+                        aria-label={t('settings.appCategories.tooltip.remove')}
+                        onClick={() => handleRemoveCategory(idx)}
+                        className="rounded-md border border-rose-500/30 bg-rose-500/10 p-1 text-rose-300 hover:bg-rose-500/20"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-[11px] text-slate-400">{t('settings.appCategories.help')}</p>
           </div>
           </>
           )}

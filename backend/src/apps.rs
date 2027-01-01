@@ -58,6 +58,8 @@ struct AppTileRow {
     hidden: bool,
     sort_order: i32,
     is_custom: bool,
+    created_at: i64,
+    updated_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,6 +86,7 @@ pub struct AppTileView {
     pub sort_order: i32,
     pub is_custom: bool,
     pub customized: bool,
+    pub created_at: i64,
 }
 
 #[derive(Deserialize)]
@@ -209,7 +212,7 @@ fn load_all_tiles(db: &DbPool) -> Result<Vec<AppTileRow>, String> {
     let conn = db.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
         .prepare(
-            "SELECT tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom
+            "SELECT tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom, COALESCE(NULLIF(created_at, 0), updated_at), updated_at
              FROM app_tiles",
         )
         .map_err(|e| e.to_string())?;
@@ -230,6 +233,8 @@ fn load_all_tiles(db: &DbPool) -> Result<Vec<AppTileRow>, String> {
                 hidden: row.get::<_, i64>(10)? != 0,
                 sort_order: row.get(11)?,
                 is_custom: row.get::<_, i64>(12)? != 0,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
             })
         })
         .map_err(|e| e.to_string())?;
@@ -267,8 +272,8 @@ fn upsert_tile_row(
 
     let effective_custom = existing_custom.map(|v| v != 0).unwrap_or(is_custom);
     conn.execute(
-        "INSERT INTO app_tiles (tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+        "INSERT INTO app_tiles (tile_key, display_name, description, url, icon_url, icon_name, accent, category, stack_name, proxy_host_id, hidden, sort_order, is_custom, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
          ON CONFLICT(tile_key) DO UPDATE SET
             display_name = excluded.display_name,
             description = excluded.description,
@@ -282,6 +287,7 @@ fn upsert_tile_row(
             hidden = excluded.hidden,
             sort_order = excluded.sort_order,
             is_custom = excluded.is_custom,
+            created_at = CASE WHEN app_tiles.created_at > 0 THEN app_tiles.created_at ELSE excluded.created_at END,
             updated_at = excluded.updated_at",
         rusqlite::params![
             tile_key,
@@ -298,6 +304,7 @@ fn upsert_tile_row(
             sort_order,
             if effective_custom { 1 } else { 0 },
             now,
+            now,
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -310,15 +317,37 @@ fn delete_tile_row(db: &DbPool, tile_key: &str) -> Result<usize, String> {
         .map_err(|e| e.to_string())
 }
 
+fn path_created_and_modified_secs(path: &std::path::Path) -> (Option<i64>, Option<i64>) {
+    let Ok(meta) = fs::metadata(path) else {
+        return (None, None);
+    };
+    let to_secs = |res: std::io::Result<std::time::SystemTime>| -> Option<i64> {
+        res.ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64)
+            .filter(|&s| s > 0)
+    };
+    (to_secs(meta.created()), to_secs(meta.modified()))
+}
+
+fn parse_custom_tile_created_at(tile_key: &str) -> Option<i64> {
+    let rest = tile_key.strip_prefix("custom:")?;
+    let ms_part = rest.split('-').next()?;
+    let ms = ms_part.parse::<i64>().ok()?;
+    (ms > 0).then_some(ms / 1000)
+}
+
 struct DockerSnapshot {
     stack_counts: HashMap<String, (usize, usize)>,
     stack_targets: HashMap<String, HashSet<String>>,
+    stack_created: HashMap<String, i64>,
     container_running: HashMap<String, bool>,
 }
 
 async fn gather_docker_snapshot(state: &AppState) -> DockerSnapshot {
     let mut stack_counts: HashMap<String, (usize, usize)> = HashMap::new();
     let mut stack_targets: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut stack_created: HashMap<String, i64> = HashMap::new();
     let mut container_running: HashMap<String, bool> = HashMap::new();
 
     if let Some(docker) = state.docker.as_ref() {
@@ -331,6 +360,7 @@ async fn gather_docker_snapshot(state: &AppState) -> DockerSnapshot {
         {
             for c in list {
                 let running = c.state.as_deref() == Some("running");
+                let created_ts = c.created.filter(|&ts| ts > 0);
                 let names: Vec<String> = c
                     .names
                     .unwrap_or_default()
@@ -350,6 +380,16 @@ async fn gather_docker_snapshot(state: &AppState) -> DockerSnapshot {
                         if running {
                             entry.0 += 1;
                         }
+                        if let Some(ts) = created_ts {
+                            stack_created
+                                .entry(project.clone())
+                                .and_modify(|cur| {
+                                    if ts < *cur {
+                                        *cur = ts;
+                                    }
+                                })
+                                .or_insert(ts);
+                        }
                         let targets = stack_targets.entry(project.clone()).or_default();
                         targets.insert(project.to_lowercase());
                         for n in &names {
@@ -367,6 +407,7 @@ async fn gather_docker_snapshot(state: &AppState) -> DockerSnapshot {
     DockerSnapshot {
         stack_counts,
         stack_targets,
+        stack_created,
         container_running,
     }
 }
@@ -387,8 +428,9 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
 
     let docker_snap = gather_docker_snapshot(state).await;
 
+    let stacks_dir = crate::settings::effective_stacks_dir(state);
     let mut stack_names = Vec::new();
-    if let Ok(entries) = fs::read_dir(crate::settings::effective_stacks_dir(state)) {
+    if let Ok(entries) = fs::read_dir(&stacks_dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_dir() {
@@ -470,6 +512,22 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             .map(String::from)
             .unwrap_or_else(|| default_name.clone());
 
+        let (dir_created, dir_modified) = path_created_and_modified_secs(&stacks_dir.join(&name));
+        let created_at = dir_created
+            .or_else(|| {
+                [
+                    docker_snap.stack_created.get(&name).copied(),
+                    linked_host.map(|h| h.created_at),
+                    saved.map(|r| r.created_at),
+                    dir_modified,
+                ]
+                .into_iter()
+                .flatten()
+                .filter(|&ts| ts > 0)
+                .min()
+            })
+            .unwrap_or(0);
+
         tiles.push(AppTileView {
             tile_key,
             display_name,
@@ -496,6 +554,7 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             sort_order: saved.map(|r| r.sort_order).unwrap_or(0),
             is_custom: false,
             customized: saved.is_some(),
+            created_at,
         });
     }
 
@@ -539,6 +598,12 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             .map(String::from)
             .unwrap_or_else(|| default_name.clone());
 
+        let created_at = if host.created_at > 0 {
+            host.created_at
+        } else {
+            saved.map(|r| r.created_at).unwrap_or(0)
+        };
+
         tiles.push(AppTileView {
             tile_key,
             display_name,
@@ -565,6 +630,7 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             sort_order: saved.map(|r| r.sort_order).unwrap_or(0),
             is_custom: false,
             customized: saved.is_some(),
+            created_at,
         });
     }
 
@@ -587,6 +653,12 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
         } else {
             row.display_name.clone()
         };
+        let created_at = if row.created_at > 0 {
+            row.created_at
+        } else {
+            parse_custom_tile_created_at(&row.tile_key).unwrap_or(row.updated_at)
+        };
+
         tiles.push(AppTileView {
             tile_key: row.tile_key.clone(),
             display_name: display_name.clone(),
@@ -618,6 +690,7 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
             sort_order: row.sort_order,
             is_custom: true,
             customized: true,
+            created_at,
         });
     }
 
@@ -632,6 +705,10 @@ async fn build_app_tiles(state: &AppState) -> Vec<AppTileView> {
 
 pub async fn list_apps(State(state): State<AppState>) -> Response {
     Json(build_app_tiles(&state).await).into_response()
+}
+
+pub async fn list_app_categories(State(state): State<AppState>) -> Response {
+    Json(crate::settings::effective_app_categories(&state)).into_response()
 }
 
 pub async fn list_homepage_apps(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -687,6 +764,14 @@ pub async fn create_app_tile(
     };
     let category = match sanitize_short_text(payload.category.as_deref(), 32, "Category") {
         Ok(s) => s,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })))
+                .into_response();
+        }
+    };
+    let category = match crate::settings::canonicalize_and_register_app_category(&state.db, &category)
+    {
+        Ok(c) => c,
         Err(e) => {
             return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })))
                 .into_response();
@@ -773,6 +858,14 @@ pub async fn save_app_tile(
     };
     let category = match sanitize_short_text(payload.category.as_deref(), 32, "Category") {
         Ok(s) => s,
+        Err(e) => {
+            return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })))
+                .into_response();
+        }
+    };
+    let category = match crate::settings::canonicalize_and_register_app_category(&state.db, &category)
+    {
+        Ok(c) => c,
         Err(e) => {
             return (StatusCode::BAD_REQUEST, Json(serde_json::json!({ "error": e })))
                 .into_response();
@@ -905,9 +998,53 @@ mod tests {
         assert_eq!(rows[0].display_name, "Monitoring");
         assert_eq!(rows[0].proxy_host_id, Some(2));
         assert_eq!(rows[0].sort_order, 10);
+        assert!(rows[0].created_at > 0);
+        let original_created_at = rows[0].created_at;
+
+        // Updating the tile must preserve its original created_at timestamp
+        {
+            let conn = pool.lock().unwrap();
+            conn.execute(
+                "UPDATE app_tiles SET created_at = 1700000000 WHERE tile_key = 'stack:uptime-kuma'",
+                [],
+            )
+            .unwrap();
+        }
+        upsert_tile_row(
+            &pool,
+            "stack:uptime-kuma",
+            "Monitoring v2",
+            "Status checks",
+            "",
+            "",
+            "activity",
+            "emerald",
+            "Ops",
+            "uptime-kuma",
+            Some(2),
+            false,
+            10,
+            false,
+        )
+        .unwrap();
+        let rows_after = load_all_tiles(&pool).unwrap();
+        assert_eq!(rows_after[0].display_name, "Monitoring v2");
+        assert_eq!(rows_after[0].created_at, 1700000000);
+        assert_ne!(original_created_at, 0);
 
         let deleted = delete_tile_row(&pool, "stack:uptime-kuma").unwrap();
         assert_eq!(deleted, 1);
         assert!(load_all_tiles(&pool).unwrap().is_empty());
+    }
+
+    #[test]
+    fn parses_custom_tile_creation_timestamp() {
+        assert_eq!(
+            parse_custom_tile_created_at("custom:1700000000123-0"),
+            Some(1700000000)
+        );
+        assert_eq!(parse_custom_tile_created_at("stack:uptime-kuma"), None);
+        assert_eq!(parse_custom_tile_created_at("custom:invalid"), None);
+        assert_eq!(parse_custom_tile_created_at("custom:0-1"), None);
     }
 }
